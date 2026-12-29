@@ -14,8 +14,9 @@ import {classifyTask} from '@/lib/intelligence/smart-router';
 import {contextForTask} from '@/lib/intelligence/task-context';
 import {parseRounds,parseAnswers,parseQuestions,type ClarificationRound,type ClarificationQuestion} from '@/lib/intelligence/clarification';
 import ClarificationCard from '@/components/ClarificationCard';
-import WebSearchPanel,{WebSourceList} from '@/components/WebSearchPanel';
-import type {WebEvidence} from '@/lib/web-search/sources';
+import {WebSourceList} from '@/components/WebSearchPanel';
+import {parseWebEvidence,validSearchKey} from '@/lib/web-search/sources';
+import {publicQuery,wantsAutoSearch,type SearchPreference} from '@/lib/web-search/auto-query';
 import {rollingChatHistory,continuationDelta} from '@/lib/intelligence/continuation';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
@@ -69,7 +70,10 @@ const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,ha
 export default function HomePage() {
   const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents' | 'skills'>('workspace');
   const [stagedContext, setStagedContext] = useState<ChatContext[]>([]);
-  const [webOpen,setWebOpen]=useState(false);
+  const [webPreference,setWebPreference]=useState<SearchPreference>('auto');
+  const [webQuery,setWebQuery]=useState('');
+  const [webQueryOpen,setWebQueryOpen]=useState(false);
+  const [webSearching,setWebSearching]=useState(false);
   const [webKey,setWebKey]=useState('');
   const [webConfirmed,setWebConfirmed]=useState(false);
   const [executionVisited, setExecutionVisited] = useState(false);
@@ -105,7 +109,7 @@ export default function HomePage() {
   const [allowGoogle, setAllowGoogle] = useState(false);
   const [catalogSource, setCatalogSource] = useState<'curated-unverified' | 'live-openrouter'>('curated-unverified');
   const [workspaceMode, setWorkspaceMode] = useState<'unknown' | 'byok' | 'owner'>('unknown');
-  const [account,setAccount]=useState<{configured:boolean;user:{id:string;email:string}|null;keys:{openrouter:boolean;google:boolean};vaultAvailable?:boolean}|null>(null);
+  const [account,setAccount]=useState<{configured:boolean;user:{id:string;email:string}|null;keys:{openrouter:boolean;google:boolean;tavily?:boolean};vaultAvailable?:boolean}|null>(null);
   const [showAccount,setShowAccount]=useState(false);
   const accountHistoryId=workspaceMode==='byok'?account?.user?.id:undefined;
   const {client:historyClient,state:historyState}=useAccountHistory(accountHistoryId);
@@ -144,6 +148,8 @@ export default function HomePage() {
   useFocusBoundary({root:drawer,active:mobile&&sidebarOpen&&!modalOpen,close:()=>setSidebarOpen(false),restore:()=>menuTrigger.current,initial:'button.mobile-close'});
   const [draftOrKey, setDraftOrKey] = useState('');
   const [draftGoogleKey, setDraftGoogleKey] = useState('');
+  const [draftWebKey,setDraftWebKey]=useState('');
+  const [draftWebConfirmed,setDraftWebConfirmed]=useState(false);
   const [serverStatus, setServerStatus] = useState<{ db: boolean; or: boolean; google: boolean }>({
     db: false,
     or: false,
@@ -171,6 +177,9 @@ export default function HomePage() {
   useEffect(()=>{setSlashIndex(0)},[slash?.query,slashMatches.length]);
   const storedOr=Boolean(account?.user&&account.keys.openrouter);
   const storedGoogle=Boolean(account?.user&&account.keys.google);
+  const storedWeb=Boolean(account?.user&&account.keys.tavily);
+  const webReady=Boolean((webKey&&webConfirmed)||(!webKey&&storedWeb));
+  const webWanted=webPreference==='on'||(webPreference==='auto'&&wantsAutoSearch(input));
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const followLatest=useRef(true);
@@ -203,7 +212,7 @@ export default function HomePage() {
     const scope=account.user?.id??null;
     if(confirmedScope.current!==undefined&&confirmedScope.current!==scope){
       chatAbort.current?.abort();navigationRequest.current++;guestHistoryHydrated.current=false;
-      setWebOpen(false);setWebKey('');setWebConfirmed(false);
+      setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);setWebKey('');setWebConfirmed(false);setDraftWebKey('');setDraftWebConfirmed(false);
       try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* storage unavailable */}
       setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
     }
@@ -267,11 +276,6 @@ export default function HomePage() {
     requestAnimationFrame(() => inputRef.current?.focus());
     return true;
   }
-  function attachWebEvidence(e:WebEvidence){
-    const attached=stageContext('Web search sources',JSON.stringify(e),'web');
-    if(attached)setInput(v=>v.trim()?v:'Research '+e.query+' using the attached web sources.');
-    return attached;
-  }
   function useSkill(skill:Skill,expectedScope=skillAccountId){
     if(!expectedScope||currentSkillScope.current!==expectedScope||!skill||typeof skill.slug!=='string'||typeof skill.instructions!=='string')return false;
     return stageContext('Skill /'+skill.slug,skill.instructions,'skill');
@@ -308,7 +312,7 @@ export default function HomePage() {
   function startNewChat(tplSystem = '', tplPrompt = '') {
     if (loading) return;
     navigationRequest.current++;
-    cancelSkillSelection();setWebOpen(false);
+    cancelSkillSelection();setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);
     followLatest.current=true;
     setSidebarOpen(false);
     setCurrentId(null);
@@ -324,7 +328,7 @@ export default function HomePage() {
   async function openConversation(id: string) {
     if (loading) return;
     const navigation=++navigationRequest.current;
-    cancelSkillSelection();setWebOpen(false);
+    cancelSkillSelection();setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);
     followLatest.current=true;
     setSidebarOpen(false);
     setStagedContext([]);
@@ -399,7 +403,6 @@ export default function HomePage() {
   async function handleSend(recovery?: 'retry' | 'continue' | 'clarify',submitted?:{answers:string[];roundIndex:number}) {
     const last=messages.at(-1), lastUser=messages.at(-2);
     const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
-    if(!recovery&&webOpen){setNotice('Attach search sources or close the web search panel before sending.');return;}
     if(!recovery&&awaitingClarification){setNotice('Answer or dismiss the current clarification first.');return;}
     if(recovery&&lastUser?.role!=='user')return;
     if(recovery&&(lastUser?.guestRecoveryUnavailable||last?.guestRecoveryUnavailable)){setNotice(GUEST_CONTEXT_UNAVAILABLE);return;}
@@ -435,6 +438,33 @@ export default function HomePage() {
     try{taskContext=contextForTask(stagedContext,Boolean(recovery),lastUser?.context);}catch(e){setNotice(e instanceof Error?e.message:'Invalid attached context.');return;}
     const taskScope=currentSkillScope.current;
     const sameTaskScope=()=>currentSkillScope.current===taskScope;
+    // Search before committing a conversation turn; a failed/stopped search never sends the prompt.
+    // This branch runs only on a new Send, never on retry/continuation or clarification.
+    if(!recovery&&webWanted&&!taskContext?.some(c=>c.kind==='web')){
+      if(!webReady){setNotice('Connect Tavily and confirm your free plan in Connections, or turn Web search off for this message.');openKeys();return;}
+      const query=publicQuery(prompt,webQuery);
+      if(!query){setWebQueryOpen(true);setNotice('Enter a short public search query without private details, or turn Web search off. Your prompt has not been sent.');return;}
+      if((taskContext?.length??0)>=4||(taskContext??[]).filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>8000||(taskContext??[]).reduce((n,c)=>n+c.text.length,0)>48000){setNotice('Remove an attachment to make room for web sources, or switch Web search off.');return;}
+      const searchAbort=new AbortController();
+      chatAbort.current=searchAbort;setLoading(true);setWebSearching(true);setNotice('Searching public sources with Tavily (1 credit)…');
+      try{
+        const body=webKey?{query,key:webKey,freePlanConfirmed:true}:{query,accountId:taskScope};
+        const r=await fetch('/api/web/search',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',signal:searchAbort.signal,body:JSON.stringify(body)});
+        const data=await r.json();
+        if(searchAbort.signal.aborted)throw new DOMException('Stopped','AbortError');
+        if(!sameTaskScope())return;
+        if(!r.ok)throw Error(typeof data.error==='string'?data.error:'Search was unsuccessful.');
+        const evidence=parseWebEvidence(JSON.stringify(data));
+        if(!evidence||evidence.query!==query)throw Error('No valid search sources were returned.');
+        taskContext=contextForTask([...(taskContext??[]),{title:'Web search sources',kind:'web',text:JSON.stringify(evidence)}],false);
+      }catch(e){
+        if(sameTaskScope())setNotice(searchAbort.signal.aborted?'Search stopped. Your message is still here.':(e instanceof Error?e.message:'Search failed.')+' Your message is still here; send again to retry search or turn Web search off.');
+        return;
+      }finally{
+        if(chatAbort.current===searchAbort){chatAbort.current=null;setLoading(false);setWebSearching(false);}
+      }
+      if(searchAbort.signal.aborted||!sameTaskScope())return;
+    }
     const convId = currentId || crypto.randomUUID();
     if (!currentId) setCurrentId(convId);
 
@@ -461,7 +491,7 @@ export default function HomePage() {
     }
     // Consumed on Send even if generation stops/fails. Retry/Continue is
     // tied to userMsg.context, never to newly staged composer attachments.
-    if(!recovery){setInput('');setStagedContext([]);}
+    if(!recovery){setInput('');setStagedContext([]);setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);}
     setNotice('');setGenerationPart(1);setLoading(true);
     // Download the Markdown renderer in parallel with the selected provider.
     void import('@/components/ChatMarkdown');
@@ -695,20 +725,21 @@ export default function HomePage() {
   }
 
   async function saveKeys() {
-    const openrouter=draftOrKey.trim(),google=draftGoogleKey.trim();setKeyError('');
+    const openrouter=draftOrKey.trim(),google=draftGoogleKey.trim(),tavily=draftWebKey.trim();setKeyError('');
+    if(tavily&&(!validSearchKey(tavily)||!draftWebConfirmed)){setKeyError('Enter a valid Tavily key and confirm the free plan with pay-as-you-go disabled.');return;}
     if(google&&!validProviderKey('google',google)){setKeyError(providerKeyFormatError('google'));return;}
     if(syncKeys&&openrouter&&!validProviderKey('openrouter',openrouter)){setKeyError(providerKeyFormatError('openrouter'));return;}
     if(syncKeys&&account?.user){setKeySaving(true);try{
-      const body={accountId:account.user.id,...(openrouter?{openrouter}:{}),...(google?{google}:{})};
+      const body={accountId:account.user.id,...(openrouter?{openrouter}:{}),...(google?{google}:{}),...(tavily?{tavily,tavilyFreePlanConfirmed:true}:{})};
       const r=await fetch('/api/account/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const d=await r.json();if(!r.ok||!d.keys)throw Error(d.error||'Unable to save keys.');
-      setAccount(a=>a?{...a,keys:d.keys}:a);setOrKey('');setGoogleKey('');setDraftOrKey('');setDraftGoogleKey('');setShowKeys(false);setNotice('Keys saved privately to your account. Sign in on other devices to use them.');
+      setAccount(a=>a?{...a,keys:d.keys}:a);setOrKey('');setGoogleKey('');setDraftOrKey('');setDraftGoogleKey('');setWebKey('');setWebConfirmed(false);setDraftWebKey('');setDraftWebConfirmed(false);setShowKeys(false);setNotice('Keys saved privately to your account. Sign in on other devices to use them.');
     }catch(e){setKeyError(e instanceof Error?e.message:'Unable to save keys.')}finally{setKeySaving(false)};return}
-    setOrKey(openrouter);setGoogleKey(google);setShowKeys(false);setNotice('Connection settings updated for this session.');
+    setOrKey(openrouter);setGoogleKey(google);setWebKey(tavily);setWebConfirmed(Boolean(tavily&&draftWebConfirmed));setShowKeys(false);setNotice('Connection settings updated for this session.');
   }
-  async function removeSavedKey(provider:'openrouter'|'google'){
+  async function removeSavedKey(provider:'openrouter'|'google'|'tavily'){
     if(!account?.user||!window.confirm('Remove this saved key from your account on all devices?'))return;
-    setKeySaving(true);try{const r=await fetch('/api/account/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:account.user.id,[provider]:null})});const d=await r.json();if(!r.ok||!d.keys)throw Error('Unable to remove key.');setAccount(a=>a?{...a,keys:d.keys}:a);if(provider==='openrouter'){setOrKey('');setDraftOrKey('')}else{setGoogleKey('');setDraftGoogleKey('')}setNotice('Saved key removed.');}catch{setKeyError('Unable to remove the saved key. Try again.')}finally{setKeySaving(false)}
+    setKeySaving(true);try{const r=await fetch('/api/account/connections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:account.user.id,[provider]:null})});const d=await r.json();if(!r.ok||!d.keys)throw Error('Unable to remove key.');setAccount(a=>a?{...a,keys:d.keys}:a);if(provider==='openrouter'){setOrKey('');setDraftOrKey('')}else if(provider==='google'){setGoogleKey('');setDraftGoogleKey('')}else{setWebKey('');setWebConfirmed(false);setDraftWebKey('');setDraftWebConfirmed(false)}setNotice('Saved key removed.');}catch{setKeyError('Unable to remove the saved key. Try again.')}finally{setKeySaving(false)}
   }
 
 
@@ -724,8 +755,8 @@ export default function HomePage() {
     return true;
   }),[models,filter,search]);
 
-  useEffect(() => { if (showKeys) { setDraftOrKey(orKey); setDraftGoogleKey(googleKey);setKeyError(''); } }, [showKeys, orKey, googleKey]);
-  const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle);
+  useEffect(() => { if (showKeys) { setDraftOrKey(orKey); setDraftGoogleKey(googleKey);setDraftWebKey(webKey);setDraftWebConfirmed(webConfirmed);setKeyError(''); } }, [showKeys, orKey, googleKey, webKey, webConfirmed]);
+  const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle || webReady);
   const allTasks = useMemo(()=>{
     const remote=historyClient?historyState.items:conversations;
     return [...Object.values(localTasks).map(t=>t.summary).reverse(),...remote.filter(c=>!localTasks[c.id])]
@@ -735,7 +766,7 @@ export default function HomePage() {
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
   const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills'} as const;
   function selectTab(id: typeof tab) {
-    if(id!=='workspace'){cancelSkillSelection();setWebOpen(false);}
+    if(id!=='workspace'){cancelSkillSelection();setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);}
     if (id === 'execution') setExecutionVisited(true);
     if (id === 'agents') setAgentsVisited(true);
     setTab(id); setSidebarOpen(false);
@@ -788,7 +819,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map((m,index)=><MessageRow key={m.id} m={m} webSources={m.role==='assistant'&&messages[index-1]?.role==='user'?messages[index-1].context?.find(c=>c.kind==='web')?.text:undefined} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification&&!m.guestRecoveryUnavailable} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
+            </div> : <div className="message-list">{messages.map((m,index)=><MessageRow key={m.id} m={m} webSources={m.role==='assistant'&&messages[index-1]?.role==='user'?messages[index-1].context?.find(c=>c.kind==='web')?.text:undefined} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification&&!m.guestRecoveryUnavailable} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {webSearching?'Searching public web sources…':<>{messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</>}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
@@ -796,8 +827,8 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary>{c.kind==='web'?<WebSourceList text={c.text}/>:<pre>{c.text}</pre>}</details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              {webOpen&&<WebSearchPanel initialQuery={input.trim()} apiKey={webKey} setApiKey={setWebKey} confirmed={webConfirmed} setConfirmed={setWebConfirmed} onAttach={attachWebEvidence} onClose={()=>setWebOpen(false)}/>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span><button type="button" className="web-search-toggle" aria-label="Search web" aria-expanded={webOpen} disabled={loading||skillSelecting||awaitingClarification} onClick={()=>setWebOpen(v=>!v)}><Globe size={14}/> Web search</button>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification||webOpen} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
+              {webQueryOpen&&webWanted&&<section className="web-search-panel" aria-label="Public search query"><label>Public search query<input value={webQuery} maxLength={300} disabled={loading} onChange={e=>setWebQuery(e.target.value)} placeholder="Short public topic only"/></label><p>Only this query goes to Tavily. Your chat, attachments and skills are not sent.</p><button type="button" className="secondary-button" onClick={()=>{setWebQueryOpen(false);setWebQuery('')}}>Use message topic</button></section>}
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting||webSearching} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span><button type="button" className="web-search-toggle" aria-label="Search web" aria-pressed={webWanted} title={webPreference==='auto'?'Automatic web search for fresh public information':'Web search for this message'} disabled={loading||skillSelecting||awaitingClarification} onClick={()=>{setWebPreference(webWanted?'off':'on');if(webWanted){setWebQueryOpen(false);setWebQuery('')}}}><Globe size={14}/> Web search{webWanted?' on':webPreference==='off'?' off':' auto'}</button>{webWanted&&<button type="button" className="web-search-toggle web-query-button" aria-label="Edit public search query" disabled={loading} onClick={()=>setWebQueryOpen(v=>!v)}>Query</button>}{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
@@ -817,7 +848,7 @@ export default function HomePage() {
       </div>
       {modalOpen&&<div ref={modalHost} tabIndex={-1} style={{position:"absolute",width:0,height:0}}>
       {showAccount&&<AccountDialog close={()=>setShowAccount(false)}/>}
-      {showKeys&&<div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowKeys(false)}}><section className="key-modal" role="dialog" aria-modal="true" aria-labelledby="connections-title"><div className="modal-heading"><span className="model-icon"><KeyRound size={22}/></span><button className="icon-button" aria-label="Close connections" onClick={()=>setShowKeys(false)}><X size={20}/></button></div><h2 id="connections-title">Connect your models</h2><p>Use your own provider API keys. {account?.user?"You can save keys encrypted to your account, or keep them only in this tab.":"Keys stay in memory for this page session unless you sign in and explicitly save them."}</p>{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>{setShowKeys(false);openAccount()}}>Sign in to sync keys</button>}<label htmlFor="or-key">OpenRouter {serverStatus.or&&<small>Private server key available</small>}{storedOr&&<small>Saved in your account</small>}</label><input id="or-key" autoComplete="off" type="password" placeholder="sk-or-v1-…" value={draftOrKey} onChange={e=>setDraftOrKey(e.target.value)}/><label htmlFor="google-key">Google AI Studio {serverStatus.google&&<small>Private server key available</small>}{storedGoogle&&<small>Saved in your account</small>}</label><input id="google-key" autoComplete="off" type="password" placeholder="AQ.… or AIza…" maxLength={MAX_PROVIDER_KEY_LENGTH} value={draftGoogleKey} onChange={e=>setDraftGoogleKey(e.target.value)}/>{account?.user&&<><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={syncKeys} disabled={keySaving||account.vaultAvailable===false} onChange={e=>setSyncKeys(e.target.checked)}/><span>Save new keys to my account for all my devices. Empty fields leave already-saved keys unchanged.</span></label><div className="modal-buttons">{storedOr&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('openrouter')}>Remove saved OpenRouter key</button>}{storedGoogle&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('google')}>Remove saved Google key</button>}</div></>}<label className="mt-3 mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={allowGoogle} onChange={e=>setAllowGoogle(e.target.checked)}/><span>I understand Google usage depends on my project’s quotas and may incur charges if billing is enabled. Google will never be an automatic fallback.</span></label><div className="modal-help"><ShieldCheck size={18}/><span>Check each provider’s current free quotas and billing settings before sending prompts. Never share API keys in chat.</span></div><div>{keyError&&<p role="alert">{keyError}</p>}</div><div className="modal-buttons"><button className="secondary-button" onClick={()=>setShowKeys(false)}>Close</button><button className="primary-button" disabled={keySaving} onClick={saveKeys}>Apply connections <ArrowRight size={15}/></button></div></section></div>}
+      {showKeys&&<div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowKeys(false)}}><section className="key-modal" role="dialog" aria-modal="true" aria-labelledby="connections-title"><div className="modal-heading"><span className="model-icon"><KeyRound size={22}/></span><button className="icon-button" aria-label="Close connections" onClick={()=>setShowKeys(false)}><X size={20}/></button></div><h2 id="connections-title">Connect your models</h2><p>Use your own provider API keys. {account?.user?"You can save keys encrypted to your account, or keep them only in this tab.":"Keys stay in memory for this page session unless you sign in and explicitly save them."}</p>{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>{setShowKeys(false);openAccount()}}>Sign in to sync keys</button>}<label htmlFor="or-key">OpenRouter {serverStatus.or&&<small>Private server key available</small>}{storedOr&&<small>Saved in your account</small>}</label><input id="or-key" autoComplete="off" type="password" placeholder="sk-or-v1-…" value={draftOrKey} onChange={e=>setDraftOrKey(e.target.value)}/><label htmlFor="google-key">Google AI Studio {serverStatus.google&&<small>Private server key available</small>}{storedGoogle&&<small>Saved in your account</small>}</label><input id="google-key" autoComplete="off" type="password" placeholder="AQ.… or AIza…" maxLength={MAX_PROVIDER_KEY_LENGTH} value={draftGoogleKey} onChange={e=>setDraftGoogleKey(e.target.value)}/><label htmlFor="tavily-key">Tavily Web Search {storedWeb&&<small>Saved in your account</small>}</label><input id="tavily-key" autoComplete="off" type="password" spellCheck={false} maxLength={255} placeholder="tvly-…" value={draftWebKey} onChange={e=>{setDraftWebKey(e.target.value);setDraftWebConfirmed(false)}}/><p className="web-source-meta"><a href="https://app.tavily.com/" target="_blank" rel="noreferrer noopener">Get a free Tavily key <ArrowUpRight size={12}/></a>. Megan searches public topics automatically when needed; one basic search per task, 1 credit. Only the public query is sent.</p><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={draftWebConfirmed||(!draftWebKey&&storedWeb)} disabled={!draftWebKey&&storedWeb} onChange={e=>setDraftWebConfirmed(e.target.checked)}/><span>My Tavily account is on the free Researcher plan with pay-as-you-go disabled.</span></label>{account?.user&&<><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={syncKeys} disabled={keySaving||account.vaultAvailable===false} onChange={e=>setSyncKeys(e.target.checked)}/><span>Save new keys to my account for all my devices. Empty fields leave already-saved keys unchanged.</span></label><div className="modal-buttons">{storedOr&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('openrouter')}>Remove saved OpenRouter key</button>}{storedGoogle&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('google')}>Remove saved Google key</button>}{storedWeb&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('tavily')}>Remove saved Tavily key</button>}</div></>}<label className="mt-3 mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={allowGoogle} onChange={e=>setAllowGoogle(e.target.checked)}/><span>I understand Google usage depends on my project’s quotas and may incur charges if billing is enabled. Google will never be an automatic fallback.</span></label><div className="modal-help"><ShieldCheck size={18}/><span>Check each provider’s current free quotas and billing settings before sending prompts. Never share API keys in chat.</span></div><div>{keyError&&<p role="alert">{keyError}</p>}</div><div className="modal-buttons"><button className="secondary-button" onClick={()=>setShowKeys(false)}>Close</button><button className="primary-button" disabled={keySaving} onClick={saveKeys}>Apply connections <ArrowRight size={15}/></button></div></section></div>}
       </div>}
     </div>
   );

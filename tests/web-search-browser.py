@@ -1,4 +1,4 @@
-"""Actual UI, mocked Tavily and chat generation; no real credentials, external calls or charges."""
+"""Real browser UI, deterministic fixture responses; no Tavily or model calls."""
 import os,json
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -17,11 +17,11 @@ with sync_playwright() as p:
   def route(r):
    req=r.request;u=urlparse(req.url)
    if not req.url.startswith(BASE):outs.append(req.url);return r.abort()
-   if u.path=='/api/account':return r.fulfill(json={'configured':True,'user':None,'keys':{'openrouter':False,'google':False}})
+   if u.path=='/api/account':return r.fulfill(json={'configured':True,'user':None,'keys':{'openrouter':False,'google':False,'tavily':False}})
    if u.path=='/api/health':return r.fulfill(json={'workspaceMode':'byok','database':{'connected':False},'serverKeys':{}})
    if u.path=='/api/web/search':
     d=req.post_data_json;searches.append(d)
-    assert d=={'query':QUERY,'key':KEY,'freePlanConfirmed':True}
+    assert d=={'query':QUERY,'key':KEY,'freePlanConfirmed':True},d
     assert PRIVATE not in json.dumps(d)
     return r.fulfill(status=200 if len(searches)==2 else 429,json=EVIDENCE if len(searches)==2 else {'error':'Search credit limit reached.'})
    if u.path=='/api/chat':
@@ -38,24 +38,22 @@ with sync_playwright() as p:
   page.goto(BASE+'/workspace',wait_until='networkidle')
   page.get_by_role('button',name='Connect API key',exact=True).click()
   page.get_by_label('OpenRouter',exact=True).fill(ORKEY)
+  page.get_by_label('Tavily Web Search',exact=True).fill(KEY)
+  page.get_by_text('My Tavily account is on the free Researcher plan',exact=False).click()
   page.get_by_role('button',name='Apply connections').click()
-  page.get_by_role('textbox',name='Message Megan').fill(PRIVATE)
+  assert not searches
+  prompt=page.get_by_role('textbox',name='Message Megan')
+  prompt.fill('Search the web for '+QUERY)
+  assert page.get_by_role('button',name='Search web',exact=True).get_attribute('aria-pressed')=='true'
+  assert not searches
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Search credit limit reached.',exact=False).wait_for()
+  assert not chats and prompt.input_value()=='Search the web for '+QUERY
+  prompt.fill(PRIVATE)
   page.get_by_role('button',name='Search web',exact=True).click()
-  panel=page.get_by_role('region',name='Web search')
-  panel.get_by_label('Search query').fill(QUERY)
-  panel.get_by_label('Tavily API key').fill(KEY)
-  assert panel.get_by_role('button',name='Search (1 credit)').is_disabled()
-  panel.get_by_role('checkbox').check()
-  panel.get_by_role('button',name='Search (1 credit)').click()
-  panel.get_by_role('alert').get_by_text('Search credit limit reached.').wait_for()
-  assert not chats and panel.get_by_role('button',name='Attach sources').count()==0
-  panel.get_by_role('button',name='Search (1 credit)').click()
-  panel.get_by_role('link',name='[S1] Official release notes',exact=False).wait_for()
-  assert panel.get_by_role('link',name='[S1] Official release notes',exact=False).get_attribute('href')=='https://nextjs.org/blog'
+  page.get_by_role('button',name='Edit public search query').click()
+  page.get_by_role('region',name='Public search query').get_by_label('Public search query').fill(QUERY)
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-  panel.get_by_role('button',name='Attach sources').click()
-  page.locator('.staged-context').wait_for()
-  assert page.get_by_role('textbox',name='Message Megan').input_value()==PRIVATE
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('Answer completed in 2 free-model parts.').wait_for(timeout=60000)
   assert len(searches)==2 and len(chats)==2
@@ -66,6 +64,23 @@ with sync_playwright() as p:
   assert EXCERPT not in page.evaluate('JSON.stringify(sessionStorage)+JSON.stringify(localStorage)')
   assert page.locator('.message.user').count()==1 and page.locator('.message.assistant').count()==1
   assert not outs,outs
-  print(f'PASS {width}px: explicit free search, no key or chat sent in wrong payload, 429 visible, safe source links, same sources through automatic handoff, guest retention and no overflow')
+  page.reload(wait_until='networkidle')
+  assert len(searches)==2
+  assert page.get_by_role('button',name='Connect API key',exact=True).count()==1
+  # A held search is aborted by the same Stop control before any inference.
+  if width==1440:
+   page.get_by_role('button',name='Connect API key',exact=True).click()
+   page.get_by_label('OpenRouter',exact=True).fill(ORKEY)
+   page.get_by_label('Tavily Web Search',exact=True).fill(KEY)
+   page.get_by_text('My Tavily account is on the free Researcher plan',exact=False).click()
+   page.get_by_role('button',name='Apply connections').click()
+   page.evaluate('''() => { const f=window.fetch;window.fetch=(url,options)=>url==='/api/web/search'?new Promise((resolve,reject)=>{window.heldSearch=true;options.signal.addEventListener('abort',()=>reject(new DOMException('Stopped','AbortError')),{once:true})}):f(url,options) }''')
+   prompt.fill('Search the web for '+QUERY)
+   page.get_by_role('button',name='Send message').click()
+   page.wait_for_function('window.heldSearch===true')
+   page.get_by_role('button',name='Stop response').click()
+   page.get_by_text('Search stopped. Your message is still here.',exact=True).wait_for()
+   assert prompt.input_value()=='Search the web for '+QUERY and len(chats)==2
+  print(f'PASS {width}px: auto-search failure preserves input, explicit override only public query, no duplicate search through handoff, guest retention and no overflow/refresh search',flush=True)
   page.close()
  b.close()

@@ -1,3 +1,4 @@
+import {validProviderKey} from '../accounts/key-format';
 /** Only public search result metadata. No URLs returned here are fetched by Megan. */
 export const SEARCH_MAX_QUERY = 1000;
 export const SEARCH_MAX_SOURCES = 5;
@@ -8,7 +9,7 @@ const clean=(v:unknown,max:number)=>typeof v==='string'?v.replace(/[\u0000-\u001
 export type WebSource={id:number;title:string;url:string;excerpt:string};
 export type WebEvidence={query:string;checkedAt:string;sources:WebSource[]};
 export function validSearchKey(v:unknown):v is string{
- return typeof v==='string'&&/^tvly-[A-Za-z0-9_-]{15,250}$/.test(v);
+ return validProviderKey('tavily',v);
 }
 export function validSearchQuery(v:unknown):v is string{
  return typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=SEARCH_MAX_QUERY&&!secret.test(v)&&!/[\u0000-\u001f\u007f]/.test(v);
