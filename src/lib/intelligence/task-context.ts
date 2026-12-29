@@ -1,7 +1,8 @@
+import {parseWebEvidence} from '../web-search/sources';
 /** An explicitly selected, immutable task attachment. Never an executable tool. */
-export type ChatContext={title:string;text:string;kind?:'skill'};
+export type ChatContext={title:string;text:string;kind?:'skill'|'web'};
 export const CONTEXT_LIMITS={count:4,skill:48_000,reference:8_000,references:16_000,combined:56_000} as const;
-const probableSecret=/(?:sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
+const probableSecret=/(?:tvly-[A-Za-z0-9_-]{15,250}|sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
 const refError=()=>new Error('Attached context exceeds the per-message limit or contains invalid fields.');
 export function validateTaskContext(value:unknown):ChatContext[]|undefined{
  if(value===undefined)return undefined;
@@ -10,11 +11,12 @@ export function validateTaskContext(value:unknown):ChatContext[]|undefined{
  const result:ChatContext[]=value.map(raw=>{
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['title','text','kind'].includes(k)))throw refError();
   const {title,text,kind}=raw;
-  if(typeof title!=='string'||!title.trim()||title.length>180||seen.has(title)||typeof text!=='string'||!text.trim()||(kind!==undefined&&kind!=='skill')||text.length>(kind==='skill'?CONTEXT_LIMITS.skill:CONTEXT_LIMITS.reference))throw refError();
+  if(typeof title!=='string'||!title.trim()||title.length>180||seen.has(title)||typeof text!=='string'||!text.trim()||(kind!==undefined&&kind!=='skill'&&kind!=='web')||text.length>(kind==='skill'?CONTEXT_LIMITS.skill:CONTEXT_LIMITS.reference))throw refError();
   if(probableSecret.test(title)||probableSecret.test(text))throw new Error('A possible provider key was found in the attachment. Remove it before sending.');
-  seen.add(title);return {title,text,...(kind==='skill'?{kind}:{})};
+  if(kind==='web'&&!parseWebEvidence(text))throw refError();
+  seen.add(title);return {title,text,...(kind?{kind}:{})};
  });
- if(result.filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>CONTEXT_LIMITS.references||
+ if(result.filter(c=>c.kind==='web').length>1||result.filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>CONTEXT_LIMITS.references||
     result.reduce((n,c)=>n+c.text.length,0)>CONTEXT_LIMITS.combined)throw refError();
  return result.length?result:undefined;
 }

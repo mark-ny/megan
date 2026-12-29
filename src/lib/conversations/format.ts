@@ -15,7 +15,7 @@ export type SavedMessage={
 export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[]};
 export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
 export type SavedConversation={conversation:ConversationSummary;messages:SavedMessage[];systemPrompt:string};
-const probableSecret=/(?:sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
+const probableSecret=/(?:tvly-[A-Za-z0-9_-]{15,250}|sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
 export const validConversationId=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x)&&!probableSecret.test(x);
 export const validRevision=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>=0&&x<MAX_REVISION;
 const model=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.:/-]{1,200}$/.test(x);

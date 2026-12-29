@@ -2,7 +2,7 @@ export const CLARIFICATION_OPEN='<<<MEGAN_CLARIFICATION_V1>>>\n';
 export const CLARIFICATION_CLOSE='\n<<<END_MEGAN_CLARIFICATION>>>';
 export const MAX_CLARIFICATION_ROUNDS=2;
 const MAX_FRAME_CHARS=6500;
-const secret=/(?:sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
+const secret=/(?:tvly-[A-Za-z0-9_-]{15,250}|sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
 export type ClarificationQuestion={prompt:string;kind:'essential'|'preference';options?:string[];recommended?:number};
 export type ClarificationRound={questions:ClarificationQuestion[];answers?:string[];dismissed?:true};
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);

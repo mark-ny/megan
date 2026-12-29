@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import {
   Plus, ArrowUp, Sparkles, Cpu, Columns2, MessageSquare, KeyRound,
   Copy, Check, Trash2, RefreshCw, Database, X, Menu,
-  Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown, Square, BookOpen, Workflow, PanelsTopLeft, Paperclip, BrainCircuit, Image as ImageIcon, Film, ArrowUpRight
+  Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown, Square, BookOpen, Workflow, PanelsTopLeft, Paperclip, Globe, BrainCircuit, Image as ImageIcon, Film, ArrowUpRight
 } from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
 import WorkspaceVisual from '@/components/WorkspaceVisual';
@@ -14,6 +14,8 @@ import {classifyTask} from '@/lib/intelligence/smart-router';
 import {contextForTask} from '@/lib/intelligence/task-context';
 import {parseRounds,parseAnswers,parseQuestions,type ClarificationRound,type ClarificationQuestion} from '@/lib/intelligence/clarification';
 import ClarificationCard from '@/components/ClarificationCard';
+import WebSearchPanel,{WebSourceList} from '@/components/WebSearchPanel';
+import type {WebEvidence} from '@/lib/web-search/sources';
 import {rollingChatHistory,continuationDelta} from '@/lib/intelligence/continuation';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
@@ -60,13 +62,16 @@ interface ConversationSummary {
 }
 
 // Historical answers keep their React tree (and Markdown AST) while the active answer streams.
-const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact,onClarify,onDismiss,active,busy}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void;onClarify?:(answers:string[],roundIndex:number)=>void;onDismiss?:()=>void;active:boolean;busy:boolean}){
-  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.clarification?.map((round,i)=><ClarificationCard key={m.id+'-'+i+'-'+(round.answers?.join('|')??'pending')+'-'+Boolean(round.dismissed)} round={round} active={active&&i===m.clarification!.length-1} busy={busy} onSubmit={onClarify?(answers=>onClarify(answers,i)):undefined} onDiscard={onDismiss}/>)}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&m.guestRecoveryUnavailable&&active&&<div className="response-recovery" role="status"><strong>Original private context unavailable</strong><p>{GUEST_CONTEXT_UNAVAILABLE}</p></div>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
+const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact,onClarify,onDismiss,active,busy,webSources}:{m:Message;webSources?:string;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void;onClarify?:(answers:string[],roundIndex:number)=>void;onDismiss?:()=>void;active:boolean;busy:boolean}){
+  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&webSources&&m.content&&<details className="attachment-history web-answer-sources"><summary>Web sources · View links</summary><WebSourceList text={webSources} compact/></details>}{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary>{c.kind==='web'?<WebSourceList text={c.text}/>:<pre>{c.text}</pre>}</details>)}</details>}{m.clarification?.map((round,i)=><ClarificationCard key={m.id+'-'+i+'-'+(round.answers?.join('|')??'pending')+'-'+Boolean(round.dismissed)} round={round} active={active&&i===m.clarification!.length-1} busy={busy} onSubmit={onClarify?(answers=>onClarify(answers,i)):undefined} onDiscard={onDismiss}/>)}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&m.guestRecoveryUnavailable&&active&&<div className="response-recovery" role="status"><strong>Original private context unavailable</strong><p>{GUEST_CONTEXT_UNAVAILABLE}</p></div>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
 });
 
 export default function HomePage() {
   const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents' | 'skills'>('workspace');
   const [stagedContext, setStagedContext] = useState<ChatContext[]>([]);
+  const [webOpen,setWebOpen]=useState(false);
+  const [webKey,setWebKey]=useState('');
+  const [webConfirmed,setWebConfirmed]=useState(false);
   const [executionVisited, setExecutionVisited] = useState(false);
   const [agentsVisited, setAgentsVisited] = useState(false);
   const [models, setModels] = useState<AIModel[]>(DEFAULT_MODELS);
@@ -198,6 +203,7 @@ export default function HomePage() {
     const scope=account.user?.id??null;
     if(confirmedScope.current!==undefined&&confirmedScope.current!==scope){
       chatAbort.current?.abort();navigationRequest.current++;guestHistoryHydrated.current=false;
+      setWebOpen(false);setWebKey('');setWebConfirmed(false);
       try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* storage unavailable */}
       setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
     }
@@ -241,7 +247,7 @@ export default function HomePage() {
     return ()=>cancelAnimationFrame(frame);
   }, [messages, loading, tab]);
 
-  function stageContext(title: string, text: string, kind?: "skill"): boolean {
+  function stageContext(title: string, text: string, kind?: "skill"|"web"): boolean {
     if (loading || chatAbort.current) {
       setNotice('Stop or finish the current response before attaching another source.');
       return false;
@@ -260,6 +266,11 @@ export default function HomePage() {
     setNotice(kind==='skill'?'Skill attached for your next message. Review it before sending.':'Context staged. Review it below; it is sent to the selected provider only when you send a message.');
     requestAnimationFrame(() => inputRef.current?.focus());
     return true;
+  }
+  function attachWebEvidence(e:WebEvidence){
+    const attached=stageContext('Web search sources',JSON.stringify(e),'web');
+    if(attached)setInput(v=>v.trim()?v:'Research '+e.query+' using the attached web sources.');
+    return attached;
   }
   function useSkill(skill:Skill,expectedScope=skillAccountId){
     if(!expectedScope||currentSkillScope.current!==expectedScope||!skill||typeof skill.slug!=='string'||typeof skill.instructions!=='string')return false;
@@ -297,7 +308,7 @@ export default function HomePage() {
   function startNewChat(tplSystem = '', tplPrompt = '') {
     if (loading) return;
     navigationRequest.current++;
-    cancelSkillSelection();
+    cancelSkillSelection();setWebOpen(false);
     followLatest.current=true;
     setSidebarOpen(false);
     setCurrentId(null);
@@ -313,7 +324,7 @@ export default function HomePage() {
   async function openConversation(id: string) {
     if (loading) return;
     const navigation=++navigationRequest.current;
-    cancelSkillSelection();
+    cancelSkillSelection();setWebOpen(false);
     followLatest.current=true;
     setSidebarOpen(false);
     setStagedContext([]);
@@ -388,6 +399,7 @@ export default function HomePage() {
   async function handleSend(recovery?: 'retry' | 'continue' | 'clarify',submitted?:{answers:string[];roundIndex:number}) {
     const last=messages.at(-1), lastUser=messages.at(-2);
     const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
+    if(!recovery&&webOpen){setNotice('Attach search sources or close the web search panel before sending.');return;}
     if(!recovery&&awaitingClarification){setNotice('Answer or dismiss the current clarification first.');return;}
     if(recovery&&lastUser?.role!=='user')return;
     if(recovery&&(lastUser?.guestRecoveryUnavailable||last?.guestRecoveryUnavailable)){setNotice(GUEST_CONTEXT_UNAVAILABLE);return;}
@@ -723,7 +735,7 @@ export default function HomePage() {
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
   const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills'} as const;
   function selectTab(id: typeof tab) {
-    if(id!=='workspace')cancelSkillSelection();
+    if(id!=='workspace'){cancelSkillSelection();setWebOpen(false);}
     if (id === 'execution') setExecutionVisited(true);
     if (id === 'agents') setAgentsVisited(true);
     setTab(id); setSidebarOpen(false);
@@ -776,15 +788,16 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification&&!m.guestRecoveryUnavailable} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
+            </div> : <div className="message-list">{messages.map((m,index)=><MessageRow key={m.id} m={m} webSources={m.role==='assistant'&&messages[index-1]?.role==='user'?messages[index-1].context?.find(c=>c.kind==='web')?.text:undefined} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification&&!m.guestRecoveryUnavailable} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
                 <div className="staged-heading"><Paperclip size={15}/><strong>Attached context</strong><span>{stagedContext.reduce((n,c)=>n+c.text.length,0).toLocaleString()} characters</span></div>
-                {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
+                {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary>{c.kind==='web'?<WebSourceList text={c.text}/>:<pre>{c.text}</pre>}</details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
+              {webOpen&&<WebSearchPanel initialQuery={input.trim()} apiKey={webKey} setApiKey={setWebKey} confirmed={webConfirmed} setConfirmed={setWebConfirmed} onAttach={attachWebEvidence} onClose={()=>setWebOpen(false)}/>}
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span><button type="button" className="web-search-toggle" aria-label="Search web" aria-expanded={webOpen} disabled={loading||skillSelecting||awaitingClarification} onClick={()=>setWebOpen(v=>!v)}><Globe size={14}/> Web search</button>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification||webOpen} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
