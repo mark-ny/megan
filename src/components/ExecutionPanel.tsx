@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Code2, FileText, Download, Eye, Sparkles, ShieldCheck, WandSparkles, Monitor, Smartphone, Terminal, ArrowUpRight } from 'lucide-react';
+import { Code2, FileText, Download, Eye, ShieldCheck, Monitor, Smartphone, Terminal, ArrowUpRight } from 'lucide-react';
 import {
   ARTIFACT_KINDS, ARTIFACT_LIMIT_BYTES, ARTIFACT_TEMPLATES,
   buildArtifactPreview, createArtifactDownload, validateArtifact,
   type Artifact, type ArtifactKind,
 } from '@/lib/execution/artifacts';
-import { suggestSkills } from '@/lib/execution/skills';
+import MacroSkillsPanel from './MacroSkillsPanel';
 import { prepareSandboxPlan, SANDBOX_LIMITS, type SandboxPlan } from '@/lib/execution/sandbox';
 import styles from './execution/ExecutionPanel.module.css';
 
@@ -28,7 +28,6 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [viewport, setViewport] = useState<'desktop' | 'phone'>('desktop');
-  const [task, setTask] = useState('Build a responsive website and review the result');
   const [plan, setPlan] = useState<SandboxPlan | null>(null);
   const [planning, setPlanning] = useState(false);
 
@@ -115,7 +114,6 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
     }
   }
 
-  const suggestions = suggestSkills(task);
   const bytes = new TextEncoder().encode(artifact.source).byteLength;
   const stale = !!preview && (preview.artifact.source !== artifact.source || preview.artifact.kind !== artifact.kind || preview.artifact.title !== artifact.title);
   const codePlan = plan && plan.runtime === artifact.kind && plan.source === artifact.source ? plan : null;
@@ -181,13 +179,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
       </div>
 
       <div className={styles.secondary}>
-        <section className={styles.card} aria-label="Skill recommendations">
-          <div className={styles.cardHeading}><div><span className={styles.kicker}>03 / Skills</span><h2><Sparkles size={20}/> Find a relevant skill</h2></div><span className={styles.badge}>Local suggestions</span></div>
-          <label className={styles.label}>What are you working on?<textarea className={styles.task} rows={2} maxLength={1000} value={task} onChange={e => setTask(e.target.value)}/></label>
-          {suggestions.length ? <ul className={styles.skillList}>{suggestions.map(skill => <li key={skill.name}><WandSparkles size={16}/><div><strong>{skill.name}</strong><span>{skill.capability}</span></div><span className={styles.badge}>{skill.group}</span></li>)}</ul>
-            : <p className={styles.small}>Try describing a website, 3D scene, debugging task, release or video.</p>}
-          <p className={styles.small}>Suggestions use a reviewed subset of Macro Skills names. No private skill instructions are published or executed.</p>
-        </section>
+        <MacroSkillsPanel/>
 
         <section className={styles.card} aria-label="Isolated runner">
           <div className={styles.cardHeading}><div><span className={styles.kicker}>04 / Runner</span><h2><Terminal size={20}/> Isolated run plan</h2></div><span className={styles.badge}>Disabled</span></div>

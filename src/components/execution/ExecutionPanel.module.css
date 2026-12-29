@@ -49,3 +49,9 @@
 .digest{font-size:10px;overflow-wrap:anywhere}
 @media(max-width:920px){.workspace,.secondary{grid-template-columns:minmax(0,1fr)}.canvas{min-height:360px}.frame,.phone{height:360px}}
 @media(max-width:520px){.panel{padding:12px 2px 20px}.card{padding:12px}.fields{grid-template-columns:minmax(0,1fr)}.editor{min-height:235px}.canvas{min-height:300px;padding:5px}.frame,.phone{height:300px}.headingIcon{width:44px;height:44px}.guard{font-size:11px}.cardHeading h2{font-size:16px}}
+.macroTools{display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--line);padding-top:12px}
+.macroOutput{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;background:var(--bg);color:var(--text);border:1px solid var(--line);padding:10px;border-radius:8px}
+.draftSkills{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin:6px 0;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.draftSkills strong{color:var(--text)}
+.draftSkills small{font-size:10px}
+.actions label input[type=file]{width:135px;max-width:100%;font-size:10px}
