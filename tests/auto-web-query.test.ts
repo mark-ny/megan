@@ -12,3 +12,11 @@ test('private or complex context requires an independently supplied public query
  assert.equal(publicQuery('Hello','my private customer details'),undefined);
  assert.equal(isPublicSearchQuery('foo\nbar'),false);
 });
+
+test('public procurement discovery and deadline requests trigger automatically without explicit web wording',()=>{
+ for(const p of ['Search for open website tenders in Zambia','Find open web design tenders in Zambia','What is the latest deadline for Habitat Zambia’s website redevelopment consultancy?','Please find current website development RFPs in Kenya','Could you look for freelance jobs in Canada?','Check today’s procurement deadlines']) assert.equal(wantsAutoSearch(p),true,p);
+ assert.equal(publicQuery('Search for open website tenders in Zambia'),'open website tenders in Zambia');
+ assert.equal(publicQuery('Find open web design tenders in Zambia'),'open web design tenders in Zambia');
+ for(const p of ['Find the bug in this file','Find tenders in this spreadsheet','Find open tenders in my database','Do not search the web for open tenders','Don’t use web search for current news','Explain the history of tenders','Create a web search feature','Write a hypothetical tender proposal with current deadlines','List project tasks']) assert.equal(wantsAutoSearch(p),false,p);
+ for(const p of ['Search for open website tenders for my client','Find open tenders in Zambia and email john@example.com','Search for tenders with API key abcdef']) assert.equal(publicQuery(p),undefined,p);
+});

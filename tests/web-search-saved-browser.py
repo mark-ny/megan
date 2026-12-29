@@ -25,8 +25,8 @@ def setup(page):
    return r.fulfill(json={'conversation':{'id':cid,'title':d['title'],'modelId':d['modelId'],'messageCount':len(d['messages']),'revision':row['revision'],'updatedAt':'2026-12-29T00:00:00.000Z'}})
   if u.path=='/api/web/search':
    d=req.post_data_json;searches.append(d)
-   assert d=={'query':'What is the latest Next.js version','accountId':USER},d
-   return r.fulfill(json={'query':d['query'],'checkedAt':'2026-12-29T00:00:00.000Z','sources':[{'id':1,'title':'Official release','url':'https://nextjs.org/blog','excerpt':'Public fixture release note.'}]})
+   assert d=={'query':'open website tenders in Zambia','accountId':USER},d
+   return r.fulfill(json={'query':d['query'],'checkedAt':'2026-12-29T00:00:00.000Z','sources':[{'id':1,'title':'Public procurement fixture','url':'https://example.org/public-procurement','excerpt':'Synthetic procurement test result.'}]})
   if u.path=='/api/chat':
    d=req.post_data_json;chats.append(d)
    assert KEY not in json.dumps(d) and d['accountId']==USER
@@ -51,7 +51,7 @@ with sync_playwright() as p:
  assert m.locator('#tavily-key').input_value()==''
  assert m.locator('label[for=tavily-key]').get_by_text('Saved in your account').count()==1
  m.get_by_role('button',name='Close connections').click()
- m.get_by_role('textbox',name='Message Megan').fill('What is the latest Next.js version?')
+ m.get_by_role('textbox',name='Message Megan').fill('Search for open website tenders in Zambia')
  assert not searches
  m.get_by_role('button',name='Send message').click()
  m.get_by_text('Public answer [S1].',exact=False).wait_for()
