@@ -11,3 +11,18 @@ export async function saveSkill(account:string,skill:Skill,replace:boolean){cons
  const [,,rows]=await sql.transaction([sql`SELECT set_config('megan.account_id',${account},true)`,sql`SELECT pg_advisory_xact_lock(hashtextextended(${account},7431))`,query]);return rows.length===1
 }
 export async function deleteSkill(account:string,slug:string){const sql=db();const [,rows]=await sql.transaction([sql`SELECT set_config('megan.account_id',${account},true)`,sql`DELETE FROM megan_private.skills WHERE account_id=${account}::uuid AND slug=${slug} RETURNING slug`]);return rows.length===1}
+
+export async function saveSkills(account:string,skills:Skill[]){
+ const sql=db(),encrypted=skills.map(s=>({slug:s.slug,name:s.name,description:s.description,format:s.format,ciphertext:sealSkill(s.instructions,account,s.slug,secret())}));
+ const [,,rows]=await sql.transaction([
+  sql`SELECT set_config('megan.account_id',${account},true)`,
+  sql`SELECT pg_advisory_xact_lock(hashtextextended(${account},7431))`,
+  sql`INSERT INTO megan_private.skills(account_id,slug,name,description,format,ciphertext)
+   SELECT ${account}::uuid,x.slug,x.name,x.description,x.format,x.ciphertext
+   FROM jsonb_to_recordset(${JSON.stringify(encrypted)}::jsonb) AS x(slug text,name text,description text,format text,ciphertext text)
+   WHERE NOT EXISTS(SELECT 1 FROM megan_private.skills s WHERE s.account_id=${account}::uuid AND s.slug=x.slug)
+   ORDER BY x.slug LIMIT GREATEST(0,${MAX_SKILLS}-(SELECT count(*) FROM megan_private.skills WHERE account_id=${account}::uuid))
+   ON CONFLICT DO NOTHING RETURNING slug`
+ ]);
+ return rows.map(r=>String(r.slug));
+}

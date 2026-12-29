@@ -32,7 +32,7 @@ export class ChatError extends Error {
   constructor(public readonly status: number, message: string, public readonly retryable = false) { super(message); this.name = 'ChatError'; }
 }
 
-export const MAX_REQUEST_BYTES = 160_000;
+export const MAX_REQUEST_BYTES = 300_000;
 export const MAX_RESPONSE_BYTES = 1_500_000;
 export const MAX_REPLY_CHARS = 60_000;
 // Keep a margin beneath the 300-second Fluid function limit for cleanup.
@@ -102,9 +102,9 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
   }
   if (b.context !== undefined) {
     if (!Array.isArray(b.context) || b.context.length > 4 || b.context.some(c => !c || typeof c.title !== 'string' ||
-        c.title.length > 180 || typeof c.text !== 'string' || (c.kind!==undefined&&c.kind!=='skill') || c.text.length > (c.kind==='skill'?24_000:8_000)) ||
+        c.title.length > 180 || typeof c.text !== 'string' || (c.kind!==undefined&&c.kind!=='skill') || c.text.length > (c.kind==='skill'?48_000:8_000)) ||
         b.context.filter(c=>c.kind!=='skill').reduce((sum, c) => sum + c.text.length, 0)>16_000 ||
-        b.context.reduce((sum,c)=>sum+c.text.length,0) > (b.context.some(c=>c.kind==='skill')?32_000:16_000)) {
+        b.context.reduce((sum,c)=>sum+c.text.length,0) > (b.context.some(c=>c.kind==='skill')?56_000:16_000)) {
       throw new ChatError(400, 'Attached context exceeds the per-message limit.');
     }
   }

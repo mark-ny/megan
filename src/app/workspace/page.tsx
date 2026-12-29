@@ -185,7 +185,7 @@ export default function HomePage() {
       return false;
     }
     const next:ChatContext[] = [...stagedContext.filter(c => c.title !== title), {title,text,kind}];
-    if (next.length > 4 || next.filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>16000 || next.reduce((n,c)=>n+c.text.length,0) > (next.some(c=>c.kind==='skill')?32000:16000)) {
+    if (next.length > 4 || next.filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>16000 || next.reduce((n,c)=>n+c.text.length,0) > (next.some(c=>c.kind==='skill')?56000:16000)) {
       setNotice('The attachment total is too large. Remove earlier context before adding more. Nothing was attached.');
       return false;
     }
