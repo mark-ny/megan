@@ -23,7 +23,7 @@
 .fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.78fr);gap:10px}
 .label{font-size:11px;font-weight:650;color:var(--muted);display:flex;flex-direction:column;gap:6px}
 .field,.task,.editor{padding:9px 11px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:9px;width:100%;min-width:0;font:inherit;font-size:13px}
-.editor{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;min-height:310px;resize:vertical;tab-size:2;white-space:pre;overflow:auto}
+.editor{font-family:var(--megan-font);font-size:12px;line-height:1.6;min-height:310px;resize:vertical;tab-size:2;white-space:pre;overflow:auto}
 .editorMeta{display:flex;align-items:center;justify-content:space-between;font-size:10px;color:var(--muted)}
 .actions{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
 .canvas{display:flex;justify-content:center;align-items:stretch;min-height:420px;background:var(--surface);padding:9px;border-radius:10px;border:1px solid var(--line);overflow:hidden}

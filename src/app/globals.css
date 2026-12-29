@@ -69,7 +69,7 @@ select option,select optgroup{background:var(--panel);color:var(--text)}
 .select-chevron{position:absolute;right:0;bottom:11px;pointer-events:none;color:var(--muted)}
 .instruction-panel{margin:0 24px 10px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 .instruction-panel label,.key-modal label{display:block;font-size:12px;font-weight:650;margin-bottom:8px}
-.instruction-panel textarea,.compare-composer textarea,.key-modal input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font-size:13px}
+.instruction-panel textarea,.compare-composer textarea,.key-modal input:not([type=checkbox]):not([type=radio]){width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font-size:13px}
 .chat-feed{flex:1;min-height:0;overflow:auto;padding:10px 24px 16px}
 .welcome{max-width:690px;margin:auto;padding:clamp(12px,4vh,55px) 0 12px}
 .welcome-mark{width:62px;height:62px;margin-bottom:20px;border-radius:20px;box-shadow:var(--shadow)}
@@ -144,7 +144,7 @@ select option,select optgroup{background:var(--panel);color:var(--text)}
 .modal-heading{display:flex;justify-content:space-between;align-items:center}
 .key-modal h2{font-size:24px;letter-spacing:-.7px;font-weight:650;margin:18px 0 8px}
 .key-modal p{color:var(--muted);font-size:12px;line-height:1.65;margin-bottom:19px}
-.key-modal input{margin-bottom:17px}
+.key-modal input:not([type=checkbox]):not([type=radio]){margin-bottom:17px}
 .key-modal label small{color:var(--accent);font-weight:500}
 .modal-help{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:11px;line-height:1.55;background:var(--surface);border-radius:9px;padding:10px}
 .modal-help svg{flex-shrink:0;color:var(--accent)}

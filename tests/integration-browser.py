@@ -33,7 +33,7 @@ with sync_playwright() as pw:
                 unexpected.append(request.url);route.abort()
         page.route("**/*",intercept)
         page.goto(BASE.rstrip('/')+'/workspace',wait_until="networkidle")
-        page.get_by_role("heading",name=re.compile("Make space")).wait_for()
+        page.get_by_role("heading",name=re.compile("Think.*And build",re.S)).wait_for()
         assert page.locator(".core-poster").is_visible()
         def nav(label):
             if width<=760:page.get_by_role("button",name="Open navigation").click()

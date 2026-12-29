@@ -3,10 +3,11 @@
 import { useEffect, useState, useRef } from 'react';
 import {
   Plus, ArrowUp, Sparkles, Cpu, Columns2, MessageSquare, KeyRound,
-  Copy, Check, Trash2, RefreshCw, Database, Sun, Moon, X, Menu,
+  Copy, Check, Trash2, RefreshCw, Database, X, Menu,
   Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown, Square, BookOpen, Workflow, PanelsTopLeft, Paperclip
 } from 'lucide-react';
-import MeganCore from '@/components/MeganCore';
+import BrandIcon from '@/components/BrandIcon';
+import WorkspaceVisual from '@/components/WorkspaceVisual';
 import ChatMarkdown from '@/components/ChatMarkdown';
 import KnowledgePanel from '@/components/KnowledgePanel';
 import ExecutionPanel from '@/components/ExecutionPanel';
@@ -39,7 +40,6 @@ export default function HomePage() {
   const [stagedContext, setStagedContext] = useState<ChatContext[]>([]);
   const [executionVisited, setExecutionVisited] = useState(false);
   const [agentsVisited, setAgentsVisited] = useState(false);
-  const [dark, setDark] = useState(true);
   const [models, setModels] = useState<AIModel[]>(DEFAULT_MODELS);
   const [activeModelId, setActiveModelId] = useState('openrouter/free');
   const [compareA, setCompareA] = useState('openrouter/free');
@@ -100,14 +100,6 @@ export default function HomePage() {
   const feedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-  }, [dark]);
-
-  useEffect(() => {
-    try {
-      const theme = localStorage.getItem('megan_theme');
-      if (theme) setDark(theme === 'dark');
-    } catch { /* Storage can be unavailable. */ }
     setLoaded(true);
 
     fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(setAccount).catch(()=>setAccount({configured:false,user:null,keys:{openrouter:false,google:false}}));
@@ -139,9 +131,6 @@ export default function HomePage() {
     try { sessionStorage.setItem('megan_tasks_v2_byok', JSON.stringify(localTasks)); } catch { /* quota */ }
   }, [localTasks, loaded, workspaceMode, account]);
   useEffect(() => () => chatAbort.current?.abort(), []);
-  useEffect(() => {
-    if (loaded) try { localStorage.setItem('megan_theme', dark ? 'dark' : 'light'); } catch { /* unavailable */ }
-  }, [dark, loaded]);
   useEffect(() => {
     function escape(e: KeyboardEvent) { if (e.key === 'Escape') { setShowKeys(false); setSidebarOpen(false); } }
     window.addEventListener('keydown', escape);
@@ -441,7 +430,7 @@ export default function HomePage() {
     <div className="megan-shell">
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`megan-sidebar ${sidebarOpen ? 'is-open' : ''}`}>
-        <div className="brand"><a href="/" aria-label="Megan landing page" className="brand-emblem" ><Sparkles size={21}/></a><div><strong>Megan<span>.</span></strong><small>AI WORKSPACE</small></div><button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={19}/></button></div>
+        <div className="brand"><a href="/" aria-label="Megan landing page" className="brand-emblem" ><BrandIcon/></a><div><strong>Megan<span>.</span></strong><small>AI WORKSPACE</small></div><button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={19}/></button></div>
         <button className="primary-button new-task" onClick={() => startNewChat()} disabled={loading}><Plus size={18}/>New conversation</button>
         <nav className="megan-nav" aria-label="Main navigation">
           <span className="section-label">WORKSPACE</span>
@@ -453,13 +442,13 @@ export default function HomePage() {
         <div className="sidebar-footer">
           {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" onClick={()=>{chatAbort.current?.abort();void signOutAccount().catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
           <div className="storage-status"><ShieldCheck size={17}/><div><strong>{serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div></div>
-          <button onClick={() => setShowKeys(true)} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button>
+          <button onClick={() => setShowKeys(true)} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
         </div>
       </aside>
       <div className="megan-main">
         <header className="topbar">
-          <div className="topbar-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={22}/></button><div className="breadcrumb"><span className="mobile-brand">Megan.</span><span>Workspace</span><span className="crumb-slash">/</span><strong>{tabLabels[tab]}</strong></div></div>
-          <div className="topbar-actions">{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}<button className="secondary-button connect-button" aria-label={hasAnyKey?'Connections':'Connect API key'} onClick={() => setShowKeys(true)}><span className={`status-dot ${hasAnyKey?'connected':''}`}/><KeyRound size={15}/><span>{hasAnyKey?'Connections':'Connect API key'}</span></button><button className="icon-button" onClick={() => setDark(d=>!d)} aria-label={dark?'Use light theme':'Use dark theme'}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button></div>
+          <div className="topbar-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={22}/></button><div className="breadcrumb"><a href="/" className="mobile-brand" aria-label="Megan landing page">Megan.</a><span>Workspace</span><span className="crumb-slash">/</span><strong>{tabLabels[tab]}</strong></div></div>
+          <div className="topbar-actions">{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}<button className="secondary-button connect-button" aria-label={hasAnyKey?'Connections':'Connect API key'} onClick={() => setShowKeys(true)}><span className={`status-dot ${hasAnyKey?'connected':''}`}/><KeyRound size={15}/><span>{hasAnyKey?'Connections':'Connect API key'}</span></button></div>
         </header>
         {notice && <div className="notice" role="status"><span>{notice}</span><button className="icon-button" aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={16}/></button></div>}
         {tab === 'workspace' && <>
@@ -469,12 +458,12 @@ export default function HomePage() {
             {!messages.length ? <div className="welcome">
               <div className="motion-hero">
                 <div className="motion-copy">
-                  <div className="hero-kicker"><span className="hero-kicker-icon"><Sparkles size={16}/></span>Megan / AI workspace</div>
-                  <h1>Make space for<br className="desktop-break"/> better ideas<span>.</span></h1>
+                  <div className="hero-kicker"><span className="hero-kicker-icon"><BrandIcon/></span>Megan / AI workspace</div>
+                  <h1>Think.<br/>And build.</h1>
                   <p>Chat with your choice of models, bring your documents, create artifacts and organize specialist workflows in one workspace.</p>
                   <div className="hero-actions"><button className="primary-button hero-start" onClick={() => inputRef.current?.focus()}>Start a conversation <ArrowRight size={17}/></button><button className="hero-link" onClick={() => setTab('models')}>Explore models <ArrowRight size={15}/></button></div>
                 </div>
-                <MeganCore dark={dark}/>
+                <WorkspaceVisual/>
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
