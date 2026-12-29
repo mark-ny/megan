@@ -21,8 +21,10 @@ import {slashQuery,MAX_SKILL_CHARS,type Skill,type SkillSummary} from '@/lib/ski
 import '@/components/SkillsPanel.css';
 import '@/components/ChatArtifactLayout.css';
 import {useChatArtifact} from '@/components/useChatArtifact';
+import {useFocusBoundary,useMobileDrawer} from '@/components/useFocusBoundary';
 import {useAccountHistory} from '@/components/useAccountHistory';
 import {HistoryRequestError} from '@/lib/accounts/history-client';
+import {sanitizeGuestHistory,GUEST_HISTORY_KEY,GUEST_CONTEXT_UNAVAILABLE} from '@/lib/accounts/guest-history';
 
 const PanelLoading=()=> <div className="panel-loading" role="status">Loading workspace…</div>;
 const ChatMarkdown=memo(dynamic(()=>import('@/components/ChatMarkdown'),{ssr:false,loading:()=> <span className="panel-loading">Formatting response…</span>}));
@@ -47,6 +49,7 @@ interface Message {
   truncated?: boolean;
   context?: ChatContext[];
   clarification?:ClarificationRound[];
+  guestRecoveryUnavailable?:boolean;
 }
 
 interface ConversationSummary {
@@ -58,7 +61,7 @@ interface ConversationSummary {
 
 // Historical answers keep their React tree (and Markdown AST) while the active answer streams.
 const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact,onClarify,onDismiss,active,busy}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void;onClarify?:(answers:string[],roundIndex:number)=>void;onDismiss?:()=>void;active:boolean;busy:boolean}){
-  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.clarification?.map((round,i)=><ClarificationCard key={m.id+'-'+i+'-'+(round.answers?.join('|')??'pending')+'-'+Boolean(round.dismissed)} round={round} active={active&&i===m.clarification!.length-1} busy={busy} onSubmit={onClarify?(answers=>onClarify(answers,i)):undefined} onDiscard={onDismiss}/>)}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
+  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.clarification?.map((round,i)=><ClarificationCard key={m.id+'-'+i+'-'+(round.answers?.join('|')??'pending')+'-'+Boolean(round.dismissed)} round={round} active={active&&i===m.clarification!.length-1} busy={busy} onSubmit={onClarify?(answers=>onClarify(answers,i)):undefined} onDiscard={onDismiss}/>)}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&m.guestRecoveryUnavailable&&active&&<div className="response-recovery" role="status"><strong>Original private context unavailable</strong><p>{GUEST_CONTEXT_UNAVAILABLE}</p></div>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
 });
 
 export default function HomePage() {
@@ -103,7 +106,8 @@ export default function HomePage() {
   const {client:historyClient,state:historyState}=useAccountHistory(accountHistoryId);
   const navigationRequest=useRef(0);
   const confirmedScope=useRef<string|null|undefined>(undefined);
-  useEffect(()=>{if(account?.configured&&!account.user&&new URLSearchParams(location.search).get('signin')==='1')setShowAccount(true)},[account]);
+  const guestHistoryHydrated=useRef(false);
+  useEffect(()=>{if(account?.configured&&!account.user&&new URLSearchParams(location.search).get('signin')==='1')openAccount()},[account]);
   const [syncKeys,setSyncKeys]=useState(false);
   const [keySaving,setKeySaving]=useState(false);
   const [keyError,setKeyError]=useState('');
@@ -124,6 +128,15 @@ export default function HomePage() {
   const [showKeys, setShowKeys] = useState(false);
   const [orKey, setOrKey] = useState('');
   const [googleKey, setGoogleKey] = useState('');
+  const mobile=useMobileDrawer();
+  const modalHost=useRef<HTMLDivElement>(null),drawer=useRef<HTMLElement>(null),menuTrigger=useRef<HTMLButtonElement>(null),connectionTrigger=useRef<HTMLButtonElement>(null);
+  const previousModalTrigger=useRef<HTMLElement|null>(null);
+  const modalOpen=showKeys||showAccount;
+  function openKeys(){if(!modalOpen)previousModalTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setShowKeys(true);}
+  function openAccount(){if(!modalOpen)previousModalTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setShowAccount(true);}
+  function openNavigation(){setSidebarOpen(true);}
+  useFocusBoundary({root:modalHost,active:modalOpen,close:()=>{setShowKeys(false);setShowAccount(false)},restore:()=>previousModalTrigger.current??connectionTrigger.current,initial:'input:not([disabled])',dialogWithin:true});
+  useFocusBoundary({root:drawer,active:mobile&&sidebarOpen&&!modalOpen,close:()=>setSidebarOpen(false),restore:()=>menuTrigger.current,initial:'button.mobile-close'});
   const [draftOrKey, setDraftOrKey] = useState('');
   const [draftGoogleKey, setDraftGoogleKey] = useState('');
   const [serverStatus, setServerStatus] = useState<{ db: boolean; or: boolean; google: boolean }>({
@@ -184,15 +197,36 @@ export default function HomePage() {
     if(!account)return;
     const scope=account.user?.id??null;
     if(confirmedScope.current!==undefined&&confirmedScope.current!==scope){
-      chatAbort.current?.abort();navigationRequest.current++;setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
+      chatAbort.current?.abort();navigationRequest.current++;guestHistoryHydrated.current=false;
+      try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* storage unavailable */}
+      setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
     }
     confirmedScope.current=scope;
   },[account?.user?.id,account?.configured]);
-  useEffect(()=>{if(loaded&&workspaceMode==='byok'&&account&&!account.user){try{const saved=sessionStorage.getItem('megan_tasks_v2_byok');if(saved)setLocalTasks(prev=>({...JSON.parse(saved),...prev}));}catch{/* storage unavailable */}}},[loaded,workspaceMode,account?.user?.id,account?.configured]);
-  useEffect(() => {
-    if (!loaded || workspaceMode !== 'byok' || !account || account.user) return;
-    try { sessionStorage.setItem('megan_tasks_v2_byok', JSON.stringify(localTasks)); } catch { /* quota */ }
-  }, [localTasks, loaded, workspaceMode, account]);
+  useEffect(()=>{
+    if(!loaded||workspaceMode!=='byok'||!account)return;
+    if(account.user){
+      guestHistoryHydrated.current=false;
+      // Never leave guest attachment snapshots after a verified sign-in.
+      try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* storage unavailable */}
+      return;
+    }
+    if(!guestHistoryHydrated.current){
+      guestHistoryHydrated.current=true;
+      try{
+        const raw=sessionStorage.getItem(GUEST_HISTORY_KEY);
+        if(raw){
+          const saved=sanitizeGuestHistory<typeof localTasks>(JSON.parse(raw));
+          // Migrate existing plaintext snapshots before admitting them to UI state.
+          sessionStorage.setItem(GUEST_HISTORY_KEY,JSON.stringify(saved));
+          setLocalTasks(prev=>({...saved,...prev}));
+        }
+      }catch{try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* unavailable storage */}}
+      // Never serialize the previous account/render's state during hydration.
+      return;
+    }
+    try{sessionStorage.setItem(GUEST_HISTORY_KEY,JSON.stringify(sanitizeGuestHistory(localTasks)));}catch{/* quota */}
+  },[localTasks,loaded,workspaceMode,account]);
   useEffect(() => () => chatAbort.current?.abort(), []);
   useEffect(() => {
     function escape(e: KeyboardEvent) { if (e.key === 'Escape') { setShowKeys(false); setSidebarOpen(false); } }
@@ -356,6 +390,7 @@ export default function HomePage() {
     const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
     if(!recovery&&awaitingClarification){setNotice('Answer or dismiss the current clarification first.');return;}
     if(recovery&&lastUser?.role!=='user')return;
+    if(recovery&&(lastUser?.guestRecoveryUnavailable||last?.guestRecoveryUnavailable)){setNotice(GUEST_CONTEXT_UNAVAILABLE);return;}
     if(recovery&&recovery!=='clarify'&&!recoverable)return;
     const originalRounds=last?.clarification??[];
     let rounds:ClarificationRound[]=recovery?originalRounds.filter(r=>Boolean(r.answers)):[];
@@ -379,10 +414,10 @@ export default function HomePage() {
     if(recovery&&originalModel&&model.id!==originalModel){setNotice('The original model is unavailable. Refresh the model catalog before resuming.');return;}
     if(clarificationRecovery&&lastUser?.provider&&lastUser.provider!==model.provider){setNotice('Reconnect the original provider before resuming.');return;}
     if (!(model.provider === 'google' ? googleKey || serverStatus.google || storedGoogle : orKey || serverStatus.or || storedOr)) {
-      setShowKeys(true); setNotice('Connect a key for the selected provider. Your prompt is still here.'); return;
+      openKeys(); setNotice('Connect a key for the selected provider. Your prompt is still here.'); return;
     }
     if (model.provider === 'google' && !allowGoogle) {
-      setShowKeys(true); setNotice('Confirm your Google billing and quota settings before sending.'); return;
+      openKeys(); setNotice('Confirm your Google billing and quota settings before sending.'); return;
     }
     let taskContext:ChatContext[]|undefined;
     try{taskContext=contextForTask(stagedContext,Boolean(recovery),lastUser?.context);}catch(e){setNotice(e instanceof Error?e.message:'Invalid attached context.');return;}
@@ -590,9 +625,9 @@ export default function HomePage() {
     const prompt = cmpInput.trim();
     if (!prompt || cmpLoading) return;
     const ready = [compareA,compareB].every(id => getModel(id).provider === 'google' ? googleKey || serverStatus.google || storedGoogle : orKey || serverStatus.or || storedOr);
-    if (!ready) { setShowKeys(true); setNotice('Connect keys for both selected providers.'); return; }
+    if (!ready) { openKeys(); setNotice('Connect keys for both selected providers.'); return; }
     if ([compareA,compareB].some(id=>getModel(id).provider==='google') && !allowGoogle) {
-      setShowKeys(true);setNotice('Confirm Google billing and quotas before running Google comparisons.');return;
+      openKeys();setNotice('Confirm Google billing and quotas before running Google comparisons.');return;
     }
     setCmpLoading(true);
     setCmpOutA({ text: 'Thinking...' });
@@ -698,8 +733,8 @@ export default function HomePage() {
 
   return (
     <div className="megan-shell">
-      {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`megan-sidebar ${sidebarOpen ? 'is-open' : ''}`}>
+      {sidebarOpen && <button className="mobile-backdrop" tabIndex={-1} aria-hidden="true" inert={modalOpen} aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside ref={drawer} inert={modalOpen||(mobile&&!sidebarOpen)} role={mobile&&sidebarOpen&&!modalOpen?"dialog":undefined} aria-modal={mobile&&sidebarOpen&&!modalOpen?true:undefined} aria-label={mobile&&sidebarOpen?"Workspace navigation":undefined} className={`megan-sidebar ${sidebarOpen ? 'is-open' : ''}`}>
         <div className="brand"><a href="/" aria-label="Megan landing page" className="brand-emblem" ><BrandIcon/></a><div><strong>Megan<span>.</span></strong><small>AI WORKSPACE</small></div><button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={19}/></button></div>
         <button className="primary-button new-task" onClick={() => startNewChat()} disabled={loading||skillSelecting}><Plus size={18}/>New conversation</button>
         <nav className="megan-nav" aria-label="Main navigation">
@@ -714,15 +749,15 @@ export default function HomePage() {
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">{historyState.loading?'Loading saved conversations…':'Your conversations will appear here.'}</p>}
         </section>
         <div className="sidebar-footer">
-          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
+          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>openAccount()}>Sign in</button>}</div>}
           <div className="storage-status"><ShieldCheck size={17}/><div><strong>{historyClient?(historyState.pending?'Syncing conversations…':historyState.loading?'Loading history…':historyState.unsaved.length?'Unsaved local conversation':'Private cloud history'):serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{historyClient?(historyState.error?'History sync needs attention':historyState.pending?'Saving to your account':historyState.loading?'Reading account history':historyState.unsaved.length?'Keep this tab open or copy your text':'Synced to your account'):serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div>{historyClient&&historyState.error&&<button className="icon-button" title={historyState.error} aria-label="Refresh conversation history" onClick={()=>void historyClient.refresh()}><RefreshCw size={15}/></button>}</div>
-          <button onClick={() => setShowKeys(true)} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
+          <button onClick={() => openKeys()} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
         </div>
       </aside>
-      <div className="megan-main">
+      <div className="megan-main" inert={modalOpen||(mobile&&sidebarOpen)}>
         <header className="topbar">
-          <div className="topbar-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={22}/></button><div className="breadcrumb"><a href="/" className="mobile-brand" aria-label="Megan landing page">Megan.</a><span>Workspace</span><span className="crumb-slash">/</span><strong>{tabLabels[tab]}</strong></div></div>
-          <div className="topbar-actions">{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}<button className="secondary-button connect-button" aria-label={hasAnyKey?'Connections':'Connect API key'} onClick={() => setShowKeys(true)}><span className={`status-dot ${hasAnyKey?'connected':''}`}/><KeyRound size={15}/><span>{hasAnyKey?'Connections':'Connect API key'}</span></button></div>
+          <div className="topbar-left"><button ref={menuTrigger} className="icon-button menu-button" aria-label="Open navigation" aria-expanded={sidebarOpen} onClick={() => openNavigation()}><Menu size={22}/></button><div className="breadcrumb"><a href="/" className="mobile-brand" aria-label="Megan landing page">Megan.</a><span>Workspace</span><span className="crumb-slash">/</span><strong>{tabLabels[tab]}</strong></div></div>
+          <div className="topbar-actions">{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>openAccount()}>Sign in</button>}<button ref={connectionTrigger} className="secondary-button connect-button" aria-label={hasAnyKey?'Connections':'Connect API key'} onClick={() => openKeys()}><span className={`status-dot ${hasAnyKey?'connected':''}`}/><KeyRound size={15}/><span>{hasAnyKey?'Connections':'Connect API key'}</span></button></div>
         </header>
         {notice && <div className="notice" role="status"><span>{notice}</span><button className="icon-button" aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={16}/></button></div>}
         {tab === 'workspace' && <div className={`workspace-chat-layout ${chatArtifact.open?'workspace-with-artifact':''}`}><div className="workspace-chat-pane">
@@ -741,7 +776,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
+            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification&&!m.guestRecoveryUnavailable} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
@@ -749,14 +784,14 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
           <div className="compare-grid">{[{label:'Model A',id:compareA,set:setCompareA,out:cmpOutA},{label:'Model B',id:compareB,set:setCompareB,out:cmpOutB}].map(pane=><section key={pane.label} className="compare-panel"><div className="compare-select"><label>{pane.label}</label><select aria-label={pane.label} value={pane.id} disabled={cmpLoading} onChange={e=>pane.set(e.target.value)}>{modelOptions}</select></div><div className="compare-output"><div className="model-meta"><span>{providerLabel(getModel(pane.id))}</span>{pane.out.latency!==undefined&&<span>{pane.out.latency}s</span>}</div>{pane.out.error?<p className="error-text">{pane.out.text}</p>:<ChatMarkdown content={pane.out.text||'The response will appear here.'}/>}{pane.out.text&&!pane.out.error&&!cmpLoading&&<button className="copy-button" onClick={()=>copy(pane.out.text,pane.label)}>{copiedId===pane.label?<Check size={14}/>:<Copy size={14}/>} Copy</button>}</div></section>)}</div>
           <div className="compare-composer"><textarea aria-label="Comparison prompt" placeholder="Enter a prompt to run on both models…" rows={3} value={cmpInput} onChange={e=>setCmpInput(e.target.value)} maxLength={30000}/><button className="primary-button" disabled={cmpLoading||!cmpInput.trim()} onClick={handleCompare}>{cmpLoading?<RefreshCw className="spin" size={17}/>:<Columns2 size={17}/>} {cmpLoading?'Running both…':'Run both'}</button></div>
         </main>}
-        {tab === 'skills' && <SkillsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>setShowAccount(true)} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
+        {tab === 'skills' && <SkillsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
         {tab === 'knowledge' && <KnowledgePanel onUseContext={text => stageContext('Knowledge excerpts',text)}/>}
         {executionVisited && <main className="section-view phase-panel" hidden={tab !== 'execution'}><ExecutionPanel onUseInChat={text=>stageContext('Artifact excerpt',text)}/></main>}
         {agentsVisited && <main className="section-view phase-panel" hidden={tab !== 'agents'}><AgentsPanel sessionPersistence={workspaceMode==='byok'&&Boolean(account)&&!account?.user} accountId={storedOr?account?.user?.id:undefined}/></main>}
@@ -767,8 +802,10 @@ export default function HomePage() {
           <div className="model-grid">{filteredModels.map(m=><article className="model-card" key={m.id}><div className="model-card-top"><span className="model-icon"><Cpu size={20}/></span><span className="provider-tag">{providerLabel(m)}</span></div><h2>{m.name}</h2><span className="model-id">{m.id}</span><p>{m.desc}</p><div className="model-tags"><span>{m.context} context</span>{m.coding&&<span>Coding</span>}{m.vision&&<span>Vision-capable</span>}</div><button disabled={loading} className="secondary-button" onClick={()=>{setActiveModelId(m.id);setTab('workspace')}}>Use model <ArrowRight size={15}/></button></article>)}</div>{!filteredModels.length&&<p className="history-empty">No matching models. Try another search.</p>}
         </main>}
       </div>
+      {modalOpen&&<div ref={modalHost} tabIndex={-1} style={{position:"absolute",width:0,height:0}}>
       {showAccount&&<AccountDialog close={()=>setShowAccount(false)}/>}
-      {showKeys&&<div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowKeys(false)}}><section className="key-modal" role="dialog" aria-modal="true" aria-labelledby="connections-title"><div className="modal-heading"><span className="model-icon"><KeyRound size={22}/></span><button className="icon-button" aria-label="Close connections" onClick={()=>setShowKeys(false)}><X size={20}/></button></div><h2 id="connections-title">Connect your models</h2><p>Use your own provider API keys. {account?.user?"You can save keys encrypted to your account, or keep them only in this tab.":"Keys stay in memory for this page session unless you sign in and explicitly save them."}</p>{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>{setShowKeys(false);setShowAccount(true)}}>Sign in to sync keys</button>}<label htmlFor="or-key">OpenRouter {serverStatus.or&&<small>Private server key available</small>}{storedOr&&<small>Saved in your account</small>}</label><input id="or-key" autoComplete="off" type="password" placeholder="sk-or-v1-…" value={draftOrKey} onChange={e=>setDraftOrKey(e.target.value)}/><label htmlFor="google-key">Google AI Studio {serverStatus.google&&<small>Private server key available</small>}{storedGoogle&&<small>Saved in your account</small>}</label><input id="google-key" autoComplete="off" type="password" placeholder="AQ.… or AIza…" maxLength={MAX_PROVIDER_KEY_LENGTH} value={draftGoogleKey} onChange={e=>setDraftGoogleKey(e.target.value)}/>{account?.user&&<><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={syncKeys} disabled={keySaving||account.vaultAvailable===false} onChange={e=>setSyncKeys(e.target.checked)}/><span>Save new keys to my account for all my devices. Empty fields leave already-saved keys unchanged.</span></label><div className="modal-buttons">{storedOr&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('openrouter')}>Remove saved OpenRouter key</button>}{storedGoogle&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('google')}>Remove saved Google key</button>}</div></>}<label className="mt-3 mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={allowGoogle} onChange={e=>setAllowGoogle(e.target.checked)}/><span>I understand Google usage depends on my project’s quotas and may incur charges if billing is enabled. Google will never be an automatic fallback.</span></label><div className="modal-help"><ShieldCheck size={18}/><span>Check each provider’s current free quotas and billing settings before sending prompts. Never share API keys in chat.</span></div><div>{keyError&&<p role="alert">{keyError}</p>}</div><div className="modal-buttons"><button className="secondary-button" onClick={()=>setShowKeys(false)}>Close</button><button className="primary-button" disabled={keySaving} onClick={saveKeys}>Apply connections <ArrowRight size={15}/></button></div></section></div>}
+      {showKeys&&<div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)setShowKeys(false)}}><section className="key-modal" role="dialog" aria-modal="true" aria-labelledby="connections-title"><div className="modal-heading"><span className="model-icon"><KeyRound size={22}/></span><button className="icon-button" aria-label="Close connections" onClick={()=>setShowKeys(false)}><X size={20}/></button></div><h2 id="connections-title">Connect your models</h2><p>Use your own provider API keys. {account?.user?"You can save keys encrypted to your account, or keep them only in this tab.":"Keys stay in memory for this page session unless you sign in and explicitly save them."}</p>{account?.configured&&!account.user&&<button className="secondary-button" onClick={()=>{setShowKeys(false);openAccount()}}>Sign in to sync keys</button>}<label htmlFor="or-key">OpenRouter {serverStatus.or&&<small>Private server key available</small>}{storedOr&&<small>Saved in your account</small>}</label><input id="or-key" autoComplete="off" type="password" placeholder="sk-or-v1-…" value={draftOrKey} onChange={e=>setDraftOrKey(e.target.value)}/><label htmlFor="google-key">Google AI Studio {serverStatus.google&&<small>Private server key available</small>}{storedGoogle&&<small>Saved in your account</small>}</label><input id="google-key" autoComplete="off" type="password" placeholder="AQ.… or AIza…" maxLength={MAX_PROVIDER_KEY_LENGTH} value={draftGoogleKey} onChange={e=>setDraftGoogleKey(e.target.value)}/>{account?.user&&<><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={syncKeys} disabled={keySaving||account.vaultAvailable===false} onChange={e=>setSyncKeys(e.target.checked)}/><span>Save new keys to my account for all my devices. Empty fields leave already-saved keys unchanged.</span></label><div className="modal-buttons">{storedOr&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('openrouter')}>Remove saved OpenRouter key</button>}{storedGoogle&&<button className="secondary-button" disabled={keySaving} onClick={()=>removeSavedKey('google')}>Remove saved Google key</button>}</div></>}<label className="mt-3 mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={allowGoogle} onChange={e=>setAllowGoogle(e.target.checked)}/><span>I understand Google usage depends on my project’s quotas and may incur charges if billing is enabled. Google will never be an automatic fallback.</span></label><div className="modal-help"><ShieldCheck size={18}/><span>Check each provider’s current free quotas and billing settings before sending prompts. Never share API keys in chat.</span></div><div>{keyError&&<p role="alert">{keyError}</p>}</div><div className="modal-buttons"><button className="secondary-button" onClick={()=>setShowKeys(false)}>Close</button><button className="primary-button" disabled={keySaving} onClick={saveKeys}>Apply connections <ArrowRight size={15}/></button></div></section></div>}
+      </div>}
     </div>
   );
 }

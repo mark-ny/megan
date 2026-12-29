@@ -38,7 +38,8 @@ with sync_playwright() as p:
         page.route('**/*', intercept)
         page.goto(url.rstrip('/')+'/workspace', wait_until='networkidle')
         if not page.get_by_role('heading',name='Build, preview, export.').count():
-            page.get_by_role('button', name=re.compile('execution',re.I)).first.click()
+            if width<=760:page.get_by_role('button',name='Open navigation').click()
+            page.get_by_role('navigation',name='Main navigation').get_by_role('button',name='Artifacts',exact=True).click()
         page.get_by_role('heading',name='Build, preview, export.').wait_for()
         frame = page.frame_locator('iframe[title="Static artifact preview"]')
         frame.get_by_role("heading",name="Make the first impression count.").wait_for()

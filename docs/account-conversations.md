@@ -1,6 +1,6 @@
 # Private account conversation sync
 
-Authenticated conversation history is independent of provider requests. Save a snapshot when a user submits a prompt and after the response completes, stops, or fails; do not send per-token writes. The account sign-in determines access, not a URL account hint. Guest history remains in the existing tab session, and the legacy private owner's database remains separate. Never copy guest content or legacy conversations into an account automatically.
+Authenticated conversation history is independent of provider requests. Save a snapshot when a user submits a prompt and after the response completes, stops, or fails; do not send per-token writes. The account sign-in determines access, not a URL account hint. Guest chat messages remain in the existing tab session, but reference attachment content and submitted clarification answers remain active-tab memory only. On restore, existing guest snapshots are sanitized and affected turns are marked unavailable for recovery; the original answer stays visible. The legacy private owner's database remains separate. Never copy guest content or legacy conversations into an account automatically.
 
 ## API
 
