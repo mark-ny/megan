@@ -26,3 +26,21 @@ test('same-origin account mutations reject missing, cross-site and spoofed origi
  assert.equal(sameOrigin(new Request('http://internal/api/account'),true),false);
  assert.equal(sameOrigin(new Request('http://internal/api/account',{headers:{Origin:'https://megan.example','Sec-Fetch-Site':'cross-site'}}),true),false)}finally{if(prior===undefined)delete process.env.MEGAN_PUBLIC_ORIGIN;else process.env.MEGAN_PUBLIC_ORIGIN=prior}
 });
+
+test('Google authorization and standard keys round-trip in the existing encrypted vault',()=>{
+  const keys=['AIza'+'a'.repeat(35),'AQ.'+'example_9-'.repeat(17),'AQ.'+'x'.repeat(509),'AQ.'+'sample+/_.'.repeat(20)+'=='];
+  for(const key of keys){
+    assert.ok(validProviderKey('google',key));
+    const ciphertext=encryptProviderKey(key,'account-a','google',secret);
+    assert.ok(ciphertext.length<=1024);assert.ok(!ciphertext.includes(key));
+    assert.equal(decryptProviderKey(ciphertext,'account-a','google',secret),key);
+    assert.throws(()=>decryptProviderKey(ciphertext,'account-b','google',secret));
+    assert.equal(validProviderKey('openrouter',key),false);
+    const payload={provider:'google',modelId:'gemini-fixture',allowGoogle:true,messages:[{role:'user',content:'Hello'}],apiKey:key};
+    assert.equal(validateChat(payload,new Set(['gemini-fixture'])).apiKey,key);
+  }
+  for(const key of ['AQ.','AQ.'+'x'.repeat(510),'AQ.'+'x'.repeat(32)+'\r\nX-Injected: bad','AQ.'+'x'.repeat(32)+'\n','AQ.'+'x'.repeat(32)+' ','AQ.'+'x'.repeat(16)+'"','AQ.'+'x'.repeat(20)+':secret','not-a-key','sk-or-v1-'+'a'.repeat(64)]){
+    assert.equal(validProviderKey('google',key),false);
+    assert.throws(()=>encryptProviderKey(key,'account-a','google',secret));
+  }
+});

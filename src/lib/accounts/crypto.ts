@@ -1,9 +1,6 @@
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
-export type KeyProvider='openrouter'|'google';
-export function isProvider(value:unknown):value is KeyProvider{return value==='openrouter'||value==='google'}
-export function validProviderKey(provider:KeyProvider,value:unknown):value is string {
-  return typeof value==='string' && (provider==='openrouter'?/^sk-or-v1-[A-Za-z0-9_-]{24,200}$/:/^AIza[A-Za-z0-9_-]{20,100}$/).test(value);
-}
+import {validProviderKey,type KeyProvider} from './key-format';
+export {validProviderKey,isProvider,type KeyProvider} from './key-format';
 function secret(encoded:string){const key=Buffer.from(encoded,'base64');if(key.length!==32)throw Error('Vault unavailable');return key}
 function aad(id:string,provider:KeyProvider){return Buffer.from(JSON.stringify(['megan-provider-v1',id,provider]),'utf8')}
 export function encryptProviderKey(key:string,id:string,provider:KeyProvider,encoded:string){

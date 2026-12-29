@@ -113,9 +113,9 @@ test('no fallback after partial output, denial, or malformed/incomplete stream',
   }
 });
 test('Google stream skips thought parts, never falls back; key is header not URL',async()=>{
-  const result=await runCompletion({...input,provider:'google',modelId:'gemini-helium',allowGoogle:true,allowFallback:true},'fixture-google',signal(),()=>{},fetcher(async(url,init)=>{
-    assert.match(url,/:streamGenerateContent\?alt=sse$/);assert.ok(!url.includes('fixture-google'));
-    assert.equal((init!.headers as any)['x-goog-api-key'],'fixture-google');
+  const result=await runCompletion({...input,provider:'google',modelId:'gemini-helium',allowGoogle:true,allowFallback:true},'AQ.'+'fixture_test_'.repeat(12),signal(),()=>{},fetcher(async(url,init)=>{
+    assert.match(url,/:streamGenerateContent\?alt=sse$/);assert.ok(!url.includes('AQ.'));assert.ok(!url.includes('fixture_test_'));
+    assert.equal((init!.headers as any)['x-goog-api-key'],'AQ.'+'fixture_test_'.repeat(12));
     return sse([{candidates:[{content:{parts:[{thought:true,text:'hidden'},{text:'Visible'}]}}]}, {candidates:[{finishReason:'STOP'}]}]);
   }));
   assert.equal(result.reply,'Visible');
