@@ -32,7 +32,7 @@ with sync_playwright() as pw:
             else:
                 unexpected.append(request.url);route.abort()
         page.route("**/*",intercept)
-        page.goto(BASE,wait_until="networkidle")
+        page.goto(BASE.rstrip('/')+'/workspace',wait_until="networkidle")
         page.get_by_role("heading",name=re.compile("Make space")).wait_for()
         assert page.locator(".core-poster").is_visible()
         def nav(label):

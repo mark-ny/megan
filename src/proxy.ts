@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { workspaceAuthorized, workspaceIsPrivate } from '@/lib/workspace-auth';
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   if (workspaceIsPrivate() && !(await workspaceAuthorized(req))) {
     return new NextResponse('Private Megan workspace. Sign in to continue.', {
       status: 401,

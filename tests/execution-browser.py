@@ -36,7 +36,7 @@ with sync_playwright() as p:
             external.append(request)
             route.abort()
         page.route('**/*', intercept)
-        page.goto(url, wait_until='networkidle')
+        page.goto(url.rstrip('/')+'/workspace', wait_until='networkidle')
         if not page.get_by_role('heading',name='Build, preview, export.').count():
             page.get_by_role('button', name=re.compile('execution',re.I)).first.click()
         page.get_by_role('heading',name='Build, preview, export.').wait_for()

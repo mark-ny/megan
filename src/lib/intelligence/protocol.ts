@@ -11,6 +11,7 @@ export interface ChatRequest {
   systemPrompt?: string;
   messages: ChatMessage[];
   apiKey?: string;
+  accountId?: string;
   stream?: boolean;
   routing?: RoutingMode;
   allowFallback?: boolean;
@@ -81,7 +82,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
   for (const k of ['stream', 'allowFallback', 'allowGoogle'] as const) {
     if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new ChatError(400, 'Invalid option.');
   }
-  for (const [k, limit] of [['systemPrompt', 12_000], ['apiKey', 512], ['conversationId', 100], ['conversationTitle', 120]] as const) {
+  for (const [k, limit] of [['systemPrompt', 12_000], ['apiKey', 512], ['accountId', 100], ['conversationId', 100], ['conversationTitle', 120]] as const) {
     if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > limit)) throw new ChatError(400, 'Invalid message metadata.');
   }
   if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 100 ||
@@ -102,7 +103,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
   return {
     provider: provider as Provider, modelId, messages: b.messages.map(m => ({ role: m.role, content: m.content })),
     conversationId: b.conversationId as string | undefined, conversationTitle: b.conversationTitle as string | undefined,
-    systemPrompt: b.systemPrompt as string | undefined, apiKey: b.apiKey as string | undefined, stream: b.stream === true,
+    systemPrompt: b.systemPrompt as string | undefined, apiKey: b.apiKey as string | undefined, accountId:b.accountId as string | undefined, stream: b.stream === true,
     routing: b.routing === 'reasoning' ? 'reasoning' : 'selected', allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
     context: b.context as ChatContext[] | undefined,
   };

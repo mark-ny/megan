@@ -49,7 +49,7 @@ function TaskCard({task,job,onDecision}:{task:AgentTask;job:Job;onDecision:(id:s
   );
 }
 
-export default function AgentsPanel({sessionPersistence=true}:{sessionPersistence?:boolean}={}){
+export default function AgentsPanel({sessionPersistence=true,accountId}:{sessionPersistence?:boolean;accountId?:string}={}){
   const [goal,setGoal]=useState(''),[context,setContext]=useState(''),[mode,setMode]=useState<RunMode>('local');
   const [gate,setGate]=useState(false),[apiKey,setApiKey]=useState('');
   const [job,setJob]=useState<Job|null>(null),[notice,setNotice]=useState('');
@@ -94,7 +94,7 @@ export default function AgentsPanel({sessionPersistence=true}:{sessionPersistenc
     const taskSignal=AbortSignal.any([signal,AbortSignal.timeout(Math.min(25000,remaining))]);
     const response=await fetch('/api/agents/draft',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({role:task.role,goal:snapshot.goal,context:snapshot.context,dependencies:dependencyContext(snapshot,task),apiKey:key}),signal:taskSignal
+      body:JSON.stringify({role:task.role,goal:snapshot.goal,context:snapshot.context,dependencies:dependencyContext(snapshot,task),apiKey:key,accountId}),signal:taskSignal
     });
     const data=await response.json().catch(()=>null);
     if(!response.ok||typeof data?.text!=='string')throw new Error(typeof data?.error==='string'?data.error:'Unable to obtain a model draft.');
@@ -107,7 +107,7 @@ export default function AgentsPanel({sessionPersistence=true}:{sessionPersistenc
   async function run(from:Job){
     if(active.current || !['ready','running','awaiting-approval'].includes(from.status)) return;
     const key=apiKey.trim();
-    if(from.mode==='model'&&!/^sk-or-v1-[A-Za-z0-9_-]{24,200}$/.test(key)){
+    if(from.mode==='model'&&!accountId&&!/^sk-or-v1-[A-Za-z0-9_-]{24,200}$/.test(key)){
       setNotice('Enter your own OpenRouter API key for this run, or create a local-only plan.');return;
     }
     const controller=new AbortController();active.current=controller;
@@ -167,7 +167,7 @@ export default function AgentsPanel({sessionPersistence=true}:{sessionPersistenc
           {(['local','model'] as const).map(m=><label key={m} className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm"><input type="radio" name="agent-mode" value={m} checked={mode===m} onChange={()=>setMode(m)} disabled={busy||awaiting} className="mt-1 accent-[var(--accent)]"/><span><strong>{m==='local'?'Local planning':'Free-model drafts'}</strong><span className="mt-1 block text-xs text-[var(--muted)]">{m==='local'?'Deterministic planning artifacts; no internet or AI calls.':'Up to eight bounded steps; supplied context goes to OpenRouter free-model routing. Drafts are unverified.'}</span></span></label>)}
         </div>
       </fieldset>
-      {mode==='model'&&<div className="mt-4"><label htmlFor="agent-key" className="text-sm font-semibold">Your OpenRouter API key</label><input id="agent-key" type="password" autoComplete="off" value={apiKey} onChange={e=>setApiKey(e.target.value)} disabled={busy} className={inputClass} placeholder="sk-or-v1-…"/><p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">Your key is held in memory only and sent to OpenRouter through Megan when you start. No shared key, no paid-model fallback. Free provider limits still apply.</p></div>}
+      {mode==='model'&&<div className="mt-4"><label htmlFor="agent-key" className="text-sm font-semibold">Your OpenRouter API key {accountId&&<span>(saved account key available)</span>}</label><input id="agent-key" type="password" autoComplete="off" value={apiKey} onChange={e=>setApiKey(e.target.value)} disabled={busy} className={inputClass} placeholder="sk-or-v1-…"/><p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">Your key is held in memory only and sent to OpenRouter through Megan when you start. No shared key, no paid-model fallback. Free provider limits still apply.</p></div>}
       <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={gate} onChange={e=>setGate(e.target.checked)} disabled={busy||awaiting} className="mt-1 accent-[var(--accent)]"/> Include explicit review of a proposed external action</label>
       <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={createPlan} disabled={!goal.trim()||busy||awaiting} className={primary}><Bot size={17}/> Create team plan</button>{job?.status==='ready'&&<button type="button" onClick={()=>void run(job)} className={secondary}><Play size={16}/> Run reviewed plan</button>}{(busy||awaiting)&&<button type="button" onClick={stop} className={secondary}><StopCircle size={17}/> Cancel run</button>}</div>
       {notice&&<p role="status" aria-live="polite" className="mt-3 text-xs leading-relaxed text-[var(--muted)]">{notice}</p>}

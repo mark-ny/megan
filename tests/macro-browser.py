@@ -17,7 +17,7 @@ with sync_playwright() as p:
     page=context.new_page()
     if mobile:
         page.add_init_script("File.prototype.text = function(){ return Promise.reject(new Error('simulated mobile read failure')) }")
-    page.goto(url)
+    page.goto(url.rstrip('/')+'/workspace')
     if password:
         direct=context.request.get(url+'/api/macro-skills')
         assert direct.status==200, direct.status
