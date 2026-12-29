@@ -210,9 +210,7 @@ export const WORK_TEMPLATES = [
     id: 'debug',
     title: 'Bug Debugger',
     system: 'You are a methodical debugging specialist. Identify the root cause first, explain why it happens, then provide the exact fixed code.',
-    prompt: 'Find and fix the bug in this code/error:
-
-',
+    prompt: 'Find and fix the bug in this code/error:\n\n',
   },
   {
     id: 'copy',
@@ -230,9 +228,7 @@ export const WORK_TEMPLATES = [
     id: 'summarize',
     title: 'Summarize & Extract',
     system: 'Extract only verified facts, action items, decisions, and key numbers from the provided text. Organize cleanly with bullet points.',
-    prompt: 'Summarize the key points and action items from:
-
-',
+    prompt: 'Summarize the key points and action items from:\n\n',
   },
   {
     id: 'plan',

@@ -16,7 +16,7 @@ export async function GET() {
         const p = m?.pricing || {};
         const isFree =
           typeof m?.id === 'string' &&
-          (m.id.endsWith(':free') || (String(p.prompt) === '0' && String(p.completion) === '0'));
+          m.id.endsWith(':free') && String(p.prompt) === '0' && String(p.completion) === '0';
         if (!isFree || map.has(m.id)) continue;
         const ctx = Number(m.context_length || 0);
         const ctxLabel =

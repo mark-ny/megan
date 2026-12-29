@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { workspaceAuthorized, workspaceIsPrivate } from '@/lib/workspace-auth';
+import { DEFAULT_MODELS } from '@/lib/models';
 import { ensureSchema, getSql, hasDatabase } from '@/lib/db';
 
 interface ChatMessage {
@@ -18,16 +20,31 @@ interface ChatPayload {
 }
 
 export async function POST(req: Request) {
+  const authorized = await workspaceAuthorized(req);
+  if (workspaceIsPrivate() && !authorized) return NextResponse.json({ error: 'Private workspace sign-in required' }, { status: 401 });
   let body: ChatPayload;
   try {
-    body = await req.json();
+    const raw = await req.text();
+    if (raw.length > 160000) return NextResponse.json({ error: 'Request too large' }, { status: 413 });
+    body = JSON.parse(raw);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid body');
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
   }
 
   const { provider, modelId, modelName, systemPrompt = '', messages = [], apiKey, conversationId, conversationTitle } = body;
-  if (!provider || !modelId || !Array.isArray(messages) || messages.length === 0) {
-    return NextResponse.json({ error: 'Missing required fields (provider, modelId, messages)' }, { status: 400 });
+  const validModel = typeof modelId === 'string' && modelId.length <= 200 && (
+    provider === 'google' ? DEFAULT_MODELS.some(m => m.provider === 'google' && m.id === modelId) :
+    provider === 'openrouter' && (modelId === 'openrouter/free' || /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+:free$/.test(modelId))
+  );
+  if (!validModel || !Array.isArray(messages) || !messages.length || messages.length > 100 ||
+      messages.some(m => !m || !['user','assistant'].includes(m.role) || typeof m.content !== 'string' || m.content.length > 30000) ||
+      messages[messages.length - 1].role !== 'user' || typeof systemPrompt !== 'string' || systemPrompt.length > 12000 ||
+      (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 512)) ||
+      (conversationId !== undefined && (typeof conversationId !== 'string' || conversationId.length > 100)) ||
+      (conversationTitle !== undefined && typeof conversationTitle !== 'string') ||
+      (modelName !== undefined && typeof modelName !== 'string')) {
+    return NextResponse.json({ error: 'Invalid model or message payload' }, { status: 400 });
   }
 
   const start = Date.now();
@@ -35,10 +52,10 @@ export async function POST(req: Request) {
 
   try {
     if (provider === 'google') {
-      const key = (apiKey || process.env.GOOGLE_AI_STUDIO_API_KEY || '').trim();
+      const key = (apiKey || (authorized ? process.env.GOOGLE_AI_STUDIO_API_KEY : '') || '').trim();
       if (!key) {
         return NextResponse.json(
-          { error: 'Missing Google AI Studio API key. Add GOOGLE_AI_STUDIO_API_KEY in Vercel or enter it in Settings.' },
+          { error: 'Missing Google AI Studio API key. Connect your Google AI Studio key in Settings.' },
           { status: 401 }
         );
       }
@@ -48,24 +65,24 @@ export async function POST(req: Request) {
         parts: [{ text: m.content || ' ' }],
       }));
 
-      const payload: Record<string, unknown> = { contents };
+      const payload: Record<string, unknown> = { contents, generationConfig: { maxOutputTokens: 4096 } };
       if (systemPrompt.trim()) {
         payload.systemInstruction = { parts: [{ text: systemPrompt.trim() }] };
       }
       // Note: Do not send deprecated temperature/top_p/top_k for Gemini 3.5+ / Helium
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          signal: AbortSignal.timeout(55000),
           body: JSON.stringify(payload),
         }
       );
 
       if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
-        const msg = errJson?.error?.message || `Google AI Studio returned HTTP ${res.status}`;
+        const msg = `Google AI Studio returned HTTP ${res.status}`;
         return NextResponse.json({ error: msg }, { status: res.status });
       }
 
@@ -76,10 +93,10 @@ export async function POST(req: Request) {
         .map((p: { text: string }) => p.text)
         .join('');
     } else {
-      const key = (apiKey || process.env.OPENROUTER_API_KEY || '').trim();
+      const key = (apiKey || (authorized ? process.env.OPENROUTER_API_KEY : '') || '').trim();
       if (!key) {
         return NextResponse.json(
-          { error: 'Missing OpenRouter API key. Add OPENROUTER_API_KEY in Vercel or enter it in Settings.' },
+          { error: 'Missing OpenRouter API key. Connect your OpenRouter key in Settings.' },
           { status: 401 }
         );
       }
@@ -99,12 +116,12 @@ export async function POST(req: Request) {
           Authorization: `Bearer ${key}`,
           'X-Title': 'FreeStack AI (Megan)',
         },
-        body: JSON.stringify({ model: modelId, messages: formatted }),
+        body: JSON.stringify({ model: modelId, messages: formatted, max_tokens: 4096 }),
+        signal: AbortSignal.timeout(55000),
       });
 
       if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
-        const msg = errJson?.error?.message || `OpenRouter returned HTTP ${res.status}`;
+        const msg = `OpenRouter returned HTTP ${res.status}`;
         return NextResponse.json({ error: msg }, { status: res.status });
       }
 
@@ -113,7 +130,7 @@ export async function POST(req: Request) {
     }
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Upstream provider error' },
+      { error: 'Upstream provider request failed' },
       { status: 502 }
     );
   }
@@ -121,7 +138,7 @@ export async function POST(req: Request) {
   const latency = Number(((Date.now() - start) / 1000).toFixed(2));
 
   // Persist turn to Neon PostgreSQL if configured
-  if (hasDatabase() && conversationId) {
+  if (authorized && hasDatabase() && conversationId) {
     try {
       await ensureSchema();
       const sql = getSql();

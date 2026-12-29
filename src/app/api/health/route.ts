@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
+import { workspaceAuthorized } from '@/lib/workspace-auth';
+
+export const dynamic = 'force-dynamic';
 import { ensureSchema, getSql, hasDatabase } from '@/lib/db';
 
-export async function GET() {
-  const dbConfigured = hasDatabase();
+export async function GET(req: Request) {
+  const authorized = await workspaceAuthorized(req);
+  const dbConfigured = authorized && hasDatabase();
   let dbConnected = false;
   let dbError: string | null = null;
 
@@ -13,7 +17,7 @@ export async function GET() {
       await sql`SELECT 1`;
       dbConnected = true;
     } catch (err) {
-      dbError = err instanceof Error ? err.message : 'Database connection failed';
+      dbError = 'Database connection failed';
     }
   }
 
@@ -21,8 +25,8 @@ export async function GET() {
     ok: true,
     database: { configured: dbConfigured, connected: dbConnected, error: dbError },
     serverKeys: {
-      openrouter: Boolean(process.env.OPENROUTER_API_KEY),
-      google: Boolean(process.env.GOOGLE_AI_STUDIO_API_KEY),
+      openrouter: authorized && Boolean(process.env.OPENROUTER_API_KEY),
+      google: authorized && Boolean(process.env.GOOGLE_AI_STUDIO_API_KEY),
     },
   });
 }

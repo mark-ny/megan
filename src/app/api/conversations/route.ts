@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
+import { workspaceAuthorized } from '@/lib/workspace-auth';
+
+export const dynamic = 'force-dynamic';
 import { ensureSchema, getSql, hasDatabase } from '@/lib/db';
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (!(await workspaceAuthorized(req))) return NextResponse.json({ conversations: [], databaseConfigured: false });
   if (!hasDatabase()) {
     return NextResponse.json({ conversations: [], databaseConfigured: false });
   }
@@ -21,13 +25,14 @@ export async function GET() {
     return NextResponse.json({ conversations: rows, databaseConfigured: true });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to load conversations' },
+      { error: 'Failed to load conversations' },
       { status: 500 }
     );
   }
 }
 
 export async function POST(req: Request) {
+  if (!(await workspaceAuthorized(req))) return NextResponse.json({ error: 'Private workspace sign-in required' }, { status: 401 });
   if (!hasDatabase()) {
     return NextResponse.json({ error: 'DATABASE_URL is not configured' }, { status: 503 });
   }
@@ -52,7 +57,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ id, title, modelId, systemPrompt });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to create conversation' },
+      { error: 'Failed to create conversation' },
       { status: 500 }
     );
   }

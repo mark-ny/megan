@@ -1,33 +1,22 @@
-# Megan — FreeStack AI (Vercel + Neon)
+# Megan — AI Workspace
 
-Full-stack Next.js (App Router) website for running the best free models from **OpenRouter** and **Google AI Studio**, deployed on **Vercel** with **Neon PostgreSQL** for persistent conversation storage.
+A Next.js workspace for OpenRouter and Google AI Studio with chat, side-by-side model comparison, reusable prompts, and a model directory.
 
-## Stack
-- **Frontend:** Next.js 15 + React 19 + TypeScript + Tailwind CSS (Vercel)
-- **Backend API:** Next.js Route Handlers (`/api/chat`, `/api/models`, `/api/conversations`, `/api/health`)
-- **Database:** Neon Serverless PostgreSQL (`@neondatabase/serverless`)
+## Getting started
 
-## 1. Push to your `megan` GitHub repo
-Unzip this project, open a terminal inside the folder, and run:
-
-```bash
-git init
-git add .
-git commit -m "Initial commit: FreeStack AI (Next.js + Vercel + Neon)"
-git branch -M main
-git remote add origin https://github.com/<YOUR-USERNAME>/megan.git
-git push -u origin main
+```sh
+npm ci
+npm run dev
+npm run build
 ```
 
-## 2. Set up Neon PostgreSQL
-1. Create a free database at https://console.neon.tech
-2. Copy your **Connection String** (`postgresql://...`).
-3. Optional: run `db/schema.sql` in the Neon SQL Editor (tables are also auto-created automatically on first API call).
+**Default mode:** visitors can connect their own API keys for the current page session. Chat history stays in browser session storage. No shared server keys or Neon data are accessible. Google model IDs are a curated starting list; access, limits and pricing depend on the user's provider account. The workspace supports text chat, not image uploads.
 
-## 3. Deploy on Vercel
-1. Go to https://vercel.com/new and import your `megan` repository.
-2. Add these **Environment Variables**:
-   - `DATABASE_URL` — your Neon Postgres connection string
-   - `OPENROUTER_API_KEY` — optional (from https://openrouter.ai/keys)
-   - `GOOGLE_AI_STUDIO_API_KEY` — optional (from https://aistudio.google.com/apikey)
-3. Click **Deploy**.
+**Optional private workspace:** configure `MEGAN_WORKSPACE_PASSWORD` as a strong random password of at least 24 characters in the hosting environment, then redeploy. Sign in using username `megan` and that password. Only this authenticated single-owner mode may use configured server API keys and Neon conversation history. Do not share this password or use single-owner mode as a multi-user service. For a public multi-user app, implement user sign-in, database ownership and usage limits.
+
+Optional server variables (private workspace only):
+- `DATABASE_URL` — Neon connection string; schema is created on first authorized use.
+- `OPENROUTER_API_KEY` — OpenRouter key.
+- `GOOGLE_AI_STUDIO_API_KEY` — Google AI Studio key.
+
+Never commit actual credentials. Set them under Vercel Environment Variables. Check provider billing and free-tier limits independently. OpenRouter requests use free-designated models only. Requests have bounded input and output sizes. No provider credentials are needed to build the application.
