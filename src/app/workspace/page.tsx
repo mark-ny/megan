@@ -12,6 +12,8 @@ import WorkspaceVisual from '@/components/WorkspaceVisual';
 import { FREE_ROUTER, isFreeModel,readChatEvents, type ChatContext,type ModelExit } from '@/lib/intelligence/protocol';
 import {classifyTask} from '@/lib/intelligence/smart-router';
 import {contextForTask} from '@/lib/intelligence/task-context';
+import {parseRounds,parseAnswers,parseQuestions,type ClarificationRound,type ClarificationQuestion} from '@/lib/intelligence/clarification';
+import ClarificationCard from '@/components/ClarificationCard';
 import {rollingChatHistory,continuationDelta} from '@/lib/intelligence/continuation';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
@@ -44,6 +46,7 @@ interface Message {
   interruption?: string;
   truncated?: boolean;
   context?: ChatContext[];
+  clarification?:ClarificationRound[];
 }
 
 interface ConversationSummary {
@@ -54,8 +57,8 @@ interface ConversationSummary {
 }
 
 // Historical answers keep their React tree (and Markdown AST) while the active answer streams.
-const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void}){
-  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
+const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact,onClarify,onDismiss,active,busy}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void;onClarify?:(answers:string[],roundIndex:number)=>void;onDismiss?:()=>void;active:boolean;busy:boolean}){
+  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.clarification?.map((round,i)=><ClarificationCard key={m.id+'-'+i+'-'+(round.answers?.join('|')??'pending')+'-'+Boolean(round.dismissed)} round={round} active={active&&i===m.clarification!.length-1} busy={busy} onSubmit={onClarify?(answers=>onClarify(answers,i)):undefined} onDiscard={onDismiss}/>)}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
 });
 
 export default function HomePage() {
@@ -337,16 +340,44 @@ export default function HomePage() {
     });
   }
 
-  async function handleSend(recovery?: 'retry' | 'continue') {
+  function dismissClarification(){
+    const last=messages.at(-1),round=last?.clarification?.at(-1);
+    if(loading||!last||!round||round.answers||round.dismissed||!currentId)return;
+    const updated={...last,clarification:[...last.clarification!.slice(0,-1),{...round,dismissed:true as const}],interruption:'Clarification dismissed. Retry this task or send a new message.'};
+    const history=[...messages.slice(0,-1),updated];
+    setMessages(history);
+    const summary=localTasks[currentId]?.summary||{id:currentId,title:messages[0]?.content.slice(0,60)||'Conversation',modelId:activeModelId};
+    setLocalTasks(prev=>({...prev,[currentId]:{summary,messages:history,system:systemPrompt}}));saveCloud(summary,history,systemPrompt);
+    setNotice('Questions dismissed. You can start new work or retry this task.');
+  }
+  const awaitingClarification=Boolean(messages.at(-1)?.clarification?.at(-1)&&!messages.at(-1)!.clarification!.at(-1)!.answers&&!messages.at(-1)!.clarification!.at(-1)!.dismissed);
+  async function handleSend(recovery?: 'retry' | 'continue' | 'clarify',submitted?:{answers:string[];roundIndex:number}) {
     const last=messages.at(-1), lastUser=messages.at(-2);
     const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
-    if(recovery && (!recoverable || lastUser?.role!=='user'))return;
+    if(!recovery&&awaitingClarification){setNotice('Answer or dismiss the current clarification first.');return;}
+    if(recovery&&lastUser?.role!=='user')return;
+    if(recovery&&recovery!=='clarify'&&!recoverable)return;
+    const originalRounds=last?.clarification??[];
+    let rounds:ClarificationRound[]=recovery?originalRounds.filter(r=>Boolean(r.answers)):[];
+    let editingClarification=false;
+    if(recovery==='clarify'){
+      const chosen=originalRounds[submitted?.roundIndex??-1];
+      if(!last||!chosen||chosen.dismissed||!submitted||submitted.roundIndex!==originalRounds.length-1)return;
+      try{rounds=parseRounds([...originalRounds.slice(0,submitted.roundIndex),{questions:chosen.questions,answers:parseAnswers(chosen.questions,submitted.answers)}]);}
+      catch(e){setNotice(e instanceof Error?e.message:'Invalid clarification answers.');return;}
+      editingClarification=Boolean(chosen.answers);
+    }
     if(recovery==='continue' && (last?.error || !last?.content))return;
     const prompt = recovery ? lastUser!.content : input.trim();
     if (!prompt || loading || skillSelecting || chatAbort.current) return;
     if(account?.user&&workspaceMode==='unknown'){setNotice('Waiting for Megan to connect to your account. Try again in a moment.');return}
 
-    const model = getModel(activeModelId);
+    // Clarification recovery must not silently switch provider or selected model.
+    const clarificationRecovery=Boolean(recovery&&(recovery==='clarify'||originalRounds.length));
+    const originalModel=clarificationRecovery?(lastUser?.modelId??(currentId?localTasks[currentId]?.summary.modelId:undefined)):undefined;
+    const model = getModel(originalModel||activeModelId);
+    if(recovery&&originalModel&&model.id!==originalModel){setNotice('The original model is unavailable. Refresh the model catalog before resuming.');return;}
+    if(clarificationRecovery&&lastUser?.provider&&lastUser.provider!==model.provider){setNotice('Reconnect the original provider before resuming.');return;}
     if (!(model.provider === 'google' ? googleKey || serverStatus.google || storedGoogle : orKey || serverStatus.or || storedOr)) {
       setShowKeys(true); setNotice('Connect a key for the selected provider. Your prompt is still here.'); return;
     }
@@ -363,19 +394,24 @@ export default function HomePage() {
     const abort = new AbortController();
     chatAbort.current = abort;
     const answerId = recovery ? last!.id : 'a_' + crypto.randomUUID();
-    let partial = recovery==='continue' ? last!.content : '', actualModelId = recovery==='continue'&&last!.provider===model.provider?last!.modelId||model.id:model.id, completed = false;
+    let partial = (recovery==='continue'||(recovery==='clarify'&&!editingClarification)) ? last!.content : '', actualModelId = (recovery==='continue'||recovery==='clarify')&&last!.provider===model.provider?last!.modelId||model.id:model.id, completed = false;
     const startedAt=performance.now();
     let flushTimer:ReturnType<typeof setTimeout>|undefined;
-    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt,...(taskContext?{context:taskContext}:{}) };
+    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt,provider:model.provider,modelId:model.id,...(taskContext?{context:taskContext}:{}) };
     // Continue extends the same assistant message; retry replaces that same turn.
     const nextHistory = recovery
       ? messages.slice(0,-1).filter(m=>!m.error)
       : [...messages.filter(m => !m.error), userMsg];
     followLatest.current=true;
-    setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId }]);
+    setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{}) }]);
     const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
     if(!recovery)saveCloud(summary,nextHistory,systemPrompt);
+    if(recovery==='clarify'){
+      const accepted:Message={...last!,content:partial,error:false,truncated:false,clarification:rounds,interruption:'Clarification answered. Resume if this response was interrupted.'};
+      const acceptedHistory=[...nextHistory,accepted];
+      setLocalTasks(prev=>({...prev,[convId]:{summary,messages:acceptedHistory,system:systemPrompt}}));saveCloud(summary,acceptedHistory,systemPrompt);
+    }
     // Consumed on Send even if generation stops/fails. Retry/Continue is
     // tied to userMsg.context, never to newly staged composer attachments.
     if(!recovery){setInput('');setStagedContext([]);}
@@ -405,7 +441,7 @@ export default function HomePage() {
         if(abort.signal.aborted||!sameTaskScope())throw new DOMException('Stopped','AbortError');
         usedParts=part;setGenerationPart(part);
         const beforePart=partial;
-        let raw='',timedOut=false,terminalError='',partDone=false,modelExit:ModelExit|undefined,routedModelId:string|undefined;
+        let raw='',timedOut=false,terminalError='',partDone=false,modelExit:ModelExit|undefined,routedModelId:string|undefined,questions:ClarificationQuestion[]|undefined;
         const append=(content:string)=>{
           raw+=content;
           const next=beforePart+continuationDelta(beforePart,raw);
@@ -422,7 +458,7 @@ export default function HomePage() {
           ...(smart?{autoTask:task,rotation:{blocked:[...blocked],used:[...used],previous}}:canRotate?{autoRotate:true,autoTask:task}:{}),
           allowFallback:model.provider==='openrouter',
           allowGoogle:model.provider==='google'&&allowGoogle,
-          context:taskContext,
+          context:taskContext,clarify:true,...(rounds.length?{clarificationAnswers:rounds}:{}),
           // Never insert a synthetic continuation/retry as a separate legacy DB turn.
           conversationId:workspaceMode==='owner'&&recovery?undefined:convId,conversationTitle:prompt.slice(0,60),
           provider:model.provider,modelId:requestModel,modelName:model.name,systemPrompt,
@@ -453,21 +489,26 @@ export default function HomePage() {
                 if(event.fallback)setNotice('Using a zero-price OpenRouter fallback.');
               }else if(event.type==='delta')append(event.content);
               else if(event.type==='done'){
-                actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;partDone=true;
+                actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;questions=event.clarification;partDone=true;
               }else if(event.type==='error'){
                 terminalError=event.error;timedOut=event.status===504;modelExit=event.modelExit;break;
               }
             }
           }else{
             const data=await res.json();
-            if(typeof data.reply!=='string'||!data.reply.trim())throw Error('No text returned by model.');
+            if(typeof data.reply!=='string'||(!data.reply.trim()&&!data.clarification))throw Error('No text returned by model.');
             actualModelId=typeof data.modelId==='string'?data.modelId:model.id;
-            append(data.reply);saved=data.saved;truncated=Boolean(data.truncated);partDone=true;
+            append(data.reply);saved=data.saved;truncated=Boolean(data.truncated);questions=data.clarification===undefined?undefined:parseQuestions(data.clarification);partDone=true;
           }
         }finally{
           // Include any buffered short suffix even on user Stop or a failed stream.
           partial=beforePart+continuationDelta(beforePart,raw,true);
           updateAnswer({content:partial});
+        }
+        if(questions&&partDone&&!truncated&&!terminalError){
+          try{rounds=parseRounds([...rounds,{questions}],true);}catch{throw Error('The model repeated a question or exceeded the clarification limit. Your task is preserved; retry or provide the missing information.');}
+          final={id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,clarification:rounds,latency:Math.round((performance.now()-startedAt)/100)/10};
+          break;
         }
         const newText=partial.slice(beforePart.length).trim();
         // A looping provider can alternate short identical segments instead of
@@ -508,18 +549,19 @@ export default function HomePage() {
         if(terminalError)throw Error(terminalError);
         if(!partDone)throw Error('The model did not finish its response.');
         final={id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,
-          modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:Math.round((performance.now()-startedAt)/100)/10};
+          modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:Math.round((performance.now()-startedAt)/100)/10,...(rounds.length?{clarification:rounds}:{})};
         break;
       }
       if (abort.signal.aborted||!sameTaskScope()) throw new DOMException('Stopped','AbortError');
-      if (!final || !partial.trim()) throw new Error('The model did not finish its response.');
+      if (!final || (!partial.trim()&&!final.clarification?.at(-1)?.questions)) throw new Error('The model did not finish its response.');
       final.truncated=truncated;
       completed = true;
       const finished = [...nextHistory, final];
       setMessages(finished);
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
       saveCloud(summary,finished,systemPrompt);
-      if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
+      if(final.clarification?.at(-1)&&!final.clarification.at(-1)!.answers)setNotice('Waiting for your clarification before continuing this task.');
+      else if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
       else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.${distinct.size>1?` Used ${distinct.size} verified free models.`:''}`);
       else setNotice('');
       if(workspaceMode==='owner'&&recovery)setNotice('Recovered answer is preserved in this browser; legacy cloud history was not overwritten.');
@@ -531,7 +573,7 @@ export default function HomePage() {
     } catch (err) {
       if(!sameTaskScope())return;
       const reason = abort.signal.aborted ? 'Response stopped.' : err instanceof Error ? err.message : 'Network error.';
-      const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId};
+      const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{})};
       const interruptedHistory=[...nextHistory,interrupted];
       setMessages(interruptedHistory);
       // Keep the explicitly labelled partial in browser history for recovery.
@@ -699,7 +741,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} canRecover={m.id===messages.at(-1)?.id&&!loading} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
+            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} hasArtifact={Boolean(chatArtifact.artifacts[m.id])} showArtifact={chatArtifact.show} active={m.id===messages.at(-1)?.id} busy={loading} onClarify={m.id===messages.at(-1)?.id&&!loading?(answers,roundIndex)=>void handleSend('clarify',{answers,roundIndex}):undefined} onDismiss={m.id===messages.at(-1)?.id&&!loading?dismissClarification:undefined} canRecover={m.id===messages.at(-1)?.id&&!loading&&!awaitingClarification} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
@@ -707,7 +749,7 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>

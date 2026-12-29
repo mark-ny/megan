@@ -1,5 +1,6 @@
 import {ChatError} from '../intelligence/protocol';
 import {validateTaskContext,type ChatContext} from '../intelligence/task-context';
+import {parseRounds,type ClarificationRound} from '../intelligence/clarification';
 export const MAX_CONVERSATION_BYTES=1_500_000;
 export const MAX_CONVERSATION_REQUEST_BYTES=1_510_000;
 export const MAX_MESSAGES=2000;
@@ -9,7 +10,7 @@ export const MAX_ACCOUNT_HISTORY_BYTES=50_000_000;
 export const MAX_REVISION=2_147_483_646;
 export type SavedMessage={
  id:string;role:'user'|'assistant';content:string;provider?:'openrouter'|'google';
- modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];
+ modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];
 };
 export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[]};
 export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
@@ -22,7 +23,7 @@ const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&
 const string=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=max;
 const bad=()=>new ChatError(400,'Invalid conversation snapshot. No history was overwritten.');
 const fields=(x:Record<string,unknown>,allowed:readonly string[])=>Object.keys(x).every(k=>allowed.includes(k));
-const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context'] as const;
+const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification'] as const;
 const allowedSnapshot=['title','modelId','systemPrompt','messages'] as const;
 /** Reject transport credentials and arbitrary nested data; retain the exact user-visible conversation. */
 export function normalizeSnapshot(x:unknown):ConversationSnapshot{
@@ -39,10 +40,12 @@ export function normalizeSnapshot(x:unknown):ConversationSnapshot{
    if(m.role!=='user')throw bad();
    try{context=validateTaskContext(m.context);}catch{throw bad();}
   }
+  let clarification:ClarificationRound[]|undefined;
+  if(m.clarification!==undefined){if(m.role!=='assistant')throw bad();try{clarification=parseRounds(m.clarification,true);}catch{throw bad();}}
   ids.add(m.id);
   return {id:m.id,role:m.role,content:m.content,
    ...(m.provider===undefined?{}:{provider:m.provider}),...(m.modelId===undefined?{}:{modelId:m.modelId}),...(m.modelName===undefined?{}:{modelName:m.modelName}),
-   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{})} as SavedMessage;
+   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{})} as SavedMessage;
  });
  const snapshot={title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages};
  // Reject recognizable provider credentials pasted inadvertently, do not silently redact or truncate.

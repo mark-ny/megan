@@ -1,0 +1,20 @@
+.clarification-card{margin:1rem 0;max-width:100%;border:1px solid #414141;background:#141414;border-radius:14px;padding:16px;display:grid;gap:14px;overflow-wrap:anywhere}
+.clarification-card header{display:flex;align-items:flex-start;gap:10px;color:#f5f5f5}
+.clarification-card header svg{flex-shrink:0;margin-top:2px}
+.clarification-card header p{font-size:12px;color:#b5b5b5;margin:4px 0 0}
+.clarification-card fieldset{min-width:0;border:0;padding:0;margin:0;display:grid;gap:8px}
+.clarification-card legend{font-size:14px;font-weight:600;margin-bottom:8px;color:#f0f0f0}
+.clarification-card legend span{color:#a0a0a0}
+.clarification-options{display:grid;gap:6px}
+.clarification-options label{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid #373737;border-radius:8px;cursor:pointer;font-size:13px;color:#e8e8e8;min-width:0}
+.clarification-options label.selected{border-color:#ddd;background:#252525}
+.clarification-options input{accent-color:white;flex-shrink:0}
+.clarification-options small{font-size:10px;color:#b5b5b5;margin-left:auto;text-align:right}
+.clarification-custom{width:100%;min-width:0;padding:10px;border-radius:8px;border:1px solid #444;background:#0c0c0c;color:white;font:inherit}
+.clarification-actions{display:flex;flex-wrap:wrap;gap:8px}
+.clarification-actions button{white-space:normal}
+.clarification-error{font-size:12px;color:#ff9389}
+.clarification-summary dl{margin:0;display:grid;gap:8px;font-size:13px}
+.clarification-summary dt{color:#aaa}
+.clarification-summary dd{margin:3px 0 0;color:white}
+@media(max-width:480px){.clarification-card{padding:12px}.clarification-actions button{width:100%;justify-content:center}.clarification-options label{padding:9px 8px}}

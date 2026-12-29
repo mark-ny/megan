@@ -88,7 +88,7 @@ export async function POST(req: Request) {
   const complete = async (emit: (event: ChatEvent) => void) => {
     const result = await runCompletion(request, access.key, signal, emit);
     const latency = elapsed();
-    const saved = access.canSave && request.conversationId && !signal.aborted
+    const saved = access.canSave && request.conversationId && !signal.aborted && !result.clarification && !request.clarificationAnswers?.length
       ? await saveCompletedTurn(request, result, latency) : undefined;
     return { ...result, latency, ...(saved === undefined ? {} : { saved }) };
   };
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
         try {
           const result = await complete(emit);
           emit({ type: 'done', provider: result.provider, modelId: result.modelId, latency: result.latency,
-            truncated: result.truncated, saved: result.saved });
+            truncated: result.truncated, saved: result.saved, ...(result.clarification?{clarification:result.clarification}:{}) });
         } catch (error) {
           const cause = failure(error);
           // Deadline expiry still gets a terminal error if the browser remains connected.
