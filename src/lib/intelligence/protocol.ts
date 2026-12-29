@@ -4,7 +4,7 @@ export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 import {validateTaskContext,type ChatContext} from './task-context';
 export type {ChatContext} from './task-context';
 export type RoutingMode = 'selected' | 'reasoning' | 'auto';
-export type TaskKind='coding'|'reasoning'|'writing'|'general';
+export type TaskKind='coding'|'reasoning'|'writing'|'general'|'conversation'|'media';
 export type RotationState={blocked:string[];used:string[];previous?:string};
 export type ModelExit={modelId:string;retryAfterMs?:number;reason:'provider-capacity'|'provider-unavailable'|'context-window'|'output-limit'};
 
@@ -20,6 +20,7 @@ export interface ChatRequest {
   stream?: boolean;
   routing?: RoutingMode;
   autoTask?:TaskKind;
+  autoRotate?:boolean;
   rotation?:RotationState;
   reasoningMode?: ReasoningMode;
   allowFallback?: boolean;
@@ -97,7 +98,8 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
   }
   const validModel=(id:unknown):id is string=>typeof id==='string'&&id.length<=200&&id!==FREE_ROUTER&&isFreeModel(id);
   let rotation:RotationState|undefined;
-  if(b.autoTask!==undefined&&(b.routing!=='auto'||!['coding','reasoning','writing','general'].includes(String(b.autoTask))))throw new ChatError(400,'Invalid automatic task category.');
+  if(b.autoRotate!==undefined&&(typeof b.autoRotate!=='boolean'||b.autoRotate===true&&(provider!=='openrouter'||b.routing!=='selected'||!validModel(modelId)||b.reasoningMode!==undefined)))throw new ChatError(400,'Automatic handoff requires an explicitly selected free OpenRouter text model.');
+  if(b.autoTask!==undefined&&((b.routing!=='auto'&&b.autoRotate!==true)||!['coding','reasoning','writing','general','conversation','media'].includes(String(b.autoTask))))throw new ChatError(400,'Invalid automatic task category.');
   if(b.rotation!==undefined){
     if(b.routing!=='auto'||!b.rotation||typeof b.rotation!=='object'||Array.isArray(b.rotation))throw new ChatError(400,'Invalid model rotation.');
     const r=b.rotation as Record<string,unknown>;
@@ -125,7 +127,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
     provider: provider as Provider, modelId, messages: b.messages.map(m => ({ role: m.role, content: m.content })),
     conversationId: b.conversationId as string | undefined, conversationTitle: b.conversationTitle as string | undefined,
     systemPrompt: b.systemPrompt as string | undefined, apiKey: b.apiKey as string | undefined, accountId:b.accountId as string | undefined, stream: b.stream === true,
-    routing: b.routing === 'auto'?'auto':b.routing === 'reasoning' ? 'reasoning' : 'selected', autoTask:b.autoTask as TaskKind|undefined,rotation, reasoningMode:b.reasoningMode as ReasoningMode|undefined, allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
+    routing: b.routing === 'auto'?'auto':b.routing === 'reasoning' ? 'reasoning' : 'selected', autoTask:b.autoTask as TaskKind|undefined,autoRotate:b.autoRotate===true,rotation, reasoningMode:b.reasoningMode as ReasoningMode|undefined, allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
     context,
   };
 }

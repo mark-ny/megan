@@ -2,7 +2,8 @@ import { createPublicMetadataCache } from '../public-metadata-cache';
 import { FREE_ROUTER, isFreeModel, readBounded } from './protocol';
 import { parseReasoningCapability, routerReasoningControl, type ReasoningCapability, type ReasoningMode, type ReasoningControl } from './reasoning';
 
-export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; coding?:boolean;writing?:boolean; description: string };
+export type CatalogFit={instructionTuned:boolean;codingAgent:boolean;softwareEngineering:boolean;deepReasoning:boolean;agentSpecialist:boolean;multimodal:boolean;perception:boolean;highThroughput:boolean;directDefault:boolean};
+export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; coding?:boolean;writing?:boolean;fit?:CatalogFit; description: string };
 
 export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) return [];
@@ -24,14 +25,30 @@ export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
     const contextLength=Number.isSafeInteger(providerContext)&&providerContext>0?Math.min(declaredContext,providerContext):declaredContext;
     if (!Number.isSafeInteger(contextLength) || contextLength < 4096) continue;
     const parameters = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
+    const descriptor=String(m.name||'')+' '+String(m.description||'')+' '+m.id;
+    // The text modality alone can describe a constrained tool-selection model.
+    // Chat does not send tool definitions and such a model cannot answer in text.
+    const toolOnly=parameters.length>0&&parameters.every((p:unknown)=>['tools','tool_choice','parallel_tool_calls'].includes(String(p)))||
+      /never generates (?:text|content)|only (?:returns|produces|outputs) (?:the )?(?:tool|function) calls?|constrained to the tools you supply|\btool[- ]only\b/i.test(descriptor);
+    if(toolOnly)continue;
     const capability=parseReasoningCapability(m.reasoning,parameters);
     const rawLimit=Number(m.top_provider?.max_completion_tokens);
     const maxCompletionTokens=Number.isSafeInteger(rawLimit)&&rawLimit>0?rawLimit:undefined;
-    const descriptor=String(m.name||'')+' '+String(m.description||'')+' '+m.id;
+    const fit:CatalogFit={
+      instructionTuned:/\binstruction[- ]tun(?:ed|ing)\b|\bInstruct\b/i.test(descriptor),
+      codingAgent:/\b(?:agentic coding|coding agents?|codebase changes|terminal workflows)\b/i.test(descriptor),
+      softwareEngineering:/\b(?:software engineering|software development|codebase changes|programming)\b/i.test(descriptor),
+      deepReasoning:/\b(?:frontier[- ]reasoning|large[- ]scale reasoning|reasoning model|reasoning and logic|mathematical reasoning|complex reasoning|logical reasoning)\b/i.test(descriptor),
+      agentSpecialist:/\b(?:agentic|recursive language model|agent systems|coding agents?|post[- ]trained for agents|orchestration model)\b/i.test(descriptor),
+      multimodal:/\bmultimodal\b/i.test(descriptor)||input.some((v:unknown)=>v==='image'||v==='video'),
+      perception:/\b(?:perception|GUI screenshots|visual understanding|image and video|text, image, video)\b/i.test(descriptor),
+      highThroughput:/\b(?:high[- ]throughput|compact|token[- ]efficient)\b/i.test(descriptor),
+      directDefault:!capability||(m.reasoning?.mandatory===false&&m.reasoning?.default_enabled===false),
+    };
     out.push({
       id: m.id, name: typeof m.name === 'string' ? m.name.slice(0,120) : m.id,
       contextLength, vision: input.includes('image'),
-      reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,coding:/\b(code|coding|coder|programming|software engineering)\b/i.test(descriptor),writing:/\b(creative writing|storytelling|writing|language generation)\b/i.test(descriptor),
+      reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,fit,coding:/\b(code|coding|coder|programming|software engineering)\b/i.test(descriptor),writing:/\b(creative writing|storytelling|writing|language generation)\b/i.test(descriptor),
       description: typeof m.description === 'string' ? m.description.slice(0,180) : 'Verified free text model in the current OpenRouter catalog.',
     });
     seen.add(m.id);

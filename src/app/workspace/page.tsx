@@ -395,12 +395,12 @@ export default function HomePage() {
       // Legacy owner-mode persistence stays single-request; Google always requires a new manual request.
       const auto=model.provider==='openrouter'&&workspaceMode==='byok';
       const recentShortParts:string[]=[];
-      const smart=model.provider==='openrouter'&&model.id===FREE_ROUTER;
-      const task=smart?classifyTask(prompt):undefined;
+      let smart=model.provider==='openrouter'&&model.id===FREE_ROUTER;
+      const canRotate=auto&&isFreeModel(model.id);
+      const task=smart||canRotate?classifyTask(prompt,(taskContext??[]).filter(c=>c.kind==='skill').map(c=>c.title)):undefined;
       const blocked=new Set<string>(),used=new Set<string>(),distinct=new Set<string>();
       let previous:string|undefined;
       // Route the original task again on each handoff; only the server picks live verified free models.
-      const requestModel=model.id;
       for(let part=1;;part++){
         if(abort.signal.aborted||!sameTaskScope())throw new DOMException('Stopped','AbortError');
         usedParts=part;setGenerationPart(part);
@@ -415,10 +415,11 @@ export default function HomePage() {
           if(first)updateAnswer({content:partial});else publish();
         };
         truncated=false;final=undefined;
+        const requestModel=smart?FREE_ROUTER:model.id;
         const metadata={
           stream:true,
           routing:smart?'auto':'selected',
-          ...(smart?{autoTask:task,rotation:{blocked:[...blocked],used:[...used],previous}}:{}),
+          ...(smart?{autoTask:task,rotation:{blocked:[...blocked],used:[...used],previous}}:canRotate?{autoRotate:true,autoTask:task}:{}),
           allowFallback:model.provider==='openrouter',
           allowGoogle:model.provider==='google'&&allowGoogle,
           context:taskContext,
@@ -441,7 +442,7 @@ export default function HomePage() {
             for await(const event of readChatEvents(res.body)){
               if(event.type==='route'){
                 actualModelId=event.modelId;
-                if(smart&&event.modelId!==FREE_ROUTER&&isFreeModel(event.modelId)){
+                if((smart||canRotate)&&event.modelId!==FREE_ROUTER&&isFreeModel(event.modelId)){
                   routedModelId=event.modelId;distinct.add(event.modelId);
                   const changed=previous&&previous!==event.modelId;
                   if(used.has(event.modelId))used.clear();
@@ -480,12 +481,13 @@ export default function HomePage() {
           if(recentShortParts.length>32)recentShortParts.shift();
         }
         const madeProgress=newText.length>0;
-        if(auto&&smart&&modelExit&&!abort.signal.aborted&&modelExit.modelId!==FREE_ROUTER&&isFreeModel(modelExit.modelId)&&
-          (!routedModelId||routedModelId===modelExit.modelId)&&['provider-capacity','provider-unavailable','context-window','output-limit'].includes(modelExit.reason)){
+        if(canRotate&&modelExit&&!abort.signal.aborted&&modelExit.modelId!==FREE_ROUTER&&isFreeModel(modelExit.modelId)&&
+          (routedModelId?routedModelId===modelExit.modelId:smart||modelExit.modelId===model.id)&&['provider-capacity','provider-unavailable','context-window','output-limit'].includes(modelExit.reason)){
           if(blocked.has(modelExit.modelId)||blocked.size>=256)throw Error('The verified free model pool is exhausted. Your existing answer is preserved.');
           const delay=modelExit.retryAfterMs??0;
-          if(!Number.isFinite(delay)||delay<0||delay>5000)throw Error('The provider requested a longer wait. Your existing answer is preserved.');
-          blocked.add(modelExit.modelId);previous=modelExit.modelId;
+          if(!Number.isFinite(delay)||delay<0||delay>60000)throw Error('The provider requested a longer wait. Your existing answer is preserved.');
+          blocked.add(modelExit.modelId);previous=modelExit.modelId;smart=true;
+          if(delay)setNotice('The provider requested a '+Math.ceil(delay/1000)+' second wait. Switching free models afterward. Stop at any time.');
           if(delay)await new Promise<void>((resolve,reject)=>{
             const stopped=()=>{clearTimeout(timer);reject(new DOMException('Stopped','AbortError'));};
             const timer=setTimeout(()=>{abort.signal.removeEventListener('abort',stopped);resolve();},delay);
@@ -499,6 +501,7 @@ export default function HomePage() {
         }
         if(!madeProgress)throw Error(terminalError||'The model produced no new text. Automatic continuation stopped; your existing answer is preserved.');
         if(auto&&(truncated||timedOut)&&!abort.signal.aborted){
+          if(canRotate){smart=true;if(!previous&&model.id!==FREE_ROUTER){previous=model.id;used.add(model.id);}}
           setNotice(smart?`Preparing a structured handoff (part ${part+1}). Stop at any time.`:`Continuing the free-model answer (part ${part+1}). Stop at any time.`);
           continue;
         }
@@ -704,7 +707,7 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses verified free models for your task and hands off unfinished work. Account quotas still apply. Stop at any time.</p></div>
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>

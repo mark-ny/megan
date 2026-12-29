@@ -42,7 +42,8 @@ test('model-specific capacity distinguished from shared quota/credit/policy and 
  assert.equal(modelExitReason(429,{error:{code:429,metadata:{error_type:'rate_limit_exceeded'}}}),undefined);
  assert.equal(modelExitReason(429,{error:{...rate.error,metadata:{...rate.error.metadata,limit_source:'openrouter_guardrail_rate_limit'}}}),undefined);
  assert.equal(modelExitReason(429,rate,new Headers({'X-RateLimit-Limit':'20'})),undefined);
- assert.equal(modelExitReason(429,rate,new Headers({'Retry-After':'30'})),undefined);
+ assert.equal(modelExitReason(429,rate,new Headers({'Retry-After':'30'})),'provider-capacity');
+ assert.equal(modelExitReason(429,rate,new Headers({'Retry-After':'61'})),undefined);
  assert.equal(modelExitReason(429,rate,new Headers({'X-Should-Retry':'false'})),undefined);
  assert.equal(modelRetryDelay(new Headers({'Retry-After':'2'})),2000);
  assert.equal(modelExitReason(429,{...rate,openrouter_metadata:{is_byok:true}}),undefined);
@@ -139,14 +140,14 @@ test('smart generic pre-output HTTP 503 retries the same model but never stacks 
   assert.equal(posts,2);
  }
 });
-test('smart untyped HTTP 503 honors long Retry-After and stops after bounded retries',async()=>{
+test('smart untyped HTTP 503 honors long Retry-After and allows one bounded rotation',async()=>{
  for(const longWait of [true,false]){
   let posts=0;
   const transport=(async(url:string)=>{
    if(url.endsWith('/models'))return Response.json({data:raw});
    posts++;return Response.json({error:{code:503,message:'Unavailable'}},{status:503,headers:longWait?{'Retry-After':'30'}:{}});
   }) as typeof fetch;
-  await assert.rejects(runCompletion(input,'fixture',signal(),()=>{},transport),(e:any)=>e.status===503&&!e.modelExit);
+  await assert.rejects(runCompletion(input,'fixture',signal(),()=>{},transport),(e:any)=>e.status===503&&(longWait?!e.modelExit:e.modelExit?.reason==='provider-unavailable'));
   assert.equal(posts,longWait?1:3);
  }
 });
@@ -159,4 +160,84 @@ test('general Auto Router still filters accidental internal traces from reasonin
  const result=await runCompletion({...input,autoTask:'general'},'fixture',signal(),e=>events.push(e),transport);
  assert.equal(result.reply,'Visible answer');
  assert.doesNotMatch(JSON.stringify(events),/hidden internal reasoning/);
+});
+
+test('documented shared upstream pool legacy 429 honors scoped wait; account-wide and ambiguous 429 stop',()=>{
+ const legacy={error:{code:429,message:'Provider returned error',metadata:{provider_name:'Cerebras',raw:'PRIVATE_RAW',limit_source:'upstream_provider_shared_pool',retry_after_seconds:59}}};
+ assert.equal(modelExitReason(429,legacy),'provider-capacity');
+ assert.equal(modelRetryDelay(new Headers({'Retry-After':'60'}),0,legacy),60_000);
+ assert.equal(modelRetryDelay(undefined,0,legacy),59_000);
+ const withMeta=(meta:object)=>({...legacy,error:{...legacy.error,metadata:meta}});
+ for(const limit_source of ['openrouter_guardrail_rate_limit','openrouter_key_limit','openrouter_new_account','unknown'])
+   assert.equal(modelExitReason(429,withMeta({...legacy.error.metadata,limit_source})),undefined);
+ for(const extra of [{scope:'api_key'},{is_byok:true},{retry_after_seconds:61},{provider_name:undefined},{error_type:'refusal'}])
+   assert.equal(modelExitReason(429,withMeta({...legacy.error.metadata,...extra})),undefined);
+ assert.equal(modelExitReason(429,legacy,new Headers({'X-RateLimit-Reset':'123'})),undefined);
+ assert.equal(modelExitReason(429,legacy,new Headers({'X-Should-Retry':'false'})),undefined);
+ assert.equal(modelExitReason(429,{error:{code:429,metadata:{provider_name:'Cerebras',raw:'rate limit'}}}),undefined);
+});
+
+test('documented terminal SSE envelope without provider_code rotates only with matching accepted model and preserves partial output',async()=>{
+ const packet={id:'gen-fixture',object:'chat.completion.chunk',created:1234567890,model:'example/coder:free',provider:'OpenAI',error:{code:429,message:'Rate limit exceeded',metadata:{error_type:'rate_limit_exceeded'}},choices:[{index:0,delta:{content:''},finish_reason:'error'}]};
+ const legacy502={...packet,error:{code:502,message:'Provider disconnected unexpectedly'}};
+ const legacy429={...packet,error:{code:429,message:'Rate limit exceeded'}};
+ for(const header of ['X-RateLimit-Remaining','X-RateLimit-Remaining-Tokens','X-RateLimit-Remaining-Requests'])
+   assert.equal(modelExitReason(429,legacy429,new Headers({[header]:'0'}),'example/coder:free'),undefined);
+ assert.equal(modelExitReason(429,legacy429),undefined);
+ for(const [failure,rotation] of [
+  [packet,'provider-capacity'],[legacy502,'provider-unavailable'],[legacy429,'provider-capacity'],
+  [{...legacy429,error:{code:429,message:'Daily quota exhausted'}},undefined],
+  [{...legacy429,error:{code:429,message:'Rate limit exceeded',metadata:{limit_source:'openrouter_key_limit'}}},undefined],
+  [{...packet,model:'example/wrong:free'},undefined],
+  [{...packet,provider:''},undefined],
+  [{...packet,choices:[{finish_reason:'stop'}]},undefined],
+  [{...packet,error:{...packet.error,metadata:{error_type:'rate_limit_exceeded',limit_source:'openrouter_guardrail_rate_limit'}}},undefined],
+  [{...packet,openrouter_metadata:{is_byok:true}},undefined],
+ ] as const){
+  const events:ChatEvent[]=[];let calls=0;
+  const transport=(async(url:string)=>{
+   if(url.endsWith('/models'))return Response.json({data:raw});
+   calls++;return sse([{choices:[{delta:{content:'Preserved partial text'}}]},failure]);
+  }) as typeof fetch;
+  await assert.rejects(runCompletion(input,'fixture',signal(),event=>events.push(event),transport),(e:any)=>{
+   assert.equal(e.modelExit?.reason,rotation);return true;
+  });
+  assert.equal(calls,1);assert.deepEqual(events.filter(e=>e.type==='delta'),[{type:'delta',content:'Preserved partial text'}]);
+ }
+});
+
+test('HTTP 200 JSON provider failure, scoped cooldown, and zero-visible output limit get safe model exits',async()=>{
+ const packet={error:{code:429,metadata:{provider_name:'Cerebras',limit_source:'upstream_provider_shared_pool',retry_after_seconds:59}}};
+ for(const [res,reason,delay] of [
+   [()=>Response.json(packet),'provider-capacity',59_000],
+   [()=>Response.json({error:{code:429,metadata:{error_type:'rate_limit_exceeded'}}}),undefined,undefined],
+   [()=>sse([{choices:[{delta:{reasoning:'hidden'},finish_reason:'length'}]},'[DONE]']),'output-limit',undefined],
+ ] as const){
+  let calls=0;
+  const transport=(async(url:string)=>{
+   if(url.endsWith('/models'))return Response.json({data:raw});
+   calls++;return res();
+  }) as typeof fetch;
+  await assert.rejects(runCompletion(input,'fixture',signal(),()=>{},transport),(e:any)=>{
+    assert.equal(e.modelExit?.reason,reason);assert.equal(e.modelExit?.retryAfterMs,delay);return true;
+  });assert.equal(calls,1);
+ }
+});
+
+test('generic 503 cannot repeatedly rotate or treat explicit policy/account limits as overload',async()=>{
+ for(const [payload,headers,blocked,expected] of [
+  [{error:{code:503,message:'Unavailable'}},{},['example/writer:free'],3],
+  [{error:{code:503,message:'No endpoints match your data policy'}},{},[],1],
+  [{error:{code:503,message:'Unavailable',metadata:{limit_source:'openrouter_guardrail_rate_limit'}}},{},[],1],
+  [{error:{code:503,message:'Unavailable'}},{'X-Should-Retry':'false'},[],1],
+  [{error:{code:503,message:'Unavailable'}},{'X-RateLimit-Reset':'123'},[],1]
+ ] as const) {
+  let calls=0;
+  const transport=(async(url:string)=>{
+   if(url.endsWith('/models'))return Response.json({data:raw});
+   calls++;return Response.json(payload,{status:503,headers:headers as HeadersInit});
+  }) as typeof fetch;
+  await assert.rejects(runCompletion({...input,rotation:{blocked:[...blocked],used:[]}},'fixture',signal(),()=>{},transport),(e:any)=>!e.modelExit);
+  assert.equal(calls,expected);
+ }
 });

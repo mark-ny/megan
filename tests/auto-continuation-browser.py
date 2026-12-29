@@ -20,7 +20,7 @@ with sync_playwright() as p:
    if u==BASE+'/api/chat':
     req=r.request.post_data_json
     received.append(req);i=len(received)
-    actual=([A,B,C,B,C,B,C][i-1] if i<=7 else A if i in [8,14,15,16] else B if i in [9,17] else req['modelId'])
+    actual=([A,B,C,B,C,B,C][i-1] if i<=7 else A if i in [8,14,15,16] else B if i in [9,12,17,19] else C if i in [13,21] else req['modelId'])
     ev=[{'type':'route','modelId':actual,'provider':'openrouter','fallback':False,'reasoning':True},{'type':'heartbeat'}]
     if i<=7:
      ev+=[{'type':'delta','content':part(i)}]
@@ -32,7 +32,11 @@ with sync_playwright() as p:
     elif i==14:ev+=[{'type':'error','status':429,'error':'Shared account rate limit.'}]
     elif i==15:ev+=[{'type':'error','status':402,'error':'Account billing limit.'}]
     elif i==16:ev+=[{'type':'error','status':503,'error':'Model temporarily unavailable','modelExit':{'modelId':A,'reason':'provider-unavailable'}}]
-    else:ev+=[{'type':'delta','content':'Rotated before any output.'},done(actual)]
+    elif i==17:ev+=[{'type':'delta','content':'Rotated before any output.'},done(actual)]
+    elif i==18:ev+=[{'type':'delta','content':'Selected first model emitted this code. '},{'type':'error','status':429,'error':'Selected provider limit','modelExit':{'modelId':actual,'reason':'provider-capacity'}}]
+    elif i==19:ev+=[{'type':'delta','content':'Second verified model finished the same answer.'},done(actual)]
+    elif i==20:ev+=[{'type':'delta','content':'Selected model reached output length. '},done(actual,True)]
+    else:ev+=[{'type':'delta','content':'Another verified model completed it.'},done(actual)]
     r.fulfill(content_type='application/x-ndjson',status=200,body=line(ev))
    elif u.startswith(BASE):r.continue_()
    else:r.abort()
@@ -73,7 +77,7 @@ with sync_playwright() as p:
   page.get_by_role('textbox',name='Message Megan').fill('Explicit model fixture')
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('Explicit model answer.',exact=True).wait_for()
-  assert len(received)==10 and received[9]['modelId']==chosen and received[9]['routing']=='selected'
+  assert len(received)==10 and received[9]['modelId']==chosen and received[9]['routing']=='selected' and received[9]['autoRotate']==True
   page.get_by_role('textbox',name='Message Megan').fill('Alternating short duplicate fixture')
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('The model repeated an earlier continuation.',exact=False).wait_for(timeout=30000)
@@ -91,6 +95,25 @@ with sync_playwright() as p:
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('Rotated before any output.',exact=True).wait_for()
   assert len(received)==17 and received[-1]['rotation']['blocked']==[A]
+  page.locator('#active-model').select_option(chosen)
+  before_users=page.locator('.message.user').count()
+  before_answers=page.locator('.message.assistant').count()
+  page.get_by_role('textbox',name='Message Megan').fill('Build my manual model landing page')
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Second verified model finished the same answer.',exact=False).wait_for()
+  assert len(received)==19
+  assert received[17]['modelId']==chosen and received[17]['routing']=='selected' and received[17]['autoRotate']==True
+  assert received[18]['routing']=='auto' and received[18]['modelId']==MODEL and received[18]['rotation']['blocked']==[chosen] and received[18]['rotation']['previous']==chosen
+  assert received[18]['messages'][-3]['content']=='Build my manual model landing page'
+  assert 'Selected first model emitted this code.' in page.locator('.message.assistant').last.inner_text()
+  assert page.locator('.message.user').count()==before_users+1 and page.locator('.message.assistant').count()==before_answers+1
+  page.get_by_role('textbox',name='Message Megan').fill('Continue a long answer from my manual model')
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Another verified model completed it.',exact=False).wait_for()
+  assert len(received)==21 and received[19]['modelId']==chosen and received[19]['routing']=='selected'
+  assert received[20]['modelId']==MODEL and received[20]['routing']=='auto' and received[20]['rotation']['previous']==chosen and received[20]['rotation']['blocked']==[]
+  assert 'Selected model reached output length.' in page.locator('.message.assistant').last.inner_text()
+  assert all(r['provider']=='openrouter' and r['allowGoogle']==False for r in received)
   page.close()
-  print(f'{width}px: seven parts >60k merge, exact task + bounded rolling tail, task routing, typed capacity handoff, shared quota stop, explicit selection, duplicate-stop and pre-output rotation passed',flush=True)
+  print(f'{width}px: seven parts >60k merge, exact task + bounded rolling tail, task routing, typed capacity handoff, shared quota stop, explicit selected capacity/length handoff, duplicate-stop and pre-output rotation passed',flush=True)
  browser.close()
