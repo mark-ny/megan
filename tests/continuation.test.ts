@@ -35,4 +35,5 @@ test('open fence continuation and exact overlap removal',()=>{
  assert.equal(continuationDelta(previous,overlap+'NEW',true),'NEW');
  assert.equal(continuationDelta(previous,overlap,true),'');
  assert.equal(continuationDelta(previous,'\n</div>\n```',true),'\n</div>\n```');
+ assert.equal(continuationDelta('<div><div></div>','</div>',true),'</div>');
 });

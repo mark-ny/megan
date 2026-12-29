@@ -72,7 +72,7 @@ export function rollingChatHistory(history:ChatMessage[],partial:string,metadata
 /** Trim an exact long overlap only; do not rewrite or normalize generated code. */
 export function continuationDelta(previous:string,raw:string,finished=false):string{
   if(!previous||!raw)return raw;
-  if(finished&&raw.trim()&&(previous.endsWith(raw)||raw.trim().length>=160&&previous.includes(raw.trim())))return '';
+  if(finished&&raw.trim().length>=160&&previous.includes(raw.trim()))return '';
   const min=96;
   if(raw.length<min)return finished?raw:'';
   const window=previous.slice(-8192);

@@ -1,0 +1,89 @@
+export type HistoryMessage={
+ id:string;role:'user'|'assistant';content:string;provider?:string;modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean
+};
+export type HistorySummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
+export type HistorySnapshot={id:string;title:string;modelId:string;systemPrompt:string;messages:HistoryMessage[]};
+export type HistoryDetail={conversation:HistorySummary;messages:HistoryMessage[];systemPrompt:string};
+export type HistoryState={items:HistorySummary[];loading:boolean;pending:number;unsaved:string[];error:string};
+const EMPTY:HistoryState={items:[],loading:false,pending:0,unsaved:[],error:''};
+const sort=(items:HistorySummary[])=>[...items].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+export class HistoryRequestError extends Error{
+ constructor(message:string,public readonly status:number){super(message)}
+}
+async function response<T>(r:Response):Promise<T>{
+ const d=await r.json().catch(()=>null);
+ if(!r.ok)throw new HistoryRequestError(typeof d?.error==='string'?d.error:'Conversation history request failed.',r.status);
+ return d as T;
+}
+/** One instance per verified account. Revision is learned from full reads and
+ * successful saves, never from a newer list summary while local edits are pending. */
+export class AccountHistoryClient{
+ private state:HistoryState=EMPTY;
+ private revisions=new Map<string,number>();
+ private queues=new Map<string,Promise<unknown>>();
+ private dirty=new Set<string>();
+ private conflicts=new Set<string>();
+ private disposed=false;
+ private sequence=0;
+ private refreshId=0;
+ private listeners=new Set<()=>void>();
+ constructor(readonly accountId:string,private fetcher:typeof fetch=(...args)=>globalThis.fetch(...args)){}
+ subscribe=(listen:()=>void)=>{this.listeners.add(listen);return()=>this.listeners.delete(listen)};
+ snapshot=()=>this.state;
+ open(){this.disposed=false}
+ close(){this.disposed=true;this.listeners.clear()}
+ private emit(p:Partial<HistoryState>){if(this.disposed)return;this.state={...this.state,...p,unsaved:[...this.dirty]};for(const fn of this.listeners)fn()}
+ private url(id?:string){return '/api/account/conversations'+(id?'/'+encodeURIComponent(id):'')+'?accountId='+encodeURIComponent(this.accountId)}
+ private setItem(s:HistorySummary){this.sequence++;this.emit({items:sort([...this.state.items.filter(x=>x.id!==s.id),s])})}
+ private async request<T>(id?:string,method='GET',body?:unknown){if(this.disposed)throw new HistoryRequestError('Your account changed.',401);const r=await this.fetcher(this.url(id),{method,cache:'no-store',signal:AbortSignal.timeout(25000),...(body!==undefined?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});if(this.disposed)throw new HistoryRequestError('Your account changed.',401);return response<T>(r)}
+ async refresh(){
+  if(this.disposed)return;
+  const seq=this.sequence,refreshId=++this.refreshId;this.emit({loading:true});
+  try{const d=await this.request<{conversations:HistorySummary[]}>();if(!Array.isArray(d?.conversations))throw Error('Invalid history response.');if(seq===this.sequence&&refreshId===this.refreshId)this.emit({items:sort(d.conversations),error:''});}
+  catch(e){this.emit({error:e instanceof Error?e.message:'Could not load saved chats.'})}
+  finally{if(refreshId===this.refreshId)this.emit({loading:false})}
+ }
+ isUnsaved(id:string){return this.dirty.has(id)}
+ isPending(id:string){return this.queues.has(id)}
+ async read(id:string){
+  // Do not overwrite local, not-yet-synced changes with a stale remote snapshot.
+  if(this.dirty.has(id)||this.queues.has(id))return null;
+  const d=await this.request<HistoryDetail>(id);
+  if(d?.conversation?.id!==id||!Array.isArray(d.messages))throw Error('Invalid saved conversation.');
+  this.revisions.set(id,d.conversation.revision);this.conflicts.delete(id);this.setItem(d.conversation);return d
+ }
+ private enqueue<T>(id:string,fn:()=>Promise<T>){
+  const before=this.queues.get(id)||Promise.resolve();
+  const task=before.catch(()=>{}).then(fn);
+  this.queues.set(id,task);this.emit({pending:this.state.pending+1});
+  const finish=()=>{if(this.queues.get(id)===task)this.queues.delete(id);this.emit({pending:Math.max(0,this.state.pending-1)})};
+  void task.then(finish,finish);return task
+ }
+ save(s:HistorySnapshot){
+  // Make a faithful immutable copy at the logical state, before another turn.
+  const copy=JSON.parse(JSON.stringify(s)) as HistorySnapshot;this.dirty.add(s.id);
+  const task=this.enqueue(s.id,async()=>{
+   if(this.conflicts.has(s.id))throw new HistoryRequestError('This chat changed on another device. Local changes were kept in this tab. Copy them before refreshing to load the saved version.',409);
+   try{
+    const d=await this.request<{conversation:HistorySummary}>(copy.id,'PUT',{expectedRevision:this.revisions.get(copy.id)??0,title:copy.title,modelId:copy.modelId,systemPrompt:copy.systemPrompt,messages:copy.messages});
+    if(d?.conversation?.id!==copy.id||!Number.isInteger(d.conversation.revision))throw Error('Could not confirm the chat was saved.');
+    this.revisions.set(copy.id,d.conversation.revision);
+    // A later snapshot may be queued: only clear dirty at the end of the latest request.
+    if(this.queues.get(copy.id)===task)this.dirty.delete(copy.id);
+    this.setItem(d.conversation);this.emit({error:''});return d.conversation
+   }catch(e){
+    if(e instanceof HistoryRequestError&&e.status===409)this.conflicts.add(copy.id);
+    this.emit({error:e instanceof Error?e.message:'Could not save chat.'});throw e
+   }
+  });
+  return task
+ }
+ async remove(id:string){
+  return this.enqueue(id,async()=>{
+   const revision=this.revisions.get(id)??(this.dirty.has(id)?0:this.state.items.find(s=>s.id===id)?.revision??0);
+   await this.request<{deleted:true;revision:number}>(id,'DELETE',{expectedRevision:revision});
+   this.dirty.delete(id);this.conflicts.add(id);this.revisions.delete(id);this.sequence++;
+   this.emit({items:this.state.items.filter(s=>s.id!==id),error:''})
+  })
+ }
+}

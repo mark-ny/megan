@@ -17,6 +17,8 @@ import {slashQuery,MAX_SKILL_CHARS,type Skill,type SkillSummary} from '@/lib/ski
 import '@/components/SkillsPanel.css';
 import '@/components/ChatArtifactLayout.css';
 import {useChatArtifact} from '@/components/useChatArtifact';
+import {useAccountHistory} from '@/components/useAccountHistory';
+import {HistoryRequestError} from '@/lib/accounts/history-client';
 
 const PanelLoading=()=> <div className="panel-loading" role="status">Loading workspace…</div>;
 const ChatMarkdown=memo(dynamic(()=>import('@/components/ChatMarkdown'),{ssr:false,loading:()=> <span className="panel-loading">Formatting response…</span>}));
@@ -91,6 +93,10 @@ export default function HomePage() {
   const [workspaceMode, setWorkspaceMode] = useState<'unknown' | 'byok' | 'owner'>('unknown');
   const [account,setAccount]=useState<{configured:boolean;user:{id:string;email:string}|null;keys:{openrouter:boolean;google:boolean};vaultAvailable?:boolean}|null>(null);
   const [showAccount,setShowAccount]=useState(false);
+  const accountHistoryId=workspaceMode==='byok'?account?.user?.id:undefined;
+  const {client:historyClient,state:historyState}=useAccountHistory(accountHistoryId);
+  const navigationRequest=useRef(0);
+  const confirmedScope=useRef<string|null|undefined>(undefined);
   useEffect(()=>{if(account?.configured&&!account.user&&new URLSearchParams(location.search).get('signin')==='1')setShowAccount(true)},[account]);
   const [syncKeys,setSyncKeys]=useState(false);
   const [keySaving,setKeySaving]=useState(false);
@@ -158,6 +164,14 @@ export default function HomePage() {
 
   }, []);
 
+  useEffect(()=>{
+    if(!account)return;
+    const scope=account.user?.id??null;
+    if(confirmedScope.current!==undefined&&confirmedScope.current!==scope){
+      chatAbort.current?.abort();navigationRequest.current++;setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
+    }
+    confirmedScope.current=scope;
+  },[account?.user?.id,account?.configured]);
   useEffect(()=>{if(loaded&&workspaceMode==='byok'&&account&&!account.user){try{const saved=sessionStorage.getItem('megan_tasks_v2_byok');if(saved)setLocalTasks(prev=>({...JSON.parse(saved),...prev}));}catch{/* storage unavailable */}}},[loaded,workspaceMode,account?.user?.id,account?.configured]);
   useEffect(() => {
     if (!loaded || workspaceMode !== 'byok' || !account || account.user) return;
@@ -227,6 +241,7 @@ export default function HomePage() {
 
   function startNewChat(tplSystem = '', tplPrompt = '') {
     if (loading) return;
+    navigationRequest.current++;
     followLatest.current=true;
     setSidebarOpen(false);
     setCurrentId(null);
@@ -241,35 +256,65 @@ export default function HomePage() {
 
   async function openConversation(id: string) {
     if (loading) return;
+    const navigation=++navigationRequest.current;
     followLatest.current=true;
     setSidebarOpen(false);
     setStagedContext([]);
     const local = localTasks[id];
-    if (local) {
-      setCurrentId(id); setMessages(local.messages); setSystemPrompt(local.system);
-      setActiveModelId(local.summary.modelId); setTab('workspace'); return;
+    const openLocal=()=>{
+      if(!local||navigation!==navigationRequest.current)return false;
+      setCurrentId(id);setMessages(local.messages);setSystemPrompt(local.system);setInput('');
+      setActiveModelId(local.summary.modelId);setTab('workspace');return true;
+    };
+    if(historyClient){
+      if(local&&(historyClient.isPending(id)||historyClient.isUnsaved(id))){openLocal();return}
+      try{
+        const data=await historyClient.read(id);
+        if(navigation!==navigationRequest.current)return;
+        if(!data){openLocal();return}
+        setCurrentId(id);setMessages(data.messages);setSystemPrompt(data.systemPrompt);setInput('');
+        setActiveModelId(data.conversation.modelId);setTab('workspace');
+        setLocalTasks(prev=>({...prev,[id]:{summary:data.conversation,messages:data.messages,system:data.systemPrompt}}));
+      }catch(e){
+        if(navigation!==navigationRequest.current)return;
+        if(e instanceof HistoryRequestError&&e.status===404){setLocalTasks(prev=>{const next={...prev};delete next[id];return next});void historyClient.refresh()}else if(!openLocal())void historyClient.refresh();
+        setNotice(e instanceof Error?e.message:'Could not open the saved conversation.');
+      }
+      return;
     }
+    if(openLocal())return;
+    if(workspaceMode!=='owner')return;
     try {
       const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
-      if (!res.ok) return;
+      if (!res.ok||navigation!==navigationRequest.current) return;
       const data = await res.json();
+      if(navigation!==navigationRequest.current)return;
       setCurrentId(id);
-      setMessages(data.messages || []);
+      setMessages(data.messages || []);setInput('');
       setSystemPrompt(data.conversation?.systemPrompt || '');
       if (data.conversation?.modelId) setActiveModelId(data.conversation.modelId);
       setTab('workspace');
-    } catch { /* ignore */ }
+    } catch { setNotice('Could not open conversation.'); }
   }
 
   async function deleteConversation(id: string) {
     if (loading) return;
-    if (conversations.some(c => c.id === id) && !window.confirm('Delete this saved conversation?')) return;
+    if(historyClient){
+      if(!window.confirm('Delete this conversation from your account and all signed-in devices?'))return;
+      try{await historyClient.remove(id)}catch(e){setNotice(e instanceof Error?e.message:'Could not delete the saved chat.');return}
+    } else if (conversations.some(c => c.id === id) && !window.confirm('Delete this saved conversation?')) return;
     setLocalTasks(prev => { const next = {...prev}; delete next[id]; return next; });
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (currentId === id) startNewChat();
-    try {
-      if (conversations.some(c => c.id === id)) await fetch(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch { /* ignore */ }
+    if(!historyClient&&conversations.some(c => c.id === id)){
+      try{await fetch(`/api/conversations/${encodeURIComponent(id)}`,{method:'DELETE'})}catch{/* legacy owner */}
+    }
+  }
+  function saveCloud(summary:ConversationSummary,history:Message[],system:string){
+    if(!historyClient)return;
+    void historyClient.save({id:summary.id,title:summary.title,modelId:summary.modelId,systemPrompt:system,messages:history}).catch(e=>{
+      setNotice('Cloud history could not be saved. Your conversation is still visible in this tab. '+(e instanceof Error?e.message:''));
+    });
   }
 
   async function handleSend(recovery?: 'retry' | 'continue') {
@@ -279,6 +324,7 @@ export default function HomePage() {
     if(recovery==='continue' && (last?.error || !last?.content))return;
     const prompt = recovery ? lastUser!.content : input.trim();
     if (!prompt || loading || skillSelecting || chatAbort.current) return;
+    if(account?.user&&workspaceMode==='unknown'){setNotice('Waiting for Megan to connect to your account. Try again in a moment.');return}
 
     const model = getModel(activeModelId);
     if (!(model.provider === 'google' ? googleKey || serverStatus.google || storedGoogle : orKey || serverStatus.or || storedOr)) {
@@ -303,8 +349,9 @@ export default function HomePage() {
       : [...messages.filter(m => !m.error), userMsg];
     followLatest.current=true;
     setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId }]);
-    const summary = { id: convId, title: localTasks[convId]?.summary.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
+    const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
+    if(!recovery)saveCloud(summary,nextHistory,systemPrompt);
     if(!recovery)setInput('');
     setNotice('');setGenerationPart(1);setLoading(true);
     // Download the Markdown renderer in parallel with the selected provider.
@@ -386,7 +433,7 @@ export default function HomePage() {
         const newText=partial.slice(beforePart.length).trim();
         // A looping provider can alternate short identical segments instead of
         // repeating the very last one. Keep a bounded exact fingerprint window.
-        if(newText.length>0&&newText.length<160){
+        if(auto&&(truncated||timedOut)&&newText.length>0&&newText.length<160){
           if(recentShortParts.includes(newText)){
             partial=beforePart;updateAnswer({content:partial});
             throw Error('The model repeated an earlier continuation. Automatic continuation stopped; your existing answer is preserved.');
@@ -415,6 +462,7 @@ export default function HomePage() {
       const finished = [...nextHistory, final];
       setMessages(finished);
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
+      saveCloud(summary,finished,systemPrompt);
       if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
       else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.`);
       else setNotice('');
@@ -431,7 +479,7 @@ export default function HomePage() {
       setMessages(interruptedHistory);
       // Keep the explicitly labelled partial in browser history for recovery.
       // The server continues to persist completed turns only.
-      if (!completed) setLocalTasks(prev=>({...prev,[convId]:{summary,messages:interruptedHistory,system:systemPrompt}}));
+      if (!completed){setLocalTasks(prev=>({...prev,[convId]:{summary,messages:interruptedHistory,system:systemPrompt}}));saveCloud(summary,interruptedHistory,systemPrompt)}
     } finally {
       if(flushTimer)clearTimeout(flushTimer);
       if (chatAbort.current === abort) chatAbort.current = null;
@@ -532,7 +580,10 @@ export default function HomePage() {
 
   useEffect(() => { if (showKeys) { setDraftOrKey(orKey); setDraftGoogleKey(googleKey);setKeyError(''); } }, [showKeys, orKey, googleKey]);
   const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle);
-  const allTasks = useMemo(()=>[...Object.values(localTasks).map(t => t.summary).reverse(), ...conversations.filter(c => !localTasks[c.id])],[localTasks,conversations]);
+  const allTasks = useMemo(()=>{
+    const remote=historyClient?historyState.items:conversations;
+    return [...Object.values(localTasks).map(t=>t.summary).reverse(),...remote.filter(c=>!localTasks[c.id])]
+  },[localTasks,conversations,historyClient,historyState.items]);
   const selected = getModel(activeModelId);
   const templateIcons = [Code2, Bug, PenLine, Mail, ListChecks, Route];
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
@@ -560,11 +611,11 @@ export default function HomePage() {
           {([['/reasoning','Deep reasoning',BrainCircuit],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
         </nav>
         <section className="history"><div className="section-label history-label">RECENT CONVERSATIONS<span>{allTasks.length}</span></div>
-        {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">Your conversations will appear here.</p>}
+        {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">{historyState.loading?'Loading saved conversations…':'Your conversations will appear here.'}</p>}
         </section>
         <div className="sidebar-footer">
-          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
-          <div className="storage-status"><ShieldCheck size={17}/><div><strong>{serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div></div>
+          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
+          <div className="storage-status"><ShieldCheck size={17}/><div><strong>{historyClient?(historyState.pending?'Syncing conversations…':historyState.loading?'Loading history…':historyState.unsaved.length?'Unsaved local conversation':'Private cloud history'):serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{historyClient?(historyState.error?'History sync needs attention':historyState.pending?'Saving to your account':historyState.loading?'Reading account history':historyState.unsaved.length?'Keep this tab open or copy your text':'Synced to your account'):serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div>{historyClient&&historyState.error&&<button className="icon-button" title={historyState.error} aria-label="Refresh conversation history" onClick={()=>void historyClient.refresh()}><RefreshCw size={15}/></button>}</div>
           <button onClick={() => setShowKeys(true)} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
         </div>
       </aside>
