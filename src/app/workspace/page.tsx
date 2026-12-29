@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import {
   Plus, ArrowUp, Sparkles, Cpu, Columns2, MessageSquare, KeyRound,
   Copy, Check, Trash2, RefreshCw, Database, X, Menu,
-  Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown, Square, BookOpen, Workflow, PanelsTopLeft, Paperclip
+  Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown, Square, BookOpen, Workflow, PanelsTopLeft, Paperclip, BrainCircuit, Image as ImageIcon, Film, ArrowUpRight
 } from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
 import WorkspaceVisual from '@/components/WorkspaceVisual';
@@ -478,6 +478,10 @@ export default function HomePage() {
         <nav className="megan-nav" aria-label="Main navigation">
           <span className="section-label">WORKSPACE</span>
           {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['execution','Artifacts',PanelsTopLeft],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
+        </nav>
+        <nav className="studio-navigation" aria-label="Creative and reasoning tools">
+          <span className="section-label">INTELLIGENCE &amp; CREATE</span>
+          {([['/reasoning','Deep reasoning',BrainCircuit],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
         </nav>
         <section className="history"><div className="section-label history-label">RECENT CONVERSATIONS<span>{allTasks.length}</span></div>
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">Your conversations will appear here.</p>}

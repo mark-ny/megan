@@ -1,0 +1,194 @@
+'use client';
+
+import {useCallback,useEffect,useRef,useState} from 'react';
+import Link from 'next/link';
+import {ArrowLeft,ArrowUpRight,Clapperboard,Download,Film,ImagePlus,KeyRound,RefreshCw,ShieldCheck,Sparkles,Upload,Video,X} from 'lucide-react';
+import BrandIcon from '@/components/BrandIcon';
+import type {VideoInput,VideoModel} from '@/lib/video/catalog';
+import type {PublicStatus} from '@/lib/video/service';
+import {validProviderKey} from '@/lib/accounts/key-format';
+import styles from './studio.module.css';
+
+type AccountState={user:{id:string;email:string}|null;keys:{openrouter:boolean};configured:boolean};
+type Quote={quote:string;expiresAt:number;model:string;estimatedCostUsd:number;duration:number;resolution:string;aspectRatio:string;referenceImage:boolean};
+type Job={job:string;status:'pending';model:string;estimatedCostUsd:number};
+const currency=(n:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:4}).format(n);
+const terminal=(status:string)=>['completed','failed','cancelled','expired'].includes(status);
+class RequestFailure extends Error{constructor(message:string,readonly ambiguous=false){super(message)}}
+async function request<T>(action:string,body:object):Promise<T>{
+  let r:Response;
+  try{r=await fetch('/api/video/'+action,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+  catch{throw new RequestFailure(action==='submit'?'Connection interrupted. Recover only the original confirmed quote.':'Connection interrupted. Try again.',action==='submit');}
+  let data:Record<string,unknown>;
+  try{data=await r.json();}catch{throw new RequestFailure('Invalid server response. Try again.',action==='submit');}
+  if(!r.ok)throw new RequestFailure(typeof data.error==='string'?data.error:'Request failed.',data.ambiguous===true||action==='submit'&&r.status>=500);
+  return data as T;
+}
+const stages:Record<string,string>={pending:'Queued',submitting:'Sending to provider',queued_at_provider:'Queued at provider',generating:'Rendering frames',in_progress:'Processing video',finalizing:'Finalizing video',completed:'Ready',failed:'Failed',cancelled:'Cancelled',expired:'Expired'};
+export default function VideoStudio(){
+  const [account,setAccount]=useState<AccountState|null>(null),[models,setModels]=useState<VideoModel[]>([]),[modelId,setModelId]=useState(''),[prompt,setPrompt]=useState(''),[duration,setDuration]=useState(4),[resolution,setResolution]=useState('720p'),[ratio,setRatio]=useState('9:16'),[frame,setFrame]=useState(''),[frameName,setFrameName]=useState('');
+  const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
+  const [quote,setQuote]=useState<Quote|null>(null),[ack,setAck]=useState(false),[job,setJob]=useState<Job|null>(null),[status,setStatus]=useState<PublicStatus|null>(null),[url,setUrl]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[unresolved,setUnresolved]=useState(false),[restoredUnknown,setRestoredUnknown]=useState(false);
+  const upload=useRef<HTMLInputElement>(null),objectUrl=useRef<string>(''),submitting=useRef(false),latestCall=useRef(0);
+  const model=models.find(m=>m.id===modelId);
+  const canUseVault=Boolean(account?.user&&account.keys.openrouter);
+  const credentialReady=account!==null&&(canUseVault&&useVault||validProviderKey('openrouter',key.trim()));
+  const scopedStorage=account?'megan-video-v1:'+ (account.user?.id||'guest'):null;
+  const locked=Boolean(busy||job||unresolved||restoredUnknown);
+  const input:VideoInput={model:modelId,prompt:prompt.trim(),duration,resolution,aspectRatio:ratio,...(frame?{frame}:{})};
+  const valid=Boolean(model&&prompt.trim()&&model.durations.includes(duration)&&model.resolutions.includes(resolution)&&model.ratios.includes(ratio)&&(!model.requiresFrame||frame)&&(!frame||model.firstFrame));
+  const identity=useCallback(()=>({accountId:account?.user?.id??null,...(canUseVault&&useVault?{}:{apiKey:key.trim()})}),[account,canUseVault,useVault,key]);
+  const storageWrite=useCallback((value:object|null)=>{if(!scopedStorage)return;try{if(value===null)sessionStorage.removeItem(scopedStorage);else sessionStorage.setItem(scopedStorage,JSON.stringify(value));}catch{}},[scopedStorage]);
+  function selectModel(list:VideoModel[],id:string){
+    const m=list.find(x=>x.id===id);if(!m)return;
+    setModelId(id);setDuration(m.durations.includes(4)?4:m.durations[0]);
+    setResolution(m.resolutions.includes('720p')?'720p':m.resolutions[0]);setRatio(m.ratios.includes('9:16')?'9:16':m.ratios[0]);
+    if(!m.firstFrame){setFrame('');setFrameName('');}
+  }
+  const loadCatalog=useCallback(async()=>{
+    setCatalogError('');
+    try{
+      const r=await fetch('/api/video/models',{cache:'no-store'}),data=await r.json();
+      if(!r.ok||!Array.isArray(data.models)||!data.models.length)throw Error(data.error||'No models with verified prices are available.');
+      const list=data.models as VideoModel[];setModels(list);
+      const defaultId=list.find(m=>m.id==='google/veo-3.1-lite')?.id||list[0].id;selectModel(list,defaultId);
+    }catch(e){setModels([]);setCatalogError(e instanceof Error?e.message:'Live pricing unavailable.');}
+  },[]);
+  useEffect(()=>{void loadCatalog();fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(a=>{setAccount(a);setUseVault(Boolean(a.user&&a.keys?.openrouter));}).catch(()=>{setError('Account status unavailable. Refresh before submitting.');});return()=>{if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[loadCatalog]);
+  useEffect(()=>{
+    if(!scopedStorage)return;
+    try{
+      const raw=sessionStorage.getItem(scopedStorage);if(!raw)return;
+      const value=JSON.parse(raw);
+      if(value.pending===true){setRestoredUnknown(true);return;}
+      if(typeof value.job?.job==='string'&&value.job.job.length<4096&&typeof value.job.model==='string'&&typeof value.job.estimatedCostUsd==='number')setJob(value.job);
+    }catch{/* restricted storage */}
+  },[scopedStorage]);
+  useEffect(()=>{if(!unresolved){setQuote(null);setAck(false);}},[prompt,modelId,duration,resolution,ratio,frame,key,useVault,unresolved]);
+  // Each poll is a new short request. Rendering stays on OpenRouter even when the tab closes.
+  useEffect(()=>{
+    if(!job||!credentialReady)return;
+    let stopped=false,timer:ReturnType<typeof setTimeout>;
+    const tick=async()=>{
+      let nextWait=15_000;
+      try{
+        const next=await request<PublicStatus>('status',{...identity(),job:job.job});
+        if(stopped)return;
+        setStatus(next);setError('');
+        if(terminal(next.status))return;
+      }catch(e){if(stopped)return;setError(e instanceof Error?e.message:'Cannot poll status.');nextWait=30_000;}
+      if(!stopped)timer=setTimeout(tick,nextWait);
+    };
+    void tick();return()=>{stopped=true;clearTimeout(timer)};
+  },[job,credentialReady,identity]);
+  const readUpload=async(file:File|undefined)=>{
+    if(!file)return;setError('');
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>1_500_000){setError('Upload PNG, JPEG or WebP under 1.5 MB.');return;}
+    const sequence=++latestCall.current;
+    try{
+      const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(file)});
+      if(sequence===latestCall.current){setFrame(data);setFrameName(file.name)}
+    }catch{setError('The image could not be read.');}
+  };
+  const review=async()=>{
+    if(locked||!valid||!credentialReady)return;
+    setBusy('quote');setError('');setAck(false);
+    try{setQuote(await request<Quote>('quote',{...identity(),input}));}catch(e){setError(e instanceof Error?e.message:'Quote unavailable.');}finally{setBusy('');}
+  };
+  const submit=async()=>{
+    if(!quote||(!ack&&!unresolved)||!credentialReady||submitting.current||job||restoredUnknown||busy)return;
+    if(Date.now()>=quote.expiresAt){setError(unresolved?'Recovery quote expired. Check OpenRouter Activity before submitting again.':'Quote expired. Review a fresh estimate.');if(!unresolved)setQuote(null);return;}
+    submitting.current=true;setBusy('submit');setError('');
+    // Mark outcome uncertain before sending; a tab refresh cannot accidentally erase that warning.
+    storageWrite({pending:true});
+    try{
+      const receipt=await request<Job>('submit',{...identity(),input,quote:quote.quote,confirmed:true});
+      if(typeof receipt.job!=='string')throw new RequestFailure('Job receipt unavailable. Recover the original quote.',true);
+      storageWrite({job:receipt});setJob(receipt);setStatus(null);setUnresolved(false);setQuote(null);setAck(false);
+    }catch(e){
+      const unknown=e instanceof RequestFailure&&e.ambiguous;
+      if(unknown||unresolved){setUnresolved(true);storageWrite({pending:true});}
+      else {storageWrite(null);setUnresolved(false);setQuote(null);setAck(false);}
+      setError(e instanceof Error?e.message:'Cannot submit. Review OpenRouter Activity.');
+    }finally{submitting.current=false;setBusy('');}
+  };
+  const preview=async()=>{
+    if(!status?.downloadable||!job||busy||!credentialReady)return;
+    setBusy('preview');setError('');
+    try{
+      const r=await fetch('/api/video/download',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({...identity(),job:job.job})});
+      if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Download unavailable. Retry this job.');}
+      if(r.headers.get('content-type')?.split(';')[0]!=='video/mp4')throw Error('The provider did not deliver an MP4.');
+      const media=await r.blob();if(!media.size||media.size>64*1024*1024)throw Error('Video is unavailable within the studio limit.');
+      if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current=URL.createObjectURL(media);setUrl(objectUrl.current);
+    }catch(e){setError(e instanceof Error?e.message:'Unable to load video.');}finally{setBusy('');}
+  };
+  const reset=()=>{
+    if((unresolved||restoredUnknown||job&&(!status||!terminal(status.status)))&&!window.confirm('Only clears the local receipt. It does not cancel the provider job or reverse charges. Check OpenRouter Activity first. Clear this receipt?'))return;
+    if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current='';setUrl('');setJob(null);setQuote(null);setAck(false);setStatus(null);setError('');setUnresolved(false);setRestoredUnknown(false);storageWrite(null);
+  };
+  return <div className={'megan-document '+styles.studio}>
+    <header className="document-nav"><Link className="document-brand" href="/"><BrandIcon/> Megan.</Link><Link className="document-cta" href="/workspace"><ArrowLeft size={14}/> Workspace</Link></header>
+    <main className={styles.wrapper}>
+      <div className={styles.hero}>
+        <div><div className={styles.kicker}><span/> CREATIVE WORKSPACE / MOTION</div><h1>Video<br className={styles.break}/> Studio<span>.</span></h1><p>Turn an idea or still image into a moving scene. Real model output, real-time provider status, and your own credits.</p></div>
+        <div className={styles.heroBadge}><Clapperboard size={25}/><div><strong>OpenRouter Video</strong><small>LIVE MODEL PRICING · SILENT CLIPS</small></div></div>
+      </div>
+      <div className={styles.grid}>
+        <section className={styles.panel}>
+          <div className={styles.heading}><span className={styles.index}>01 / SCENE</span><span className={styles.tag}><ShieldCheck size={13}/> Paid generation</span></div>
+          <fieldset disabled={locked} className={styles.form}>
+            <label htmlFor="vs-model">Model</label><select id="vs-model" value={modelId} onChange={e=>selectModel(models,e.target.value)}><option value="" disabled>Select a live-priced model</option>{models.map(m=><option key={m.id} value={m.id}>{m.name}{m.requiresFrame?' — image required':''}</option>)}</select>
+            {catalogError?<p role="alert" className={styles.error}>{catalogError}</p>:<p className={styles.micro}>Only models with supported silent output and verified live pricing are shown.</p>}
+            <button type="button" className={styles.textButton} onClick={()=>void loadCatalog()}><RefreshCw size={13}/> Refresh model pricing</button>
+            <label htmlFor="vs-prompt">Describe the shot <span>{prompt.length}/2000</span></label>
+            <textarea id="vs-prompt" rows={5} value={prompt} maxLength={2000} onChange={e=>setPrompt(e.target.value)} placeholder="A slow cinematic camera move through a futuristic glass gallery, midnight lighting, soft volumetric haze..."/>
+            <div className={styles.controls}>
+              <div><label htmlFor="vs-duration">Duration</label><select id="vs-duration" value={duration} onChange={e=>setDuration(Number(e.target.value))}>{model?.durations.map(d=><option key={d} value={d}>{d} sec</option>)}</select></div>
+              <div><label htmlFor="vs-res">Resolution</label><select id="vs-res" value={resolution} onChange={e=>setResolution(e.target.value)}>{model?.resolutions.map(r=><option key={r}>{r}</option>)}</select></div>
+              <div><label htmlFor="vs-ratio">Format</label><select id="vs-ratio" value={ratio} onChange={e=>setRatio(e.target.value)}>{model?.ratios.map(r=><option key={r}>{r}</option>)}</select></div>
+            </div>
+            <div className={styles.upload}>
+              <input ref={upload} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void readUpload(e.target.files?.[0])}/>
+              {frame?<div className={styles.frame}><img alt="Reference first frame" src={frame}/><div><strong>{frameName}</strong><p>Starting frame</p></div><button type="button" aria-label="Remove reference image" onClick={()=>{latestCall.current++;setFrame('');setFrameName('');if(upload.current)upload.current.value='';}}><X size={16}/></button></div>:<button type="button" className={styles.uploadButton} disabled={!model?.firstFrame} onClick={()=>upload.current?.click()}><ImagePlus size={21}/><div><strong>{model?.requiresFrame?'Upload required first frame':'Add a first frame'}</strong><small>{model?.firstFrame?'PNG / JPEG / WebP · 1.5 MB max':'Unavailable on this model'}</small></div><Upload size={15}/></button>}
+            </div>
+          </fieldset>
+          <div className={styles.credentials}>
+            <div className={styles.heading}><span><KeyRound size={14}/> Your connection</span>{canUseVault&&<span className={styles.tag}>Vault available</span>}</div>
+            {canUseVault&&<label className={styles.check}><input type="checkbox" checked={useVault} disabled={Boolean(busy)||unresolved} onChange={e=>setUseVault(e.target.checked)}/> Use my encrypted saved OpenRouter key</label>}
+            {(!canUseVault||!useVault)&&<><label htmlFor="vs-key">OpenRouter key (this tab only)</label><input id="vs-key" value={key} onChange={e=>setKey(e.target.value)} type="password" disabled={Boolean(busy)||unresolved} placeholder="sk-or-v1-…" autoComplete="off" maxLength={220}/><p className={styles.micro}>Never saved by Video Studio. <Link href="/workspace?signin=1">Sign in</Link> to use the encrypted vault.</p></>}
+            <p className={styles.micro}>Your prompt and optional image are sent to OpenRouter/model provider only after confirmation. Generated clips request no sound.</p>
+          </div>
+          <button className={styles.primary} type="button" disabled={locked||!valid||!credentialReady} onClick={()=>void review()}><Sparkles size={17}/>{busy==='quote'?'Checking live price…':'Review generation cost'}<ArrowUpRight size={17}/></button>
+          {quote&&<div className={styles.quote} role="region" aria-label="Paid generation confirmation"><div className={styles.quotePrice}><span>Estimated total (USD)</span><strong>{currency(quote.estimatedCostUsd)}</strong></div><p>{quote.model} · {quote.duration}s · {quote.resolution} · {quote.aspectRatio} · {quote.referenceImage?'first-frame image':'text prompt'} · silent</p><p>One paid OpenRouter job. Actual provider charge or credit hold can differ from the estimate; even failed moderation can incur charges. If a provider key is linked in OpenRouter, its billing may be separate. Quote valid for 10 minutes.</p>
+          {!unresolved&&<label className={styles.check}><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)} disabled={busy==='submit'}/> I authorize this one generation with my own credits and accept the estimated charge.</label>}
+          {unresolved&&<p className={styles.warning}>Provider outcome is unknown. Recover only this identical quote to avoid starting a second billable job. If expired, check Activity.</p>}
+          <button className={styles.primary} disabled={busy!==''||(!ack&&!unresolved)||!credentialReady} onClick={()=>void submit()}>{busy==='submit'?'Sending confirmed job…':unresolved?'Recover original submission':'Confirm paid generation'}</button></div>}
+          {error&&<p role="alert" className={styles.error}>{error}</p>}
+        </section>
+        <section className={styles.panel+' '+styles.output}>
+          <div className={styles.heading}><span className={styles.index}>02 / OUTPUT</span><span className={styles.tag}><Film size={13}/> MP4</span></div>
+          <div className={styles.monitor}>
+            {url?<video src={url} controls playsInline preload="metadata" aria-label="Generated video preview"/>:<div className={styles.empty}><div className={styles.frameMark}><Video size={34}/></div><h2>{status?.status==='completed'?'Your scene is ready':job?'Awaiting provider output':'The next scene starts here.'}</h2><p>{job?'Video generation can take several minutes. You can leave this tab open while it renders.':'Compose a shot, verify its price, and confirm generation. Real video appears here.'}</p></div>}
+          </div>
+          {job&&<div className={styles.job} aria-live="polite"><div className={styles.jobTop}><span>{stages[status?.stage||status?.status||'pending']||'Working'}</span><span>{status?.progress!=null?Math.round(status.progress)+'%':status?.status==='completed'?'COMPLETE':'PROVIDER STATUS'}</span></div>
+            {status?.progress!=null&&<progress value={status.progress} max={100} aria-label="Provider-reported progress"/>}
+            <div className={styles.bill}><span>Estimate</span><strong>{currency(job.estimatedCostUsd)}</strong></div>
+            <div className={styles.bill}><span>Reported cost</span><strong>{status?.finalCostUsd!=null?currency(status.finalCostUsd):'Pending / unknown'}{status?.byok?' + provider billing':''}</strong></div>
+            {status?.expiresAt&&<p className={styles.micro}>Provider storage expires {new Date(status.expiresAt).toLocaleString()}. Download soon.</p>}
+            {status&&terminal(status.status)&&status.status!=='completed'&&<p className={styles.warning}>Provider ended this job. Check OpenRouter Activity before any retry; we cannot assume no charge.</p>}
+            {!credentialReady&&<p className={styles.warning}>Reconnect the same key to resume polling this receipt.</p>}
+            {status?.downloadable&&!url&&<button className={styles.primary} disabled={Boolean(busy)||!credentialReady} onClick={()=>void preview()}>{busy==='preview'?'Loading MP4…':'Load generated video'}<Download size={16}/></button>}
+            {url&&<a className={styles.primary} href={url} download="megan-video.mp4"><Download size={16}/> Download MP4</a>}
+            <button type="button" className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>{status&&terminal(status.status)?'Start another scene':'Clear local receipt (does not cancel provider)'}</button></div>}
+          {restoredUnknown&&<div className={styles.job}><p className={styles.warning}>A previous paid submission may still be running. Its input was not retained after reload. Check OpenRouter Activity before you make another.</p><button className={styles.textButton} onClick={reset}>Clear warning after checking Activity</button></div>}
+          {unresolved&&!job&&<button className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>Clear unresolved receipt after checking Activity</button>}
+          <div className={styles.footer}><a href="https://openrouter.ai/activity" target="_blank" rel="noreferrer">OpenRouter Activity <ArrowUpRight size={12}/></a><a href="https://openrouter.ai/docs/api_reference/videos" target="_blank" rel="noreferrer">Provider billing &amp; retention <ArrowUpRight size={12}/></a></div>
+          <p className={styles.micro}>No free video models are available through this provider. Your credits, your generation. No automatic paid retries or cloud gallery.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+}

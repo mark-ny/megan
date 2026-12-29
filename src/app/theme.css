@@ -118,3 +118,14 @@ body button,body input,body textarea,body select{font-family:inherit}
 .megan-shell .response-recovery-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
 .megan-shell .response-recovery-actions .primary-button,.megan-shell .response-recovery-actions .secondary-button{font-size:11px;padding:8px 12px}
 .panel-loading{font-size:12px;color:var(--muted);padding:12px}
+
+/* New tools open independently, keeping an active chat and its draft intact. */
+.megan-shell .megan-sidebar{gap:16px;overflow-y:auto;overscroll-behavior:contain}
+.megan-shell .studio-navigation{display:flex;flex-direction:column;gap:3px;flex-shrink:0;padding:8px 0 2px;border-top:1px solid var(--line)}
+.megan-shell .studio-navigation .section-label{padding-bottom:4px}
+.megan-shell .studio-navigation a{display:flex;align-items:center;gap:12px;padding:8px 12px;color:var(--muted);font-size:12px;border-radius:10px;text-decoration:none}
+.megan-shell .studio-navigation a:hover{background:var(--surface);color:var(--text)}
+.megan-shell .studio-navigation a svg:last-child{margin-left:auto;opacity:.7}
+.megan-shell .history{min-height:40px}
+.megan-shell .sidebar-footer{flex-shrink:0}
+@media(max-height:800px){.megan-shell .megan-sidebar{gap:11px}.megan-shell .studio-navigation a{padding:7px 10px}.megan-shell .megan-nav button{padding:8px 10px}}

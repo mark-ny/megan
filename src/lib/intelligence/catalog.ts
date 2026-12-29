@@ -1,6 +1,7 @@
 import { FREE_ROUTER, isFreeModel, readBounded } from './protocol';
+import { parseReasoningCapability, routerReasoningControl, type ReasoningCapability, type ReasoningMode, type ReasoningControl } from './reasoning';
 
-export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; description: string };
+export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; description: string };
 
 export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) return [];
@@ -19,10 +20,13 @@ export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
     const contextLength = Number(m.context_length);
     if (!Number.isSafeInteger(contextLength) || contextLength < 4096) continue;
     const parameters = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
+    const capability=parseReasoningCapability(m.reasoning,parameters);
+    const rawLimit=Number(m.top_provider?.max_completion_tokens);
+    const maxCompletionTokens=Number.isSafeInteger(rawLimit)&&rawLimit>0?rawLimit:undefined;
     out.push({
       id: m.id, name: typeof m.name === 'string' ? m.name.slice(0,120) : m.id,
       contextLength, vision: input.includes('image'),
-      reasoning: parameters.includes('reasoning') || parameters.includes('reasoning_effort'),
+      reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,
       description: typeof m.description === 'string' ? m.description.slice(0,180) : 'Verified free text model in the current OpenRouter catalog.',
     });
     seen.add(m.id);
@@ -48,4 +52,18 @@ export function pickReasoningModel(models: FreeCatalogModel[], contextChars: num
   const needed = contextChars + 10_000;
   return models.filter(m => m.reasoning && m.contextLength >= needed)
     .sort((a,b) => b.contextLength - a.contextLength || a.id.localeCompare(b.id))[0];
+}
+
+/** A chosen depth must actually be supported by the current free catalog.
+ * Automatic routing ranks only by capacity, not by quality or speed claims.
+ */
+export function selectReasoningControl(models:FreeCatalogModel[],mode:ReasoningMode,contextChars:number,selected?:string):{model:FreeCatalogModel;control:ReasoningControl}|undefined {
+  if (!Number.isSafeInteger(contextChars)||contextChars<0)return undefined;
+  const eligible=models.filter(m=>!selected||m.id===selected).flatMap(model=>{
+    const room=model.contextLength-contextChars-1024;
+    if(room<2048)return [];
+    const control=routerReasoningControl(model.reasoningCapability,mode,Math.min(room,model.maxCompletionTokens??room));
+    return control?[{model,control}]:[];
+  });
+  return eligible.sort((a,b)=>b.model.contextLength-a.model.contextLength||a.model.id.localeCompare(b.model.id))[0];
 }

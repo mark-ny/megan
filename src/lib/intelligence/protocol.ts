@@ -1,3 +1,4 @@
+import { REASONING_MODES,googleReasoningControl,type ReasoningMode } from './reasoning';
 export type Provider = 'openrouter' | 'google';
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 export type ChatContext = { title: string; text: string };
@@ -14,13 +15,14 @@ export interface ChatRequest {
   accountId?: string;
   stream?: boolean;
   routing?: RoutingMode;
+  reasoningMode?: ReasoningMode;
   allowFallback?: boolean;
   allowGoogle?: boolean;
   context?: ChatContext[];
 }
 
 export type ChatEvent =
-  | { type: 'route'; provider: Provider; modelId: string; fallback: boolean; reasoning: boolean }
+  | { type: 'route'; provider: Provider; modelId: string; fallback: boolean; reasoning: boolean; reasoningControl?:string }
   | { type: 'delta'; content: string }
   | { type: 'heartbeat' }
   | { type: 'done'; provider: Provider; modelId: string; latency: number; truncated: boolean; saved?: boolean }
@@ -79,6 +81,11 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
   if (b.routing !== undefined && b.routing !== 'selected' && b.routing !== 'reasoning') {
     throw new ChatError(400, 'Invalid routing mode.');
   }
+  if (b.reasoningMode !== undefined) {
+    if (typeof b.reasoningMode!=='string'||!REASONING_MODES.includes(b.reasoningMode as ReasoningMode)) throw new ChatError(400,'Select a supported reasoning mode.');
+    if(provider==='google'&&!googleReasoningControl(modelId,b.reasoningMode as ReasoningMode))throw new ChatError(400,'This Google model does not expose a supported reasoning mode.');
+    if(provider==='openrouter'&&modelId===FREE_ROUTER&&b.routing!=='reasoning')throw new ChatError(400,'Automatic reasoning requires capability-aware routing.');
+  }
   if (b.routing === 'reasoning' && (provider !== 'openrouter' || modelId !== FREE_ROUTER)) {
     throw new ChatError(400, 'Reasoning-capable routing requires the free OpenRouter router.');
   }
@@ -107,7 +114,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
     provider: provider as Provider, modelId, messages: b.messages.map(m => ({ role: m.role, content: m.content })),
     conversationId: b.conversationId as string | undefined, conversationTitle: b.conversationTitle as string | undefined,
     systemPrompt: b.systemPrompt as string | undefined, apiKey: b.apiKey as string | undefined, accountId:b.accountId as string | undefined, stream: b.stream === true,
-    routing: b.routing === 'reasoning' ? 'reasoning' : 'selected', allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
+    routing: b.routing === 'reasoning' ? 'reasoning' : 'selected', reasoningMode:b.reasoningMode as ReasoningMode|undefined, allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
     context: b.context as ChatContext[] | undefined,
   };
 }

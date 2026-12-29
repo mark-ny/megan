@@ -223,7 +223,7 @@ export default function MeganTemplateLanding(){
         <Visual scene="metrics" paused={paused} scrub={scrub}/>
         <div className="wrap6"><p className="sub rv" style={{transitionDuration:'1.2s'}}>Workspace Capabilities</p>
           <div className="grid3">
-            <div className="rv"><div className="val">2</div><div className="lab">Model providers</div></div>
+            <div className="rv"><div className="val">3</div><div className="lab">Connected AI providers</div></div>
             <div className="rv" style={{transitionDelay:'.15s'}}><div className="val">1</div><div className="lab">Unified workspace</div></div>
             <div className="rv" style={{transitionDelay:'.3s'}}><div className="val">BYOK</div><div className="lab">Bring your own API keys</div></div>
           </div>
@@ -236,10 +236,10 @@ export default function MeganTemplateLanding(){
         <div className="spacer"/>
         <div className="grid4">
           {[
-            ['Model Choice','Connect OpenRouter or Google AI Studio and select the model that fits your task.'],
+            ['Model Choice','Choose OpenRouter or Google AI Studio chat and reasoning models, or connect Cloudflare for image generation.'],
             ['Knowledge','Bring reference materials and reusable instructions into your work.'],
             ['Agents & Skills','Organize specialized agents and discover reusable Macro Skills.'],
-            ['Compare & Create','Compare model responses and turn ideas into practical next steps.']
+            ['Compare & Create','Compare responses, generate images or launch video jobs with explicit cost controls.']
           ].map(([title,copy],i)=><div className="rv" key={title} style={{transitionDelay:`${i*.1}s`}}><h3>{title}</h3><p>{copy}</p></div>)}
         </div>
       </section>
