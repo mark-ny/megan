@@ -1,0 +1,142 @@
+import { FREE_ROUTER, ChatError, MAX_REPLY_CHARS, MAX_RESPONSE_BYTES, dataEvents, readBounded, withContext,
+  type ChatRequest, type ChatEvent } from './protocol';
+import { fetchFreeCatalog, pickReasoningModel } from './catalog';
+
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+export type Completion = { reply: string; provider: ChatRequest['provider']; modelId: string; truncated: boolean };
+
+export async function runCompletion(
+  request: ChatRequest, key: string, signal: AbortSignal, onEvent: (event: ChatEvent) => void,
+  transport: typeof fetch = fetch
+): Promise<Completion> {
+  let effective = request.modelId;
+  let reasoning = false;
+  if (request.routing === 'reasoning') {
+    try {
+      const catalog = await fetchFreeCatalog(AbortSignal.any([signal, AbortSignal.timeout(4500)]), transport);
+      const picked = pickReasoningModel(catalog, withContext(request).reduce((sum,m) => sum + m.content.length, request.systemPrompt?.length || 0));
+      if (!picked) throw new Error('No reasoning-capable free model fits this conversation.');
+      effective = picked.id; reasoning = true;
+    } catch {
+      if (signal.aborted) throw new ChatError(504, 'Request timed out or was stopped.');
+      if (!request.allowFallback) throw new ChatError(503, 'No verified reasoning-capable free model is available. Select a model or enable free fallback.');
+      effective = FREE_ROUTER; reasoning = false;
+    }
+  }
+  let reply = '', modelId = effective, truncated = false;
+  const stream = request.stream === true;
+  const messages = withContext(request);
+  const system = request.systemPrompt?.trim() || '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fallback = attempt > 0 || (request.routing === 'reasoning' && !reasoning);
+    onEvent({ type: 'route', provider: request.provider, modelId: effective, fallback, reasoning });
+    try {
+      const google = request.provider === 'google';
+      const url = google
+        ? 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(effective) + (stream ? ':streamGenerateContent?alt=sse' : ':generateContent')
+        : 'https://openrouter.ai/api/v1/chat/completions';
+      const headers: Record<string,string> = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' };
+      let body: Record<string,unknown>;
+      if (google) {
+        headers['x-goog-api-key'] = key;
+        body = {
+          contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+          generationConfig: { maxOutputTokens: 4096 },
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        };
+      } else {
+        headers.Authorization = 'Bearer ' + key;
+        headers['X-Title'] = 'Megan AI Workspace';
+        body = {
+          model: effective, messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
+          stream, max_tokens: reasoning ? 8192 : 4096,
+          // Explicit free IDs plus an independent maximum price constraint.
+          provider: { max_price: { prompt: 0, completion: 0, request: 0 }, allow_fallbacks: request.allowFallback === true, ...(reasoning ? { require_parameters: true } : {}) },
+          ...(reasoning ? { reasoning: { effort: 'medium', exclude: true } } : {}),
+        };
+      }
+      const response = await transport(url, {
+        method: 'POST', headers, body: JSON.stringify(body), signal, cache: 'no-store',
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new ChatError(response.status >= 400 && response.status <= 599 ? response.status : 502, providerError(request.provider, response.status), RETRYABLE.has(response.status));
+      }
+      let finished = false;
+      const emitText = (text: unknown) => {
+        if (typeof text !== 'string' || !text) return;
+        if (reply.length + text.length > MAX_REPLY_CHARS) throw new ChatError(502, 'Model response exceeded the output safety limit.');
+        reply += text;
+        if (stream) onEvent({ type: 'delta', content: text });
+      };
+      const consume = (value: any) => {
+        if (!value || typeof value !== 'object' || value.error) {
+          const code = Number(value?.error?.code);
+          throw new ChatError(502, 'The provider reported a generation error.', RETRYABLE.has(code));
+        }
+        if (google) {
+          if (typeof value.modelVersion === 'string') modelId = safeModelId(value.modelVersion, effective);
+          const candidate = value.candidates?.[0];
+          if (value.promptFeedback?.blockReason || (candidate?.finishReason && !['STOP','MAX_TOKENS'].includes(candidate.finishReason))) {
+            throw new ChatError(422, 'The provider could not complete this request.');
+          }
+          if (Array.isArray(candidate?.content?.parts)) for (const part of candidate.content.parts) {
+            if (!part?.thought) emitText(part?.text);
+          }
+          if (candidate?.finishReason) { finished = true; truncated = candidate.finishReason === 'MAX_TOKENS'; }
+        } else {
+          if (typeof value.model === 'string') modelId = safeModelId(value.model, effective);
+          const choice = value.choices?.[0];
+          const reason = choice?.finish_reason;
+          if (reason && !['stop','length'].includes(reason)) throw new ChatError(422, 'The provider could not complete this request.');
+          emitText(stream ? choice?.delta?.content : choice?.message?.content);
+          if (reason) { finished = true; truncated = reason === 'length'; }
+        }
+      };
+      if (stream && response.headers.get('content-type')?.includes('text/event-stream')) {
+        let terminator = google;
+        for await (const data of dataEvents(response.body)) {
+          if (data === '[DONE]') { terminator = true; break; }
+          let parsed: unknown;
+          try { parsed = JSON.parse(data); } catch { throw new ChatError(502, 'Provider returned an invalid stream event.'); }
+          consume(parsed);
+        }
+        if (!terminator || !finished) throw new ChatError(502, 'The provider stream ended before completion.');
+      } else if (!stream) {
+        consume(JSON.parse(await readBounded(response.body, MAX_RESPONSE_BYTES)));
+        if (!finished) throw new ChatError(502, 'The provider did not finish its response.');
+      } else {
+        // Some provider errors arrive as HTTP 200 + JSON. Never claim they streamed successfully.
+        await response.body?.cancel().catch(() => {});
+        throw new ChatError(502, 'Provider did not return a supported streaming response.');
+      }
+      if (!reply.trim()) throw new ChatError(502, 'No text returned by the model.');
+      return { reply, provider: request.provider, modelId, truncated };
+    } catch (error) {
+      if (signal.aborted) throw new ChatError(504, 'Request timed out or was stopped.');
+      const e = error instanceof ChatError ? error : new ChatError(502, 'Upstream provider request failed.', true);
+      // Cross-model fallback only by explicit opt-in, once, before visible output,
+      // on transient failures. Never send a prompt to another provider automatically.
+      if (request.provider === 'openrouter' && request.allowFallback && effective !== FREE_ROUTER &&
+          attempt === 0 && !reply && e.retryable) {
+        effective = FREE_ROUTER; modelId = effective; reasoning = false; truncated = false;
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new ChatError(502, 'Provider unavailable.');
+}
+
+function safeModelId(value: string, fallback: string) {
+  return /^[a-zA-Z0-9_.:/-]{1,200}$/.test(value) ? value : fallback;
+}
+function providerError(provider: ChatRequest['provider'], status: number) {
+  const name = provider === 'google' ? 'Google AI Studio' : 'OpenRouter';
+  if (status === 401 || status === 403) return name + ' rejected the connection. Check the API key and model access.';
+  if (status === 429) return name + ' quota or provider capacity limit reached. Try again later.';
+  if (status === 402) return name + ' reported a billing or credit limit. No paid fallback attempted.';
+  if (status === 404) return name + ' model is unavailable. Refresh the model library.';
+  return name + ' returned HTTP ' + status + '.';
+}

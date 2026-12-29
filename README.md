@@ -24,3 +24,24 @@ Never commit actual credentials. Set them under Vercel Environment Variables. Ch
 ## Megan Core motion design
 
 The welcome screen features an original procedural 3D sparkle sculpture rendered with Three.js. The geometry, lighting, camera and orbital tracks are editable in `src/components/MeganCore.tsx`. No remote visual assets or model credentials are needed. The canvas is decorative, lazy-loaded, and removed when a conversation starts. It pauses at the user's command and does not render additional frames while offscreen or the document is hidden. Reduced-motion and unsupported WebGL devices see a static SVG. The rest of the workspace uses short, purposeful interface transitions that respect reduced motion.
+
+
+## Agentic workspace milestone
+
+The four initial tracks are integrated into one navigation:
+
+- **Chat and Models:** streaming replies, explicit cancellation, safe Markdown/code blocks, free OpenRouter routing and opt-in free fallback; Google use requires acknowledgement of current billing limits.
+- **Knowledge:** locally read text and text-based PDFs, search, inspect page/line citations, and stage selected evidence. Excerpts are sent only with an explicit chat message, as untrusted user-level data.
+- **Artifacts:** build/edit HTML, Markdown, text, JSON and code artifacts, preview HTML in an opaque isolated iframe with scripts and network disabled, export locally and stage a bounded artifact for chat. Macro Skills recommendations are planning hints, not executable tools.
+- **Agents:** bounded specialist planning and optional free-model drafts with an explicitly supplied key, dependencies, cancellation, approval-to-prepare gates, and export. No tool executes external actions, no real external research occurs automatically, and jobs do not survive closing the page.
+
+These are tested first milestones, not feature parity with frontier assistants. Multi-user accounts, durable jobs, Google Drive/live web integrations, OCR, persistent retrieval, and credentialed execution sandbox still require separate verified configurations. No credentials are required to run the fixture tests or build.
+
+```sh
+npm ci
+npm run test:intelligence
+node --test tests/knowledge.test.mjs
+node --experimental-strip-types --test tests/execution.test.mjs
+bash tests/run-agents-tests.sh
+npm run build
+```

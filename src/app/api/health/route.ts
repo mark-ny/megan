@@ -23,6 +23,7 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     ok: true,
+    workspaceMode: authorized ? 'owner' : 'byok',
     database: { configured: dbConfigured, connected: dbConnected, error: dbError },
     serverKeys: {
       openrouter: authorized && Boolean(process.env.OPENROUTER_API_KEY),

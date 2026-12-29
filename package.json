@@ -6,15 +6,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:intelligence": "node --import tsx --test tests/intelligence.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
     "lucide-react": "^0.460.0",
     "next": "^15.1.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "0.188.0"
+    "three": "0.188.0",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -24,6 +28,7 @@
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "tsx": "4.23.16"
   }
 }
