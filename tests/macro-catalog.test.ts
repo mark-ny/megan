@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseCatalog,matchCatalog,runLocalOperation,localOpsForSkill} from '../src/lib/execution/catalog';
+import {parseCatalog,parseImportedCatalog,matchCatalog,runLocalOperation,localOpsForSkill} from '../src/lib/execution/catalog';
 const hex='a'.repeat(40);
 const raw=JSON.stringify({version:1,repository:'mark-ny/macro-skills',commit:hex,tree:hex,entries:[
   {name:'macro-web-build',blob:hex,group:'design',keywords:['website','responsive','layout','build']},
@@ -68,4 +68,13 @@ test('owner API gates metadata and only returns byte-verified selected instructi
   }
   global.fetch=oldFetch;
  }
+});
+
+test('mobile and paste import accepts BOM, whitespace, and complete JSON fences but preserves strict validation',()=>{
+ assert.deepEqual(parseImportedCatalog('\ufeff  '+raw+'\n'),catalog);
+ assert.deepEqual(parseImportedCatalog('```json\r\n'+raw+'\r\n```'),catalog);
+ assert.throws(()=>parseImportedCatalog('```json\n'+raw));
+ assert.throws(()=>parseImportedCatalog('https://example.test/catalog.json'));
+ assert.throws(()=>parseImportedCatalog(''));
+ assert.throws(()=>parseImportedCatalog(raw.replace('mark-ny/macro-skills','other/repo')));
 });

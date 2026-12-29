@@ -1,7 +1,7 @@
 'use client';
 import { useEffect,useState,useSyncExternalStore } from 'react';
 import { Sparkles } from 'lucide-react';
-import { CATALOG_LIMIT, parseCatalog, matchCatalog, localOpsForSkill, LOCAL_OPS,runLocalOperation,type Catalog,type LocalOp } from '@/lib/execution/catalog';
+import { CATALOG_LIMIT, parseCatalog, parseImportedCatalog, matchCatalog, localOpsForSkill, LOCAL_OPS,runLocalOperation,type Catalog,type LocalOp } from '@/lib/execution/catalog';
 import { suggestSkills } from '@/lib/execution/skills';
 import styles from './execution/ExecutionPanel.module.css';
 
@@ -43,20 +43,42 @@ export default function MacroSkillsPanel() {
   const [instruction,setInstruction]=useState<{name:string;content:string}|null>(null);
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
+  const [importing,setImporting]=useState(false);
+  const [pasted,setPasted]=useState('');
   const [operation,setOperation]=useState<LocalOp>('text-audit');
   const [source,setSource]=useState('');
   const [result,setResult]=useState('');
   const catalog=state.catalog;
   const matches=catalog?matchCatalog(catalog,task):[];
   const selected=catalog?.entries.find(e=>e.name===chosen);
-  async function importCatalog(file?:File) {
-    if(!file)return;
-    try{
-      if(file.size>CATALOG_LIMIT)throw Error('Catalog is too large.');
-      const catalog=parseCatalog(await file.text());
+  function installCatalog(raw:string) {
+    try {
+      const catalog=parseImportedCatalog(raw);
       update({catalog,mode:'local',inspectionEnabled:false});
-      setMessage('Catalog loaded in this tab. Nothing uploaded.');setChosen('');setInstruction(null);
-    }catch{setMessage('Invalid catalog file. Choose the verified Macro Skills JSON.')}
+      setMessage(`Loaded ${catalog.entries.length} skills in this tab. Nothing uploaded.`);
+      setChosen('');setInstruction(null);setPasted('');setResult('');
+    } catch (error) {
+      if(error instanceof SyntaxError) setMessage('The file is not complete JSON. Download the catalog again, or paste the complete JSON below.');
+      else if(new TextEncoder().encode(raw).length>CATALOG_LIMIT) setMessage('Catalog exceeds 100 KB. Choose the original Macro Skills catalog.');
+      else if(!raw.trim()) setMessage('Catalog is empty. Download the original file and try again.');
+      else setMessage('This JSON is not a valid Macro Skills catalog. Use the original verified catalog.');
+    }
+  }
+  async function importCatalog(input:HTMLInputElement) {
+    const file=input.files?.[0];
+    if(!file||importing)return;
+    setImporting(true);setMessage('Reading catalog on this device…');
+    try{
+      if(file.size>CATALOG_LIMIT){setMessage('Catalog exceeds 100 KB. Choose the original Macro Skills catalog.');return;}
+      let raw:string;
+      try{raw=await file.text();}
+      catch{
+        // Older/mobile file providers may only support FileReader.
+        raw=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?resolve(reader.result):reject(Error('unreadable'));reader.onerror=()=>reject(Error('unreadable'));reader.onabort=()=>reject(Error('aborted'));reader.readAsText(file);});
+      }
+      installCatalog(raw);
+    }catch{setMessage('Could not read the selected file. Save it to Downloads first, then try again or paste the JSON below.');}
+    finally{input.value='';setImporting(false);}
   }
   async function loadOwner(){
     setBusy(true);setMessage('');
@@ -88,12 +110,13 @@ export default function MacroSkillsPanel() {
   }
   return <section className={styles.card} aria-label="Skill recommendations">
     <div className={styles.cardHeading}><div><span className={styles.kicker}>03 / Skills</span><h2><Sparkles size={20}/> Macro Skills</h2></div><span className={styles.badge}>{catalog?catalog.entries.length+' skills':'Local subset'}</span></div>
-    <p className={styles.small}>Import your private catalog or load the authenticated owner registry. Catalog data is held in memory; never added to a model prompt automatically.</p>
+    <p className={styles.small}>Download your private catalog to this device, then choose it here or paste its JSON. No AI API key is needed. Catalog stays in this tab and is never added to a model prompt automatically.</p>
     <div className={styles.actions}>
-      <label className={styles.button}>Import catalog<input type="file" accept=".json,application/json" aria-label="Import Macro catalog" onChange={e=>{void importCatalog(e.target.files?.[0]);e.target.value=''}}/></label>
-      <button className={styles.button} type="button" onClick={loadOwner} disabled={busy}>Load owner registry</button>
+      <label className={styles.label}>Import catalog<input className={styles.field} type="file" aria-label="Import Macro catalog" disabled={importing||busy} onChange={e=>{void importCatalog(e.currentTarget)}}/></label>
+      <button className={styles.button} type="button" onClick={loadOwner} disabled={busy||importing}>Load owner registry</button>
       {catalog&&<button className={styles.textButton} type="button" onClick={()=>{update(empty);setChosen('');setInstruction(null);setMessage('Catalog cleared.')}}>Clear catalog</button>}
     </div>
+    <details><summary>Import by pasting JSON instead</summary><label className={styles.label}>Catalog JSON<textarea className={styles.task} aria-label="Catalog JSON" rows={4} maxLength={CATALOG_LIMIT} value={pasted} onChange={e=>setPasted(e.target.value)} autoComplete="off" spellCheck={false}/></label><button className={styles.button} type="button" disabled={!pasted.trim()||importing||busy} onClick={()=>installCatalog(pasted)}>Import pasted catalog</button></details>
     {catalog&&<p className={styles.small}>Snapshot {catalog.commit.slice(0,12)} · {state.mode==='owner'?'Authenticated registry':'Imported in this tab (no server verification)'}</p>}
     {message&&<p role="status" className={styles.notice}>{message}</p>}
     <label className={styles.label}>What are you working on?<textarea className={styles.task} rows={2} maxLength={3000} value={task} onChange={e=>setTask(e.target.value)}/></label>

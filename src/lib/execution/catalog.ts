@@ -20,6 +20,14 @@ export function parseCatalog(raw:string):Catalog {
   });
   return {version:1,repository:CATALOG_REPO,commit:obj.commit,tree:obj.tree,entries};
 }
+/** Accept raw JSON (including a UTF-8 BOM) or a complete copied Markdown JSON block. */
+export function parseImportedCatalog(raw:string):Catalog {
+  if(new TextEncoder().encode(raw).length>CATALOG_LIMIT)throw Error('Catalog exceeds size limit.');
+  const text=raw.trim();
+  if(!text)throw Error('Catalog is empty.');
+  const fenced=text.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
+  return parseCatalog(fenced?fenced[1].trim():text);
+}
 const normalize=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 export function matchCatalog(catalog:Catalog,task:string,limit=5) {
   const prompt=normalize(task.slice(0,3000));
