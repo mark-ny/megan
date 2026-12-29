@@ -12,6 +12,8 @@ import WorkspaceVisual from '@/components/WorkspaceVisual';
 import { FREE_ROUTER, MAX_REPLY_CHARS,readChatEvents, type RoutingMode, type ChatContext } from '@/lib/intelligence/protocol';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
+import {slashQuery,MAX_SKILL_CHARS,type Skill,type SkillSummary} from '@/lib/skills/format';
+import '@/components/SkillsPanel.css';
 
 const PanelLoading=()=> <div className="panel-loading" role="status">Loading workspace…</div>;
 const ChatMarkdown=memo(dynamic(()=>import('@/components/ChatMarkdown'),{ssr:false,loading:()=> <span className="panel-loading">Formatting response…</span>}));
@@ -19,6 +21,7 @@ const KnowledgePanel=dynamic(()=>import('@/components/KnowledgePanel'),{ssr:fals
 const ExecutionPanel=dynamic(()=>import('@/components/ExecutionPanel'),{ssr:false,loading:PanelLoading});
 const AgentsPanel=dynamic(()=>import('@/components/AgentsPanel'),{ssr:false,loading:PanelLoading});
 const MacroSkillMatches=dynamic(()=>import('@/components/MacroSkillsPanel').then(m=>m.MacroSkillMatches),{ssr:false});
+const SkillsPanel=dynamic(()=>import('@/components/SkillsPanel'),{ssr:false,loading:PanelLoading});
 const AccountDialog=dynamic(()=>import('@/components/AccountDialog'),{ssr:false,loading:()=> <div className="modal-backdrop"><div className="key-modal panel-loading" role="status">Loading account…</div></div>});
 
 interface Message {
@@ -47,7 +50,7 @@ const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover}:{
 });
 
 export default function HomePage() {
-  const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents'>('workspace');
+  const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents' | 'skills'>('workspace');
   const [stagedContext, setStagedContext] = useState<ChatContext[]>([]);
   const [executionVisited, setExecutionVisited] = useState(false);
   const [agentsVisited, setAgentsVisited] = useState(false);
@@ -67,6 +70,15 @@ export default function HomePage() {
   const [showSystem, setShowSystem] = useState(false);
 
   const [input, setInput] = useState('');
+  const [slashDismissed,setSlashDismissed]=useState(false);
+  const [slashIndex,setSlashIndex]=useState(0);
+  const [skillList,setSkillList]=useState<SkillSummary[]>([]);
+  const [skillListStatus,setSkillListStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle');
+  const [skillSelecting,setSkillSelecting]=useState(false);
+  const [skillVersion,setSkillVersion]=useState(0);
+  const slash=slashQuery(input);
+  const slashOpen=!slashDismissed&&slash!==null;
+  const slashMatches=useMemo(()=>skillList.filter(s=>(s.slug+' '+s.name).toLowerCase().includes(slash?.query||'')).slice(0,8),[skillList,slash?.query]);
   const [loading, setLoading] = useState(false);
   const [routing, setRouting] = useState<RoutingMode>('selected');
   const [allowFallback, setAllowFallback] = useState(false);
@@ -107,6 +119,14 @@ export default function HomePage() {
   });
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const skillAccountId=account?.user?.id;
+  useEffect(()=>{
+   if(!slashOpen||tab!=='workspace'||!skillAccountId)return;
+   const c=new AbortController();setSkillListStatus('loading');setSkillList([]);
+   fetch('/api/skills?accountId='+encodeURIComponent(skillAccountId),{cache:'no-store',signal:c.signal}).then(async r=>{if(!r.ok)throw Error('Unavailable');return r.json()}).then(d=>{if(!c.signal.aborted){setSkillList(Array.isArray(d.skills)?d.skills:[]);setSkillListStatus('ready')}}).catch(()=>{if(!c.signal.aborted)setSkillListStatus('error')});
+   return()=>c.abort();
+  },[slashOpen,skillAccountId,tab,skillVersion]);
+  useEffect(()=>{setSlashIndex(0)},[slash?.query,slashMatches.length]);
   const storedOr=Boolean(account?.user&&account.keys.openrouter);
   const storedGoogle=Boolean(account?.user&&account.keys.google);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -155,25 +175,45 @@ export default function HomePage() {
     return ()=>cancelAnimationFrame(frame);
   }, [messages, loading, tab]);
 
-  function stageContext(title: string, text: string): boolean {
+  function stageContext(title: string, text: string, kind?: "skill"): boolean {
     if (loading || chatAbort.current) {
       setNotice('Stop or finish the current response before attaching another source.');
       return false;
     }
-    if (!text.trim() || text.length > 8000) {
-      setNotice('This source exceeds the 8,000-character attachment limit. Choose fewer excerpts or edit a shorter artifact. Nothing was attached.');
+    if (!text.trim() || text.length > (kind==='skill'?MAX_SKILL_CHARS:8000)) {
+      setNotice('This source exceeds the attachment limit. Choose fewer excerpts or shorten it. Nothing was attached.');
       return false;
     }
-    const next = [...stagedContext.filter(c => c.title !== title), {title,text}];
-    if (next.length > 4 || next.reduce((n,c)=>n+c.text.length,0) > 16000) {
+    const next:ChatContext[] = [...stagedContext.filter(c => c.title !== title), {title,text,kind}];
+    if (next.length > 4 || next.filter(c=>c.kind!=='skill').reduce((n,c)=>n+c.text.length,0)>16000 || next.reduce((n,c)=>n+c.text.length,0) > (next.some(c=>c.kind==='skill')?32000:16000)) {
       setNotice('The attachment total is too large. Remove earlier context before adding more. Nothing was attached.');
       return false;
     }
     setStagedContext(next);
     setTab('workspace'); setSidebarOpen(false);
-    setNotice('Context staged. Review it below; it is sent to the selected provider only when you send a message.');
+    setNotice(kind==='skill'?'Skill attached for your next message. Review it before sending.':'Context staged. Review it below; it is sent to the selected provider only when you send a message.');
     requestAnimationFrame(() => inputRef.current?.focus());
     return true;
+  }
+  function useSkill(skill:Skill){return stageContext('Skill /'+skill.slug,skill.instructions,'skill')}
+  async function selectSlashSkill(slug:string){
+   if(skillSelecting||loading||!skillAccountId||!slash)return;
+   const original=input,position=slash.start;setSkillSelecting(true);
+   try{
+    const r=await fetch('/api/skills?accountId='+encodeURIComponent(skillAccountId)+'&slug='+encodeURIComponent(slug),{cache:'no-store'});
+    const d=await r.json();if(!r.ok)throw Error(d.error||'Unable to open skill.');
+    if(useSkill(d.skill)){setInput(v=>v===original?v.slice(0,position):v);setSlashDismissed(true)}
+   }catch(e){setNotice(e instanceof Error?e.message:'Unable to attach skill.')}finally{setSkillSelecting(false)}
+  }
+  function handleComposerKey(e:React.KeyboardEvent<HTMLTextAreaElement>){
+   if(e.nativeEvent.isComposing)return;
+   if(slashOpen){
+    if(e.key==='Escape'){e.preventDefault();setSlashDismissed(true);return}
+    if(slashMatches.length&&e.key==='ArrowDown'){e.preventDefault();setSlashIndex(i=>(i+1)%slashMatches.length);return}
+    if(slashMatches.length&&e.key==='ArrowUp'){e.preventDefault();setSlashIndex(i=>(i+slashMatches.length-1)%slashMatches.length);return}
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(slashMatches.length)void selectSlashSkill(slashMatches[Math.min(slashIndex,slashMatches.length-1)].slug);return}
+   }
+   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void handleSend()}
   }
   const getModel = (id: string) => models.find((m) => m.id === id) || models[0];
 
@@ -238,7 +278,7 @@ export default function HomePage() {
     const prompt = recovery==='retry' ? lastUser!.content :
       recovery==='continue' ? 'Continue exactly from where your previous answer stopped. Do not repeat the earlier text. If you were writing code, continue the same code and finish it.' :
       input.trim();
-    if (!prompt || loading || chatAbort.current) return;
+    if (!prompt || loading || skillSelecting || chatAbort.current) return;
 
     const model = getModel(activeModelId);
     if (!(model.provider === 'google' ? googleKey || serverStatus.google || storedGoogle : orKey || serverStatus.or || storedOr)) {
@@ -473,7 +513,7 @@ export default function HomePage() {
   const selected = getModel(activeModelId);
   const templateIcons = [Code2, Bug, PenLine, Mail, ListChecks, Route];
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
-  const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents'} as const;
+  const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills'} as const;
   function selectTab(id: typeof tab) {
     if (id === 'execution') setExecutionVisited(true);
     if (id === 'agents') setAgentsVisited(true);
@@ -487,10 +527,10 @@ export default function HomePage() {
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`megan-sidebar ${sidebarOpen ? 'is-open' : ''}`}>
         <div className="brand"><a href="/" aria-label="Megan landing page" className="brand-emblem" ><BrandIcon/></a><div><strong>Megan<span>.</span></strong><small>AI WORKSPACE</small></div><button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={19}/></button></div>
-        <button className="primary-button new-task" onClick={() => startNewChat()} disabled={loading}><Plus size={18}/>New conversation</button>
+        <button className="primary-button new-task" onClick={() => startNewChat()} disabled={loading||skillSelecting}><Plus size={18}/>New conversation</button>
         <nav className="megan-nav" aria-label="Main navigation">
           <span className="section-label">WORKSPACE</span>
-          {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['execution','Artifacts',PanelsTopLeft],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
+          {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['execution','Artifacts',PanelsTopLeft],['skills','Skills',BookOpen],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
         </nav>
         <nav className="studio-navigation" aria-label="Creative and reasoning tools">
           <span className="section-label">INTELLIGENCE &amp; CREATE</span>
@@ -533,15 +573,16 @@ export default function HomePage() {
               {stagedContext.length>0 && <div className="staged-context">
                 <div className="staged-heading"><Paperclip size={15}/><strong>Attached context</strong><span>{stagedContext.reduce((n,c)=>n+c.text.length,0).toLocaleString()} characters</span></div>
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
-                <p>Review the reference data. It is sent to {providerLabel(selected)} only when you send.</p>
+                <p>Review the attached references and selected skill instructions. They are sent to {providerLabel(selected)} only when you send.</p>
               </div>}
-              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label>{workspaceMode==='byok'&&<label className="flex items-center gap-2" title="Up to four free requests per answer; uses your free quota. Stop at any time."><input type="checkbox" checked={autoContinue} disabled={loading} onChange={e=>setAutoContinue(e.target.checked)}/>Auto-continue (up to 4 free parts)</label>}</div>}<textarea ref={inputRef} aria-label="Message Megan" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();handleSend()}}} rows={2} placeholder="Ask Megan anything…" maxLength={30000}/>{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
+              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label>{workspaceMode==='byok'&&<label className="flex items-center gap-2" title="Up to four free requests per answer; uses your free quota. Stop at any time."><input type="checkbox" checked={autoContinue} disabled={loading} onChange={e=>setAutoContinue(e.target.checked)}/>Auto-continue (up to 4 free parts)</label>}</div>}<textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
         </>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
           <div className="compare-grid">{[{label:'Model A',id:compareA,set:setCompareA,out:cmpOutA},{label:'Model B',id:compareB,set:setCompareB,out:cmpOutB}].map(pane=><section key={pane.label} className="compare-panel"><div className="compare-select"><label>{pane.label}</label><select aria-label={pane.label} value={pane.id} disabled={cmpLoading} onChange={e=>pane.set(e.target.value)}>{modelOptions}</select></div><div className="compare-output"><div className="model-meta"><span>{providerLabel(getModel(pane.id))}</span>{pane.out.latency!==undefined&&<span>{pane.out.latency}s</span>}</div>{pane.out.error?<p className="error-text">{pane.out.text}</p>:<ChatMarkdown content={pane.out.text||'The response will appear here.'}/>}{pane.out.text&&!pane.out.error&&!cmpLoading&&<button className="copy-button" onClick={()=>copy(pane.out.text,pane.label)}>{copiedId===pane.label?<Check size={14}/>:<Copy size={14}/>} Copy</button>}</div></section>)}</div>
           <div className="compare-composer"><textarea aria-label="Comparison prompt" placeholder="Enter a prompt to run on both models…" rows={3} value={cmpInput} onChange={e=>setCmpInput(e.target.value)} maxLength={30000}/><button className="primary-button" disabled={cmpLoading||!cmpInput.trim()} onClick={handleCompare}>{cmpLoading?<RefreshCw className="spin" size={17}/>:<Columns2 size={17}/>} {cmpLoading?'Running both…':'Run both'}</button></div>
         </main>}
+        {tab === 'skills' && <SkillsPanel accountId={skillAccountId} onSignIn={()=>setShowAccount(true)} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
         {tab === 'knowledge' && <KnowledgePanel onUseContext={text => stageContext('Knowledge excerpts',text)}/>}
         {executionVisited && <main className="section-view phase-panel" hidden={tab !== 'execution'}><ExecutionPanel onUseInChat={text=>stageContext('Artifact excerpt',text)}/></main>}
         {agentsVisited && <main className="section-view phase-panel" hidden={tab !== 'agents'}><AgentsPanel sessionPersistence={workspaceMode==='byok'&&Boolean(account)&&!account?.user} accountId={storedOr?account?.user?.id:undefined}/></main>}
