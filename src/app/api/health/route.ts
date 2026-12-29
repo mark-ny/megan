@@ -29,5 +29,5 @@ export async function GET(req: Request) {
       openrouter: authorized && Boolean(process.env.OPENROUTER_API_KEY),
       google: authorized && Boolean(process.env.GOOGLE_AI_STUDIO_API_KEY),
     },
-  });
+  }, { headers: {'Cache-Control':'private, no-store','Vary':'Authorization','X-Content-Type-Options':'nosniff'} });
 }

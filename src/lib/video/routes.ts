@@ -5,7 +5,7 @@ import {sameOrigin} from '@/lib/accounts/origin';
 import {workspaceAuthorized, workspaceIsPrivate} from '@/lib/workspace-auth';
 import {readBounded} from '@/lib/intelligence/protocol';
 import {VideoError} from './catalog';
-import {createVideoService} from './service';
+import {createVideoService,readPublicVideoCatalog} from './service';
 import {nonce,type Owner} from './security';
 const COOKIE='megan-video-guest';
 const headers={'Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
@@ -28,8 +28,8 @@ function readGuest(req:Request) {
 export async function videoModels(req:Request){
   try{
     await privateAccess(req);
-    const secret=configuredSecret();const models=await createVideoService(fetch,secret).catalog();
-    return Response.json({models,paid:true,provider:'OpenRouter'},{headers});
+    configuredSecret();const catalog=await readPublicVideoCatalog(req.signal);
+    return Response.json({...catalog,paid:true,provider:'OpenRouter'},{headers});
   }catch(e){return errorResponse(e);}
 }
 type Action='quote'|'submit'|'status'|'download';

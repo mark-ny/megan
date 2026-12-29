@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef, memo, useMemo } from 'react';
+import { useEffect, useState, useRef, memo, useMemo, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Plus, ArrowUp, Sparkles, Cpu, Columns2, MessageSquare, KeyRound,
@@ -40,6 +40,11 @@ interface ConversationSummary {
   modelId: string;
   messageCount?: number;
 }
+
+// Historical answers keep their React tree (and Markdown AST) while the active answer streams.
+const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;onRecover?:(mode:'continue'|'retry')=>void}){
+  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
+});
 
 export default function HomePage() {
   const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents'>('workspace');
@@ -106,6 +111,7 @@ export default function HomePage() {
   const storedGoogle=Boolean(account?.user&&account.keys.google);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
+  const followLatest=useRef(true);
 
   useEffect(() => {
     setLoaded(true);
@@ -142,8 +148,12 @@ export default function HomePage() {
     return () => window.removeEventListener('keydown', escape);
   }, []);
   useEffect(() => {
-    if (feedRef.current) feedRef.current.scrollTop = messages.length || loading ? feedRef.current.scrollHeight : 0;
-  }, [messages, loading]);
+    const feed=feedRef.current;
+    if(!feed||!followLatest.current)return;
+    // Scroll at most once per paint, not once per token; let users read older answers.
+    const frame=requestAnimationFrame(()=>{if(followLatest.current)feed.scrollTop=messages.length||loading?feed.scrollHeight:0;});
+    return ()=>cancelAnimationFrame(frame);
+  }, [messages, loading, tab]);
 
   function stageContext(title: string, text: string): boolean {
     if (loading || chatAbort.current) {
@@ -167,14 +177,15 @@ export default function HomePage() {
   }
   const getModel = (id: string) => models.find((m) => m.id === id) || models[0];
 
-  function copy(text: string, id: string) {
+  const copy=useCallback((text: string, id: string) => {
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 1500);
-  }
+  }, []);
 
   function startNewChat(tplSystem = '', tplPrompt = '') {
     if (loading) return;
+    followLatest.current=true;
     setSidebarOpen(false);
     setCurrentId(null);
     setStagedContext([]);
@@ -188,6 +199,7 @@ export default function HomePage() {
 
   async function openConversation(id: string) {
     if (loading) return;
+    followLatest.current=true;
     setSidebarOpen(false);
     setStagedContext([]);
     const local = localTasks[id];
@@ -250,6 +262,7 @@ export default function HomePage() {
     const nextHistory = recovery==='retry'
       ? messages.slice(0,-1).filter(m=>!m.error)
       : [...messages.filter(m => !m.error), userMsg];
+    followLatest.current=true;
     setMessages([...nextHistory, { id: answerId, role:'assistant', content:'', provider:model.provider, modelId:model.id, modelName:model.name }]);
     const summary = { id: convId, title: localTasks[convId]?.summary.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: nextHistory, system: systemPrompt}}));
@@ -268,7 +281,7 @@ export default function HomePage() {
         partial+=content;
         if(wasEmpty){updateAnswer({content:partial});return;}
         // Batch token bursts; preceding Markdown components keep their memoized rendering.
-        if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!abort.signal.aborted)updateAnswer({content:partial});},80);
+        if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!abort.signal.aborted)updateAnswer({content:partial});},partial.length>40000?400:partial.length>10000?160:80);
       };
       let final: Message | undefined, saved: boolean | undefined, truncated = false, usedParts=1;
       // Free-only (zero-priced provider routes) continuation is bounded and opt-out.
@@ -456,7 +469,7 @@ export default function HomePage() {
 
   useEffect(() => { if (showKeys) { setDraftOrKey(orKey); setDraftGoogleKey(googleKey);setKeyError(''); } }, [showKeys, orKey, googleKey]);
   const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle);
-  const allTasks = [...Object.values(localTasks).map(t => t.summary).reverse(), ...conversations.filter(c => !localTasks[c.id])];
+  const allTasks = useMemo(()=>[...Object.values(localTasks).map(t => t.summary).reverse(), ...conversations.filter(c => !localTasks[c.id])],[localTasks,conversations]);
   const selected = getModel(activeModelId);
   const templateIcons = [Code2, Bug, PenLine, Mail, ListChecks, Route];
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
@@ -467,7 +480,7 @@ export default function HomePage() {
     setTab(id); setSidebarOpen(false);
   }
   const providerLabel = (m: AIModel) => m.provider === 'google' ? 'Google AI Studio' : 'OpenRouter';
-  const modelOptions = <>{(['openrouter','google'] as const).map(provider => <optgroup key={provider} label={provider === 'google' ? 'Google AI Studio' : 'OpenRouter'}>{models.filter(m => m.provider === provider).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>)}</>;
+  const modelOptions = useMemo(()=><>{(['openrouter','google'] as const).map(provider => <optgroup key={provider} label={provider === 'google' ? 'Google AI Studio' : 'OpenRouter'}>{models.filter(m => m.provider === provider).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>)}</>,[models]);
 
   return (
     <div className="megan-shell">
@@ -501,7 +514,7 @@ export default function HomePage() {
         {tab === 'workspace' && <>
           <div className="chat-toolbar"><div className="model-dropdown"><span className="model-icon"><Cpu size={19}/></span><div><label htmlFor="active-model">MODEL</label><select id="active-model" disabled={loading} value={activeModelId} onChange={e=>setActiveModelId(e.target.value)}>{modelOptions}</select></div><ChevronDown className="select-chevron" size={15}/></div><button className={`secondary-button system-button ${showSystem?'pressed':''}`} aria-expanded={showSystem} onClick={()=>setShowSystem(v=>!v)}><SlidersHorizontal size={16}/><span>Instructions</span></button></div>
           {showSystem && <div className="instruction-panel"><label htmlFor="system-prompt">Custom instructions</label><textarea id="system-prompt" value={systemPrompt} onChange={e=>setSystemPrompt(e.target.value)} rows={2} placeholder="Tell the model how to respond…" disabled={loading}/></div>}
-          <main className="chat-feed" ref={feedRef}>
+          <main className="chat-feed" ref={feedRef} onScroll={e=>{const el=e.currentTarget;followLatest.current=el.scrollHeight-el.clientHeight-el.scrollTop<96;}}>
             {!messages.length ? <div className="welcome">
               <div className="motion-hero">
                 <div className="motion-copy">
@@ -514,7 +527,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{m.id===messages.at(-1)?.id&&!loading&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>void handleSend('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>void handleSend('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
+            </div> : <div className="message-list">{messages.map(m=><MessageRow key={m.id} m={m} copied={copiedId===m.id} copy={copy} canRecover={m.id===messages.at(-1)?.id&&!loading} onRecover={m.id===messages.at(-1)?.id&&(m.interruption||m.truncated)?handleSend:undefined}/>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">

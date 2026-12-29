@@ -1,6 +1,6 @@
 import { FREE_ROUTER, ChatError, MAX_REPLY_CHARS, MAX_RESPONSE_BYTES, dataEvents, readBounded, withContext,
   type ChatRequest, type ChatEvent } from './protocol';
-import { fetchFreeCatalog, pickReasoningModel,selectReasoningControl } from './catalog';
+import { readLiveFreeCatalog, pickReasoningModel,selectReasoningControl } from './catalog';
 import { googleReasoningControl, googleReasoningParameters, routerReasoningParameters, AnswerOnlyFilter, type ReasoningControl } from './reasoning';
 
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
@@ -20,7 +20,7 @@ export async function runCompletion(
       reasoning=true;
     }else{
       try{
-        const catalog=await fetchFreeCatalog(AbortSignal.any([signal,AbortSignal.timeout(5000)]),transport);
+        const catalog=await readLiveFreeCatalog(AbortSignal.any([signal,AbortSignal.timeout(5000)]),transport);
         const selected=request.modelId===FREE_ROUTER?undefined:request.modelId;
         const picked=selectReasoningControl(catalog,request.reasoningMode,withContext(request).reduce((n,m)=>n+m.content.length,request.systemPrompt?.length||0),selected);
         if(!picked)throw new ChatError(503,'No current zero-price model supports this reasoning mode and context. Refresh the catalog or choose another depth.');
@@ -33,7 +33,7 @@ export async function runCompletion(
     }
   }else if (request.routing === 'reasoning') {
     try {
-      const catalog = await fetchFreeCatalog(AbortSignal.any([signal, AbortSignal.timeout(4500)]), transport);
+      const catalog = await readLiveFreeCatalog(AbortSignal.any([signal, AbortSignal.timeout(4500)]), transport);
       const picked = pickReasoningModel(catalog, withContext(request).reduce((sum,m) => sum + m.content.length, request.systemPrompt?.length || 0));
       if (!picked) throw new Error('No reasoning-capable free model fits this conversation.');
       effective = picked.id; reasoning = true;

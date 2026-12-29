@@ -1,3 +1,4 @@
+import {createPublicMetadataCache} from '../public-metadata-cache';
 import {createHash} from 'node:crypto';
 import {ChatError,readBounded} from '../intelligence/protocol';
 import {IMAGE_BYTES_MAX,IMAGE_PROMPT_MAX,IMAGE_RATIOS,type ImageCatalog,type ImageModel,type ImageQuote,type ImageRatio,type ImageSpec} from './types';
@@ -57,6 +58,12 @@ export async function getImageCatalog(fetcher:typeof fetch=fetch,signal?:AbortSi
  return {checkedAt:new Date().toISOString(),models,freeCount:models.filter(m=>m.freeVariant).length};
 }
 
+// Display-only catalog, never use this snapshot for any quote or generation.
+const publicImageCatalog=createPublicMetadataCache(signal=>getImageCatalog(fetch,signal),20_000,12_000);
+export async function readPublicImageCatalog(signal?:AbortSignal){
+ return (await publicImageCatalog.read(signal)).value;
+}
+
 type Candidate={providerTag:string;providerName:string;estimatedUsd:number;resolution?:string;format?:'png'|'jpeg'|'webp'};
 
 function candidate(v:unknown,spec:ImageSpec):Candidate|null{
@@ -109,13 +116,22 @@ export function chooseImageEndpoint(raw:unknown,spec:ImageSpec):Candidate|null{
 
 export async function quoteImage(spec:ImageSpec,fetcher:typeof fetch=fetch,signal?:AbortSignal):Promise<ImageQuote>{
  // Do not trust client-supplied catalog, price, provider tag or URLs.
- const catalog=await getImageCatalog(fetcher,signal);
- const listed=catalog.models.find(m=>m.id===spec.modelId&&m.ratios.includes(spec.ratio));
- if(!listed)throw new ChatError(404,'This image model or aspect ratio is not currently available.');
- const c=chooseImageEndpoint(await jsonGet(BASE+'/models/'+endpointPath(spec.modelId)+'/endpoints',fetcher,signal),spec);
+ const stop=new AbortController();
+ const combined=signal?AbortSignal.any([signal,stop.signal]):stop.signal;
+ // Independent credentialless metadata lookups; preserve the original catalog
+ // error precedence and cancel the endpoint if the chosen model is not listed.
+ const endpoint=jsonGet(BASE+'/models/'+endpointPath(spec.modelId)+'/endpoints',fetcher,combined)
+  .then(value=>({ok:true as const,value}),error=>({ok:false as const,error}));
+ try {
+  const catalog=await getImageCatalog(fetcher,combined);
+  const listed=catalog.models.find(m=>m.id===spec.modelId&&m.ratios.includes(spec.ratio));
+  if(!listed)throw new ChatError(404,'This image model or aspect ratio is not currently available.');
+  const meta=await endpoint;if(!meta.ok)throw meta.error;
+  const c=chooseImageEndpoint(meta.value,spec);
  if(!c)throw new ChatError(422,'No verified fixed-price endpoint supports this request. Choose another image model; no generation was started.');
  const quoteId=createHash('sha256').update(JSON.stringify({spec,modelId:spec.modelId,...c})).digest('hex');
  return {quoteId,modelId:spec.modelId,ratio:spec.ratio,...c,checkedAt:new Date().toISOString(),free:c.estimatedUsd===0&&listed.freeVariant};
+ } finally { stop.abort(); }
 }
 
 export function confirmImageQuote(raw:unknown,actual:ImageQuote){

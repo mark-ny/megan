@@ -11,8 +11,12 @@ export async function workspaceAuthorized(req: Request): Promise<boolean> {
   try {
     const decoded = atob(authorization.slice(6));
     const encoder = new TextEncoder();
-    const actual = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(decoded)));
-    const expected = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode('megan:' + password)));
+    // Both digests are independent; preserve the same full constant-length comparison.
+    const [actualDigest,expectedDigest] = await Promise.all([
+      crypto.subtle.digest('SHA-256', encoder.encode(decoded)),
+      crypto.subtle.digest('SHA-256', encoder.encode('megan:' + password)),
+    ]);
+    const actual = new Uint8Array(actualDigest), expected = new Uint8Array(expectedDigest);
     let difference = 0;
     for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
     return difference === 0;

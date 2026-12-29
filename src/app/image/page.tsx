@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,useMemo} from 'react';
 import BrandIcon from '@/components/BrandIcon';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
@@ -37,20 +37,23 @@ export default function ImageStudio(){
  const requestRef=useRef<AbortController|null>(null);
  const objectRef=useRef('');
  const locked=useRef(false);
+ const catalogRequest=useRef<AbortController|null>(null);
  const mounted=useRef(false);
  function clearQuote(){setQuote(null);setApproved(false);setError('');}
  function refresh(){
   setCatalog(null);setCatalogMessage('Checking available image models…');clearQuote();setModelId('');
-  void json<ImageCatalog>('/api/image/models').then(c=>{if(mounted.current){setCatalog(c);setCatalogMessage('')}}).catch(e=>{if(mounted.current)setCatalogMessage(e.message)});
+  catalogRequest.current?.abort();
+  const controller=new AbortController();catalogRequest.current=controller;
+  void json<ImageCatalog>('/api/image/models',{signal:controller.signal}).then(c=>{if(mounted.current&&!controller.signal.aborted){setCatalog(c);setCatalogMessage('')}}).catch(e=>{if(mounted.current&&!controller.signal.aborted)setCatalogMessage(e.message)});
  }
  useEffect(()=>{
   mounted.current=true;refresh();
   void json<Account>('/api/account').then(a=>{if(mounted.current){setAccount(a);setSaved(Boolean(a.user&&a.keys?.openrouter))}}).catch(()=>{if(mounted.current)setSaved(false)});
-  return ()=>{mounted.current=false;requestRef.current?.abort();if(objectRef.current)URL.revokeObjectURL(objectRef.current)};
+  return ()=>{mounted.current=false;catalogRequest.current?.abort();requestRef.current?.abort();if(objectRef.current)URL.revokeObjectURL(objectRef.current)};
  // Initial catalog lookup only; no generation side effect.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[]);
- const models=(catalog?.models||[]).filter(m=>!freeOnly||m.freeVariant);
+ const models=useMemo(()=>(catalog?.models||[]).filter(m=>!freeOnly||m.freeVariant),[catalog,freeOnly]);
  const selected=models.find(m=>m.id===modelId);
  const spec:ImageSpec={modelId,ratio,prompt:prompt.trim(),freeOnly};
  const openrouterReady=!!(selected&&prompt.trim()&&(saved?account?.user&&account?.keys?.openrouter:key.trim()));
@@ -78,6 +81,7 @@ export default function ImageStudio(){
    if(!['image/png','image/jpeg','image/webp'].includes(mime))throw new Error('The provider returned an unexpected file type.');
    const blob=await response.blob();
    if(!blob.size||blob.size>4_000_000)throw new Error('Image size is out of range; the provider may have charged.');
+   if(!mounted.current||controller.signal.aborted)return;
    if(objectRef.current)URL.revokeObjectURL(objectRef.current);
    objectRef.current=URL.createObjectURL(blob);setUrl(objectRef.current);
    setExtension(mime.split('/')[1]==='jpeg'?'jpg':mime.split('/')[1]);
@@ -132,7 +136,7 @@ export default function ImageStudio(){
     <section className={styles.preview} aria-label="Generated image preview">
      <div className={styles.previewHead}><span>OUTPUT / LIVE CANVAS</span><span className={styles.signal}/></div>
      <div className={styles.canvas}>
-      {url?<>{/* Object URLs are local session previews, not remote uploads. */}<img src={url} alt="Generated image preview"/></>:<div className={styles.placeholder}><svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" width="94" height="94" rx="4" fill="none" stroke="currentColor"/><circle cx="69" cy="28" r="10" fill="none" stroke="currentColor"/><path d="M4 78 34 38 54 65 75 48 96 75" stroke="currentColor" fill="none"/></svg><p>{busy==='generate'?'Your image is rendering…':'A blank canvas. An open possibility.'}</p><span>{busy==='generate'?'Do not resubmit while the request runs.':'Your generated image will appear here.'}</span></div>}
+      {url?<>{/* Object URLs are local session previews, not remote uploads. */}<img src={url} decoding="async" alt="Generated image preview"/></>:<div className={styles.placeholder}><svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" width="94" height="94" rx="4" fill="none" stroke="currentColor"/><circle cx="69" cy="28" r="10" fill="none" stroke="currentColor"/><path d="M4 78 34 38 54 65 75 48 96 75" stroke="currentColor" fill="none"/></svg><p>{busy==='generate'?'Your image is rendering…':'A blank canvas. An open possibility.'}</p><span>{busy==='generate'?'Do not resubmit while the request runs.':'Your generated image will appear here.'}</span></div>}
      </div>
      <div className={styles.previewFoot}>{url?<><span>{receipt}</span><a download={'megan-image.'+extension} href={url}>Download ↓</a></>:<span>Private session · PNG/JPEG/WebP · Up to 4 MB</span>}</div>
     </section>

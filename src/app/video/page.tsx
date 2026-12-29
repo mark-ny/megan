@@ -30,6 +30,8 @@ export default function VideoStudio(){
   const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
   const [quote,setQuote]=useState<Quote|null>(null),[ack,setAck]=useState(false),[job,setJob]=useState<Job|null>(null),[status,setStatus]=useState<PublicStatus|null>(null),[url,setUrl]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[unresolved,setUnresolved]=useState(false),[restoredUnknown,setRestoredUnknown]=useState(false);
   const upload=useRef<HTMLInputElement>(null),objectUrl=useRef<string>(''),submitting=useRef(false),latestCall=useRef(0);
+  const previewAbort=useRef<AbortController|null>(null);
+  const mounted=useRef(false);
   const model=models.find(m=>m.id===modelId);
   const canUseVault=Boolean(account?.user&&account.keys.openrouter);
   const credentialReady=account!==null&&(canUseVault&&useVault||validProviderKey('openrouter',key.trim()));
@@ -43,7 +45,7 @@ export default function VideoStudio(){
     const m=list.find(x=>x.id===id);if(!m)return;
     setModelId(id);setDuration(m.durations.includes(4)?4:m.durations[0]);
     setResolution(m.resolutions.includes('720p')?'720p':m.resolutions[0]);setRatio(m.ratios.includes('9:16')?'9:16':m.ratios[0]);
-    if(!m.firstFrame){setFrame('');setFrameName('');}
+    if(!m.firstFrame){++latestCall.current;setFrame('');setFrameName('');}
   }
   const loadCatalog=useCallback(async()=>{
     setCatalogError('');
@@ -54,7 +56,7 @@ export default function VideoStudio(){
       const defaultId=list.find(m=>m.id==='google/veo-3.1-lite')?.id||list[0].id;selectModel(list,defaultId);
     }catch(e){setModels([]);setCatalogError(e instanceof Error?e.message:'Live pricing unavailable.');}
   },[]);
-  useEffect(()=>{void loadCatalog();fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(a=>{setAccount(a);setUseVault(Boolean(a.user&&a.keys?.openrouter));}).catch(()=>{setError('Account status unavailable. Refresh before submitting.');});return()=>{if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[loadCatalog]);
+  useEffect(()=>{mounted.current=true;void loadCatalog();fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(a=>{setAccount(a);setUseVault(Boolean(a.user&&a.keys?.openrouter));}).catch(()=>{setError('Account status unavailable. Refresh before submitting.');});return()=>{mounted.current=false;++latestCall.current;previewAbort.current?.abort();if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[loadCatalog]);
   useEffect(()=>{
     if(!scopedStorage)return;
     try{
@@ -87,8 +89,8 @@ export default function VideoStudio(){
     const sequence=++latestCall.current;
     try{
       const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(file)});
-      if(sequence===latestCall.current){setFrame(data);setFrameName(file.name)}
-    }catch{setError('The image could not be read.');}
+      if(mounted.current&&sequence===latestCall.current){setFrame(data);setFrameName(file.name)}
+    }catch{if(mounted.current&&sequence===latestCall.current)setError('The image could not be read.');}
   };
   const review=async()=>{
     if(locked||!valid||!credentialReady)return;
@@ -115,14 +117,16 @@ export default function VideoStudio(){
   const preview=async()=>{
     if(!status?.downloadable||!job||busy||!credentialReady)return;
     setBusy('preview');setError('');
+    const controller=new AbortController();previewAbort.current=controller;
     try{
-      const r=await fetch('/api/video/download',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({...identity(),job:job.job})});
+      const r=await fetch('/api/video/download',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({...identity(),job:job.job}),signal:controller.signal});
       if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Download unavailable. Retry this job.');}
       if(r.headers.get('content-type')?.split(';')[0]!=='video/mp4')throw Error('The provider did not deliver an MP4.');
       const media=await r.blob();if(!media.size||media.size>64*1024*1024)throw Error('Video is unavailable within the studio limit.');
+      if(!mounted.current||controller.signal.aborted)return;
       if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
       objectUrl.current=URL.createObjectURL(media);setUrl(objectUrl.current);
-    }catch(e){setError(e instanceof Error?e.message:'Unable to load video.');}finally{setBusy('');}
+    }catch(e){if(mounted.current&&!controller.signal.aborted)setError(e instanceof Error?e.message:'Unable to load video.');}finally{if(previewAbort.current===controller)previewAbort.current=null;if(mounted.current)setBusy('');}
   };
   const reset=()=>{
     if((unresolved||restoredUnknown||job&&(!status||!terminal(status.status)))&&!window.confirm('Only clears the local receipt. It does not cancel the provider job or reverse charges. Check OpenRouter Activity first. Clear this receipt?'))return;

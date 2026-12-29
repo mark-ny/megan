@@ -1,3 +1,4 @@
+import { createPublicMetadataCache } from '../public-metadata-cache';
 import { FREE_ROUTER, isFreeModel, readBounded } from './protocol';
 import { parseReasoningCapability, routerReasoningControl, type ReasoningCapability, type ReasoningMode, type ReasoningControl } from './reasoning';
 
@@ -44,6 +45,18 @@ export async function fetchFreeCatalog(signal: AbortSignal, transport: typeof fe
   });
   if (!response.ok) throw new Error('Model catalog unavailable.');
   return parseFreeCatalog(JSON.parse(await readBounded(response.body, 5_000_000)));
+}
+
+// Anonymous OpenRouter public metadata only. Display reads may reuse a
+// 20-second snapshot. Reasoning inference always joins a live refresh instead
+// of accepting a settled snapshot: internal reasoning prices must be current.
+const publicCatalog = createPublicMetadataCache(signal => fetchFreeCatalog(signal));
+export function readPublicFreeCatalog(signal: AbortSignal) {
+  return publicCatalog.read(signal);
+}
+export async function readLiveFreeCatalog(signal: AbortSignal, transport: typeof fetch = fetch) {
+  if (transport !== fetch) return fetchFreeCatalog(signal, transport);
+  return (await publicCatalog.read(signal, true)).value;
 }
 
 /** Capacity ranking only, not a claim of benchmark quality or lower latency. */

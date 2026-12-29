@@ -10,4 +10,8 @@ export async function proxy(req: NextRequest) {
   }
   return NextResponse.next();
 }
-export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'] };
+// This directory contains only the already-public landing fonts, artwork
+// and silent videos. Never store account files or private exports here.
+// Bypass the Function for these immutable/public static asset requests;
+// every page and API continues to pass through the private-owner gate.
+export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico|megan-template/|megan-core\\.svg$).*)'] };

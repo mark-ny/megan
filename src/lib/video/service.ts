@@ -1,3 +1,4 @@
+import {createPublicMetadataCache} from '../public-metadata-cache';
 import {estimate,normalizeCatalog,validateInput,VideoError,type VideoInput} from './catalog';
 import {digestInput,nonce,ownerBinding,seal,unseal,type Owner,type QuoteReceipt,type JobReceipt} from './security';
 const origin='https://openrouter.ai';
@@ -26,14 +27,22 @@ async function jsonBounded(response:Response,limit=1_000_000):Promise<unknown> {
   catch(error){if(error instanceof VideoError)throw error;throw new VideoError(502,'Provider returned invalid data.');}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
+async function fetchVideoCatalog(transport:typeof fetch, signal:AbortSignal=AbortSignal.timeout(12_000)){
+  try {
+    const r=await transport(base+'/models',{cache:'no-store',redirect:'error',signal});
+    if(!r.ok)throw Error();return normalizeCatalog(await jsonBounded(r));
+  }catch{throw new VideoError(503,'Live video model prices are unavailable. No generation was submitted.');}
+}
+// Only anonymous display metadata, without a vault secret, owner, or provider key.
+const publicVideoCatalog=createPublicMetadataCache(signal=>fetchVideoCatalog(fetch,signal),20_000,12_000);
+export async function readPublicVideoCatalog(signal?:AbortSignal){
+  const {value,checkedAt}=await publicVideoCatalog.read(signal);
+  return {models:value,checkedAt:new Date(checkedAt).toISOString()};
+}
 export function createVideoService(transport:typeof fetch=fetch,encoded:string,now=Date.now) {
   const common={cache:'no-store',redirect:'error'} as const;
-  async function catalog(){
-    try {
-      const r=await transport(base+'/models',{...common,signal:AbortSignal.timeout(12_000)});
-      if(!r.ok)throw Error();return normalizeCatalog(await jsonBounded(r));
-    }catch{throw new VideoError(503,'Live video model prices are unavailable. No generation was submitted.');}
-  }
+  // Quotes and submit always fetch current prices; never use the display cache.
+  async function catalog(){return fetchVideoCatalog(transport);}
   async function quote(raw:unknown,owner:Owner){
     const input=validateInput(raw),{model,cost}=estimate(await catalog(),input),expires=now()+quoteTTL;
     const receipt:QuoteReceipt={v:1,kind:'quote',owner:ownerBinding(owner,encoded),expires,nonce:nonce(),digest:digestInput(input),cost};

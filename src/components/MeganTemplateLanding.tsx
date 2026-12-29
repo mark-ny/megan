@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import './MeganTemplateLanding.css';
 import BrandIcon from './BrandIcon';
 
 type Scene = 'hero' | 'cine' | 'metrics' | 'tech' | 'footer';
-const initialScenes: Record<Scene, number> = {hero: .2, cine: 1.6, metrics: 2.2, tech: 3, footer: 4};
+const LandingFallback=lazy(()=>import('./MeganLandingFallback'));
 // Direct transcodes of the five original, verified silent template clips.
 // Same frame count, timing and composition; smaller files served from Megan.
 const sources:Record<Scene,string>={
@@ -19,10 +19,10 @@ const sources:Record<Scene,string>={
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+~|}{[]:;?><';
 
 /** Silent original procedural visualization; not a stock or copied movie. */
-function Visual({scene, paused, scrub}: {scene: Scene; paused:boolean; scrub: React.MutableRefObject<number>}) {
+function Visual({scene, paused, scrub, onScrub}: {scene: Scene; paused:boolean; scrub: React.MutableRefObject<number>; onScrub?: React.MutableRefObject<(() => void) | null>}) {
   const container = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const poster = useRef<HTMLImageElement>(null);
   const [loaded,setLoaded]=useState(false);
   const [failed,setFailed]=useState(false);
   const [posterFailed,setPosterFailed]=useState(false);
@@ -40,99 +40,50 @@ function Visual({scene, paused, scrub}: {scene: Scene; paused:boolean; scrub: Re
     visibility();document.addEventListener('visibilitychange',visibility);
     return()=>{observer.disconnect();document.removeEventListener('visibilitychange',visibility)};
   },[]);
+  // An eagerly fetched poster can fail before React hydrates its onError.
+  // Check the actual loaded image as well, including when it is remounted.
+  useEffect(()=>{
+    const image=poster.current;
+    if(image?.complete&&!image.naturalWidth)setPosterFailed(true);
+  },[loaded]);
   useEffect(()=>{if(active)setStarted(true)},[active]);
   useEffect(()=>{
     const v=video.current;if(!v)return;
     if(!active||scene==='hero') v.pause();
     else void v.play().catch(()=>{/* an offscreen pause may interrupt play; actual media errors use onError */});
     if(!active||scene!=='hero')return;
+    // Coalesce input events into one seek per animation frame. While the
+    // decoder is busy, keep the latest pointer target and retry on seeked.
+    // A stationary pointer requires neither polling nor new seeks.
     let raf=0;
     const frame=()=>{
+      raf=0;
       if(Number.isFinite(v.duration)&&v.duration>0&&!v.seeking){
         const target=Math.min(v.duration-.04,Math.max(0,scrub.current*v.duration/12));
         if(Math.abs(v.currentTime-target)>.025)v.currentTime=target;
       }
-      raf=requestAnimationFrame(frame);
     };
-    raf=requestAnimationFrame(frame);
-    return()=>cancelAnimationFrame(raf);
-  },[scene,active,loaded,scrub,started]);
-  useEffect(() => {
-    const element = canvas.current, context = element?.getContext('2d');
-    if (!element || !context || loaded || !posterFailed || !visible) return;
-    let width=0,height=0,animation=0;
-    const resize = () => {
-      const r=element.getBoundingClientRect(), d=Math.min(window.devicePixelRatio||1,1.5);
-      width=element.width=Math.round(r.width*d);height=element.height=Math.round(r.height*d);
-      draw(performance.now());
+    const schedule=()=>{if(!raf)raf=requestAnimationFrame(frame)};
+    if(onScrub)onScrub.current=schedule;
+    v.addEventListener('loadedmetadata',schedule);
+    v.addEventListener('seeked',schedule);
+    schedule();
+    return()=>{
+      if(onScrub?.current===schedule)onScrub.current=null;
+      v.removeEventListener('loadedmetadata',schedule);
+      v.removeEventListener('seeked',schedule);
+      cancelAnimationFrame(raf);
     };
-    const project=(x:number,y:number,z:number,t:number)=> {
-      const a=t*.13, b=.23+Math.sin(t*.13)*.15;
-      const xx=x*Math.cos(a)-z*Math.sin(a), zz=x*Math.sin(a)+z*Math.cos(a);
-      const yy=y*Math.cos(b)-zz*Math.sin(b), depth=y*Math.sin(b)+zz*Math.cos(b);
-      const p=3.2/(3.2+depth);
-      return [width*.5+xx*Math.min(width,height)*.235*p,height*.5+yy*Math.min(width,height)*.235*p,p];
-    };
-    function draw(now:number) {
-      if(!width||!height) return;
-      const t=initialScenes[scene]+(paused?0:scene==='hero'?scrub.current:now*.00016);
-      context!.fillStyle='#010103';context!.fillRect(0,0,width,height);
-      const glow=context!.createRadialGradient(width*.5,height*.46,0,width*.5,height*.5,Math.max(width,height)*.61);
-      glow.addColorStop(0,scene==='metrics'?'#17121e':'#21182f');glow.addColorStop(.4,'#070610');glow.addColorStop(1,'#010103');
-      context!.fillStyle=glow;context!.fillRect(0,0,width,height);
-      const torus=(u:number,v:number)=>{
-        const radius=scene==='metrics'?.55:.38;
-        const ring=1.05+radius*Math.cos(v);
-        const wobble=.085*Math.sin(u*4+v*2+t);
-        if(scene==='cine')return project(Math.cos(u)*ring,Math.sin(u)*ring*.9,Math.sin(v)*radius+wobble,t);
-        if(scene==='tech')return project(Math.cos(u)*ring*1.24,Math.sin(v)*radius*1.45,Math.sin(u)*ring+wobble,t+.9);
-        if(scene==='footer')return project(Math.cos(u)*ring,Math.sin(v)*radius,Math.sin(u)*ring,t+.25);
-        return project(Math.cos(u)*ring,Math.sin(u)*ring,Math.sin(v)*radius+wobble,t);
-      };
-      context!.lineWidth=Math.max(.65,width/1700);
-      context!.globalCompositeOperation='screen';
-      // Fine filaments converge into a sculpted, dimensional neural ring.
-      for(let j=0;j<46;j++){
-        const v=j/46*Math.PI*2;
-        context!.beginPath();
-        for(let i=0;i<=112;i++){
-          const [x,y]=torus(i/112*Math.PI*2,v);
-          i===0?context!.moveTo(x,y):context!.lineTo(x,y);
-        }
-        const alpha=.055+.18*Math.pow((Math.sin(v+t)+1)/2,5);
-        context!.strokeStyle=`rgba(183,156,228,${alpha})`;context!.stroke();
-      }
-      for(let j=0;j<74;j++){
-        const u=j/74*Math.PI*2;context!.beginPath();
-        for(let i=0;i<=24;i++){
-          const [x,y]=torus(u,i/24*Math.PI*2);
-          i===0?context!.moveTo(x,y):context!.lineTo(x,y);
-        }
-        context!.strokeStyle=`rgba(136,106,192,${.045+.085*Math.pow((Math.sin(u*3+t)+1)/2,3)})`;context!.stroke();
-      }
-      for(let i=0;i<380;i++){
-        const q=(i*2654435761>>>0)/4294967296;
-        const u=q*Math.PI*2+t*.07,v=(i*.61803398875%1)*Math.PI*2;
-        const [x,y,p]=torus(u,v);
-        const pulse=.25+.75*Math.pow((Math.sin(i*.73+t*3)+1)/2,4);
-        context!.fillStyle=`rgba(218,202,250,${pulse*.55})`;
-        context!.fillRect(x,y,Math.max(.8,p*1.4),Math.max(.8,p*1.4));
-      }
-      context!.globalCompositeOperation='source-over';
-    }
-    function frame(now:number){draw(now);if(active)animation=requestAnimationFrame(frame)}
-    const ro=new ResizeObserver(resize);ro.observe(element);resize();if(active)animation=requestAnimationFrame(frame);
-    return()=>{cancelAnimationFrame(animation);ro.disconnect()};
-  },[scene,paused,scrub,loaded,posterFailed,visible,active]);
+  },[scene,active,loaded,scrub,started,onScrub]);
   return <div ref={container} className="visual" data-scene={scene} data-active={active} aria-hidden="true">
-    {posterFailed&&!loaded&&<canvas ref={canvas}/>}
-    {!loaded&&!posterFailed&&<img className="vid fallback-poster" alt="" src={`/megan-template/${scene}.jpg`} loading={scene==='hero'?'eager':'lazy'} fetchPriority={scene==='hero'?'high':'low'} decoding="async" onError={()=>setPosterFailed(true)}/>}
+    {posterFailed&&!loaded&&<Suspense fallback={null}><LandingFallback scene={scene} paused={paused} scrub={scrub} visible={visible} active={active}/></Suspense>}
+    {!loaded&&!posterFailed&&<img ref={poster} className="vid fallback-poster" alt="" src={`/megan-template/${scene}.jpg`} loading={scene==='hero'?'eager':'lazy'} fetchPriority={scene==='hero'?'high':'low'} decoding="async" onError={()=>setPosterFailed(true)}/>}
     {started&&!failed&&<video ref={video} className="vid source-video" muted playsInline loop={scene!=='hero'} preload="auto" src={scene==='hero'&&mobile?'/megan-template/optimized/v1/hero-mobile.mp4':sources[scene]} style={{opacity:loaded?1:0}} onLoadedData={()=>setLoaded(true)} onError={()=>{setLoaded(false);setFailed(true)}}/>}
   </div>;
 }
 
 export default function MeganTemplateLanding(){
-  const root=useRef<HTMLDivElement>(null),scrub=useRef(0);
+  const root=useRef<HTMLDivElement>(null),scrub=useRef(0),onScrub=useRef<(() => void) | null>(null);
   const [deskOpen,setDeskOpen]=useState(false),[mobileOpen,setMobileOpen]=useState(false);
   const [paused,setPaused]=useState(false);
   useEffect(()=>{
@@ -174,18 +125,52 @@ export default function MeganTemplateLanding(){
     const io=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.25});
     el.querySelectorAll('.rv,.layers').forEach(n=>io.observe(n));
     let lastX:number|null=null;
-    const move=(x:number)=>{if(lastX!==null)scrub.current=Math.max(0,Math.min(12,scrub.current+(x-lastX)/window.innerWidth*9.6));lastX=x};
+    const move=(x:number)=>{
+      if(lastX!==null){
+        const next=Math.max(0,Math.min(12,scrub.current+(x-lastX)/window.innerWidth*9.6));
+        if(next!==scrub.current){scrub.current=next;onScrub.current?.()}
+      }
+      lastX=x
+    };
     const mouse=(e:MouseEvent)=>move(e.clientX),touch=(e:TouchEvent)=>{if(e.touches[0])move(e.touches[0].clientX)},end=()=>{lastX=null};
     window.addEventListener('mousemove',mouse);window.addEventListener('touchmove',touch,{passive:true});window.addEventListener('touchend',end);
-    let af=0,cur=0,vel=0,cineVisible=false;
+    let af=0,cur=0,vel=0,target=0,cineVisible=false,needsMeasure=false,lastFrame=0;
     function progress(){if(!cine)return 0;const r=cine.getBoundingClientRect(),h=window.innerHeight;return Math.min(1,Math.max(0,(h-r.top)/(h+r.height)))}
-    cur=progress();
-    function frame(){const a=(15*(progress()-cur)-32*vel)/1.8;vel+=a/60;cur+=vel/60;if(ct){ct.style.transform=`rotateX(24deg) translateY(${60-180*cur}px) translateZ(15px)`;ct.style.opacity=String(Math.min(1,Math.max(0,(cur-.3)/.2)))}af=cineVisible&&!document.hidden?requestAnimationFrame(frame):0}
-    const animateCine=()=>{if(cineVisible&&!document.hidden&&!af){cur=progress();af=requestAnimationFrame(frame)}else if((!cineVisible||document.hidden)&&af){cancelAnimationFrame(af);af=0}};
+    function paint(){
+      if(ct){
+        ct.style.transform=`rotateX(24deg) translateY(${60-180*cur}px) translateZ(15px)`;
+        ct.style.opacity=String(Math.min(1,Math.max(0,(cur-.3)/.2)));
+      }
+    }
+    // The same spring constants as the template, but measure geometry only
+    // after scrolling/resizing and stop the spring at sub-pixel convergence.
+    function frame(now:number){
+      af=0;
+      if(!cineVisible||document.hidden)return;
+      if(needsMeasure){target=progress();needsMeasure=false;}
+      // Keep the original spring at 60Hz; advance bounded substeps for
+      // frame drops so its real-time settling doesn't depend on refresh rate.
+      let elapsed=lastFrame?Math.min(.1,(now-lastFrame)/1000):1/60;
+      lastFrame=now;
+      while(elapsed>0){
+        const step=Math.min(elapsed,1/60);
+        const a=(15*(target-cur)-32*vel)/1.8;vel+=a*step;cur+=vel*step;
+        elapsed-=step;
+      }
+      if(Math.abs(target-cur)<.002&&Math.abs(vel)<.002){cur=target;vel=0;lastFrame=0;paint();return;}
+      paint();af=requestAnimationFrame(frame);
+    }
+    const invalidate=()=>{if(cineVisible&&!document.hidden){needsMeasure=true;if(!af)af=requestAnimationFrame(frame)}};
+    const animateCine=()=>{
+      cancelAnimationFrame(af);af=0;lastFrame=0;
+      if(cineVisible&&!document.hidden){cur=target=progress();vel=0;needsMeasure=false;paint();}
+    };
     const cineObserver=new IntersectionObserver(([entry])=>{cineVisible=entry.isIntersecting;animateCine()});
     if(cine)cineObserver.observe(cine);
+    window.addEventListener('scroll',invalidate,{passive:true});
+    window.addEventListener('resize',invalidate,{passive:true});
     document.addEventListener('visibilitychange',animateCine);
-    return()=>{timers.forEach(clearTimeout);intervals.forEach(clearInterval);cleanups.forEach(fn=>fn());io.disconnect();cineObserver.disconnect();document.removeEventListener('visibilitychange',animateCine);cancelAnimationFrame(af);window.removeEventListener('mousemove',mouse);window.removeEventListener('touchmove',touch);window.removeEventListener('touchend',end)};
+    return()=>{timers.forEach(clearTimeout);intervals.forEach(clearInterval);cleanups.forEach(fn=>fn());io.disconnect();cineObserver.disconnect();document.removeEventListener('visibilitychange',animateCine);cancelAnimationFrame(af);window.removeEventListener('scroll',invalidate);window.removeEventListener('resize',invalidate);window.removeEventListener('mousemove',mouse);window.removeEventListener('touchmove',touch);window.removeEventListener('touchend',end)};
   },[paused]);
   const jump=(id:string,close:()=>void)=>{root.current?.querySelector(id)?.scrollIntoView({behavior:paused?'auto':'smooth'});close()};
   const menu=(mobile:boolean,open:boolean,setOpen:(v:boolean)=>void)=> <>
@@ -206,7 +191,7 @@ export default function MeganTemplateLanding(){
     </nav>
     <main>
       <section id="hero" className="screen">
-        <Visual scene="hero" paused={paused} scrub={scrub}/>
+        <Visual scene="hero" paused={paused} scrub={scrub} onScrub={onScrub}/>
         <div className="dots"/><div className="mark" aria-hidden="true">INTELLIGENCE</div>
         <button className="motion-control" onClick={()=>setPaused(p=>!p)} aria-pressed={paused}>{paused?'Resume motion':'Pause motion'}</button>
         <div className="hero-content on"><div className="spacer"/><div className="bottom">

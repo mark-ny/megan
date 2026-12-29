@@ -1,9 +1,10 @@
 'use client';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,memo} from 'react';
 import Link from 'next/link';
 import {ArrowUpRight,ArrowRight,BrainCircuit,Scale,Zap,RefreshCw,Square,Copy,Check,ShieldCheck,Clock3,Layers,AlertCircle} from 'lucide-react';
 import BrandIcon from './BrandIcon';
-import ChatMarkdown from './ChatMarkdown';
+import dynamic from 'next/dynamic';
+const ChatMarkdown=memo(dynamic(()=>import('./ChatMarkdown'),{ssr:false,loading:()=> <span>Formatting response…</span>}));
 import {REASONING_MODES,type ReasoningControl,type ReasoningMode} from '@/lib/intelligence/reasoning';
 import {FREE_ROUTER,MAX_REPLY_CHARS,readChatEvents,type Provider} from '@/lib/intelligence/protocol';
 import {MAX_PROVIDER_KEY_LENGTH,validProviderKey,providerKeyFormatError} from '@/lib/accounts/key-format';
@@ -69,8 +70,10 @@ export default function ReasoningStudio(){
     const job={prompt:prompt.trim(),provider,model,mode};
     const controller=new AbortController();abort.current=controller;setBusy(true);
     const started=performance.now();
+    let flushTimer:ReturnType<typeof setTimeout>|undefined;
     const previous=more?answer:'';
     draftAnswer.current=previous;if(!more)setAnswer('');
+    void import('./ChatMarkdown');
     setActualModel('');setActualControl('');setElapsed(0);setLastJob(job);setStatus('routing');
     // Consent is per generation, including a requested continuation. No background calls.
     const allowedGoogle=provider==='google'&&googleConsent;
@@ -92,7 +95,10 @@ export default function ReasoningStudio(){
         if(event.type==='route'){setActualModel(event.modelId);setActualControl(event.reasoningControl??'Provider default');setStatus('working');}
         else if(event.type==='delta'){
           if(draftAnswer.current.length+event.content.length>MAX_REPLY_CHARS)throw Error('Answer exceeded the combined local output safety limit.');
-          draftAnswer.current+=event.content;setAnswer(draftAnswer.current);setStatus('working');
+          const wasEmpty=!draftAnswer.current;
+          draftAnswer.current+=event.content;
+          if(wasEmpty){setAnswer(draftAnswer.current);setStatus('working');}
+          else if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!controller.signal.aborted)setAnswer(draftAnswer.current);},draftAnswer.current.length>40000?400:draftAnswer.current.length>10000?160:80);
         }else if(event.type==='error')throw Error(event.error);
         else if(event.type==='done'){finished=true;setActualModel(event.modelId);setStatus(event.truncated?'partial':'complete');if(event.truncated)setNotice('The provider reached its output limit. Continue manually if you need more.');}
       }
@@ -101,7 +107,8 @@ export default function ReasoningStudio(){
       if(controller.signal.aborted){setStatus('stopped');setNotice('Stopped. Any visible text is preserved.');}
       else{setStatus(draftAnswer.current?'partial':'error');setNotice(error instanceof Error?error.message:'Request failed. Try again.');}
     }finally{
-      abort.current=null;setBusy(false);setElapsed(Math.round((performance.now()-started)/100)/10);
+      if(flushTimer)clearTimeout(flushTimer);
+      setAnswer(draftAnswer.current);abort.current=null;setBusy(false);setElapsed(Math.round((performance.now()-started)/100)/10);
     }
   }
   function clear(){setAnswer('');draftAnswer.current='';setLastJob(null);setActualModel('');setActualControl('');setStatus('idle');setNotice('');setElapsed(0)}
