@@ -104,6 +104,10 @@ test('no fallback after partial output, denial, or malformed/incomplete stream',
   for(const response of [
     ()=>sse([{choices:[{delta:{content:'partial'}}]},{error:{code:503}}]),
     ()=>new Response(null,{status:403}),
+    ()=>new Response(null,{status:402}),
+    ()=>new Response(null,{status:429}),
+    ()=>sse([{error:{code:402}}]),
+    ()=>sse([{error:{code:429}}]),
     ()=>sse([{choices:[{delta:{},finish_reason:'content_filter'}]}]),
     ()=>sse([{choices:[{delta:{content:'partial'}}]}]),
     ()=>sse([{error:{code:400,message:'refusal'}}])

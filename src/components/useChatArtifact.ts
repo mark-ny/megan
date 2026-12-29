@@ -35,9 +35,11 @@ export function useChatArtifact(messages:Message[], loading:boolean, enabled:boo
       for(const m of candidates){const value=cache.current.get(m.id)?.result;if(value)next[m.id]=value;}
       setArtifacts(next);
       // Closing a preview is respected even on revisiting the same conversation.
-      if(latest?.role==='assistant'&&!seen.current.has(latest.id)){
+      // A partial message may later be completed in place. Mark it seen only
+      // once a valid preview actually opens; never reopen a dismissed preview.
+      if(latest?.role==='assistant'&&next[latest.id]&&!seen.current.has(latest.id)){
         seen.current.add(latest.id);
-        if(next[latest.id])setOpen({id:latest.id,value:next[latest.id]});
+        setOpen({id:latest.id,value:next[latest.id]});
       }
       while(cache.current.size>100)cache.current.delete(cache.current.keys().next().value!);
       // Seen IDs are tiny; bound lifetime without retaining unlimited history.
@@ -48,7 +50,7 @@ export function useChatArtifact(messages:Message[], loading:boolean, enabled:boo
   },[messages,loading,enabled,conversationId]);
   const show=useCallback((id:string)=>{
     const value=cache.current.get(id)?.result;
-    if(value)setOpen({id,value});
+    if(value){seen.current.add(id);setOpen({id,value});}
   },[]);
   const close=useCallback(()=>setOpen(null),[]);
   // Avoid displaying previous conversation artifacts in the transient render

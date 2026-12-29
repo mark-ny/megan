@@ -9,7 +9,8 @@ import {
 } from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
 import WorkspaceVisual from '@/components/WorkspaceVisual';
-import { FREE_ROUTER, MAX_REPLY_CHARS,readChatEvents, type RoutingMode, type ChatContext } from '@/lib/intelligence/protocol';
+import { FREE_ROUTER, isFreeModel,readChatEvents, type ChatContext } from '@/lib/intelligence/protocol';
+import {rollingChatHistory,continuationDelta} from '@/lib/intelligence/continuation';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
 import {slashQuery,MAX_SKILL_CHARS,type Skill,type SkillSummary} from '@/lib/skills/format';
@@ -84,9 +85,6 @@ export default function HomePage() {
   const slashMatches=useMemo(()=>skillList.filter(s=>(s.slug+' '+s.name).toLowerCase().includes(slash?.query||'')).slice(0,8),[skillList,slash?.query]);
   const [loading, setLoading] = useState(false);
   const chatArtifact=useChatArtifact(messages,loading,tab==='workspace',currentId);
-  const [routing, setRouting] = useState<RoutingMode>('selected');
-  const [allowFallback, setAllowFallback] = useState(false);
-  const [autoContinue,setAutoContinue]=useState(true);
   const [generationPart,setGenerationPart]=useState(1);
   const [allowGoogle, setAllowGoogle] = useState(false);
   const [catalogSource, setCatalogSource] = useState<'curated-unverified' | 'live-openrouter'>('curated-unverified');
@@ -279,9 +277,7 @@ export default function HomePage() {
     const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
     if(recovery && (!recoverable || lastUser?.role!=='user'))return;
     if(recovery==='continue' && (last?.error || !last?.content))return;
-    const prompt = recovery==='retry' ? lastUser!.content :
-      recovery==='continue' ? 'Continue exactly from where your previous answer stopped. Do not repeat the earlier text. If you were writing code, continue the same code and finish it.' :
-      input.trim();
+    const prompt = recovery ? lastUser!.content : input.trim();
     if (!prompt || loading || skillSelecting || chatAbort.current) return;
 
     const model = getModel(activeModelId);
@@ -296,22 +292,21 @@ export default function HomePage() {
 
     const abort = new AbortController();
     chatAbort.current = abort;
-    const answerId = 'a_' + crypto.randomUUID();
-    let partial = '', actualModelId = model.id, completed = false;
+    const answerId = recovery ? last!.id : 'a_' + crypto.randomUUID();
+    let partial = recovery==='continue' ? last!.content : '', actualModelId = recovery==='continue'&&last!.provider===model.provider?last!.modelId||model.id:model.id, completed = false;
     const startedAt=performance.now();
     let flushTimer:ReturnType<typeof setTimeout>|undefined;
-    const userMsg: Message = recovery==='retry' ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
-    // Retry replaces the failed turn; Continue explicitly includes the readable partial
-    // answer as assistant context without automatically making another request.
-    const nextHistory = recovery==='retry'
+    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
+    // Continue extends the same assistant message; retry replaces that same turn.
+    const nextHistory = recovery
       ? messages.slice(0,-1).filter(m=>!m.error)
       : [...messages.filter(m => !m.error), userMsg];
     followLatest.current=true;
-    setMessages([...nextHistory, { id: answerId, role:'assistant', content:'', provider:model.provider, modelId:model.id, modelName:model.name }]);
+    setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId }]);
     const summary = { id: convId, title: localTasks[convId]?.summary.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
-    setLocalTasks(prev => ({...prev, [convId]: {summary, messages: nextHistory, system: systemPrompt}}));
+    setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
     if(!recovery)setInput('');
-    setGenerationPart(1);setLoading(true);
+    setNotice('');setGenerationPart(1);setLoading(true);
     // Download the Markdown renderer in parallel with the selected provider.
     void import('@/components/ChatMarkdown');
 
@@ -319,73 +314,95 @@ export default function HomePage() {
       const updateAnswer = (value: Partial<Message>) => {
         setMessages(prev => prev.map(m => m.id === answerId ? {...m,...value} : m));
       };
-      const append=(content:string)=>{
-        if(partial.length+content.length>MAX_REPLY_CHARS)throw Error('Combined answer reached the local output limit.');
-        const wasEmpty=!partial;
-        partial+=content;
-        if(wasEmpty){updateAnswer({content:partial});return;}
-        // Batch token bursts; preceding Markdown components keep their memoized rendering.
+      const publish=()=>{
         if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!abort.signal.aborted)updateAnswer({content:partial});},partial.length>40000?400:partial.length>10000?160:80);
       };
       let final: Message | undefined, saved: boolean | undefined, truncated = false, usedParts=1;
-      // Free-only (zero-priced provider routes) continuation is bounded and opt-out.
-      // Never auto-continue Google, legacy owner persistence, or a failed/no-progress request.
-      const maxParts=model.provider==='openrouter'&&workspaceMode==='byok'&&autoContinue?4:1;
-      for(let part=1;part<=maxParts;part++){
+      // BYOK OpenRouter is strictly zero-price; continue only while it returns new text.
+      // Legacy owner-mode persistence stays single-request; Google always requires a new manual request.
+      const auto=model.provider==='openrouter'&&workspaceMode==='byok';
+      const recentShortParts:string[]=[];
+      let sticky=model.id===FREE_ROUTER&&actualModelId!==FREE_ROUTER&&isFreeModel(actualModelId)?actualModelId:model.id;
+      for(let part=1;;part++){
         if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
         usedParts=part;setGenerationPart(part);
-        const continuation='Continue the unfinished answer immediately after its last character. Output only the missing continuation. Do not repeat the previous answer. If an unfinished code fence is open, continue its contents and close it at the correct point.';
-        const historyForRequest=part===1?nextHistory.map(m=>({role:m.role,content:m.content})):
-          [...nextHistory.map(m=>({role:m.role,content:m.content})),{role:'assistant',content:partial},{role:'user',content:continuation}];
-        const beforePart=partial.length;
-        let timedOut=false,terminalError='',partDone=false;
+        const beforePart=partial;
+        let raw='',timedOut=false,terminalError='',partDone=false;
+        const append=(content:string)=>{
+          raw+=content;
+          const next=beforePart+continuationDelta(beforePart,raw);
+          if(next===partial)return;
+          const first=!partial;
+          partial=next;
+          if(first)updateAnswer({content:partial});else publish();
+        };
         truncated=false;final=undefined;
-        const res = await fetch('/api/chat', {
-          method: 'POST',headers: {'Content-Type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({
-            stream:true,
-            routing: model.id===FREE_ROUTER?routing:'selected',
-            allowFallback:model.provider==='openrouter'&&allowFallback,
-            allowGoogle:model.provider==='google'&&allowGoogle,
-            context:stagedContext.length?stagedContext:undefined,
-            conversationId:convId,conversationTitle:prompt.slice(0,60),
-            provider:model.provider,modelId:model.id,modelName:model.name,systemPrompt,
-            messages:historyForRequest,
-            apiKey:model.provider==='google'?googleKey:orKey,accountId:account?.user?.id,
-          }),
+        const requestModel=sticky;
+        const metadata={
+          stream:true,
+          routing:requestModel===FREE_ROUTER?'reasoning':'selected',
+          allowFallback:model.provider==='openrouter',
+          allowGoogle:model.provider==='google'&&allowGoogle,
+          context:stagedContext.length?stagedContext:undefined,
+          // Never insert a synthetic continuation/retry as a separate legacy DB turn.
+          conversationId:workspaceMode==='owner'&&recovery?undefined:convId,conversationTitle:prompt.slice(0,60),
+          provider:model.provider,modelId:requestModel,modelName:model.name,systemPrompt,
+          apiKey:model.provider==='google'?googleKey:orKey,accountId:account?.user?.id,
+        };
+        const historyForRequest=rollingChatHistory(nextHistory.map(m=>({role:m.role,content:m.content})),beforePart,metadata);
+        const res=await fetch('/api/chat',{
+          method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,
+          body:JSON.stringify({...metadata,messages:historyForRequest}),
         });
         if(!res.ok){
           const data=await res.json().catch(()=>({}));
           throw new Error(data.error||'Request failed.');
         }
-        if(res.headers.get('content-type')?.includes('application/x-ndjson')){
-          for await(const event of readChatEvents(res.body)){
-            if(event.type==='route'){
-              actualModelId=event.modelId;
-              updateAnswer({modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId});
-              if(event.fallback)setNotice('Using the opted-in free OpenRouter fallback.');
-            }else if(event.type==='delta')append(event.content);
-            else if(event.type==='done'){
-              actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;partDone=true;
-            }else if(event.type==='error'){
-              terminalError=event.error;timedOut=event.status===504;break;
+        try{
+          if(res.headers.get('content-type')?.includes('application/x-ndjson')){
+            for await(const event of readChatEvents(res.body)){
+              if(event.type==='route'){
+                actualModelId=event.modelId;
+                updateAnswer({modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId});
+                if(event.fallback)setNotice('Using a zero-price OpenRouter fallback.');
+              }else if(event.type==='delta')append(event.content);
+              else if(event.type==='done'){
+                actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;partDone=true;
+              }else if(event.type==='error'){
+                terminalError=event.error;timedOut=event.status===504;break;
+              }
             }
+          }else{
+            const data=await res.json();
+            if(typeof data.reply!=='string'||!data.reply.trim())throw Error('No text returned by model.');
+            actualModelId=typeof data.modelId==='string'?data.modelId:model.id;
+            append(data.reply);saved=data.saved;truncated=Boolean(data.truncated);partDone=true;
           }
-        }else{
-          const data=await res.json();
-          if(typeof data.reply!=='string'||!data.reply.trim())throw Error('No text returned by model.');
-          actualModelId=typeof data.modelId==='string'?data.modelId:model.id;
-          append(data.reply);saved=data.saved;truncated=Boolean(data.truncated);partDone=true;
-        }
-        const madeProgress=partial.slice(beforePart).trim().length>0;
-        const canContinue=part<maxParts&&(truncated||timedOut)&&madeProgress&&partial.length<55_000&&!abort.signal.aborted;
-        if(canContinue){
+        }finally{
+          // Include any buffered short suffix even on user Stop or a failed stream.
+          partial=beforePart+continuationDelta(beforePart,raw,true);
           updateAnswer({content:partial});
-          setNotice(`Continuing the free-model answer automatically (part ${part+1} of ${maxParts}). Stop at any time.`);
+        }
+        const newText=partial.slice(beforePart.length).trim();
+        // A looping provider can alternate short identical segments instead of
+        // repeating the very last one. Keep a bounded exact fingerprint window.
+        if(newText.length>0&&newText.length<160){
+          if(recentShortParts.includes(newText)){
+            partial=beforePart;updateAnswer({content:partial});
+            throw Error('The model repeated an earlier continuation. Automatic continuation stopped; your existing answer is preserved.');
+          }
+          recentShortParts.push(newText);
+          if(recentShortParts.length>32)recentShortParts.shift();
+        }
+        const madeProgress=newText.length>0;
+        if(!madeProgress)throw Error(terminalError||'The model produced no new text. Automatic continuation stopped; your existing answer is preserved.');
+        if(auto&&(truncated||timedOut)&&!abort.signal.aborted){
+          if(model.id===FREE_ROUTER&&isFreeModel(actualModelId)&&actualModelId!==FREE_ROUTER)sticky=actualModelId;
+          setNotice(`Continuing the free-model answer (part ${part+1}). Stop at any time.`);
           continue;
         }
         if(terminalError)throw Error(terminalError);
-        if(!partDone||!madeProgress)throw Error('The model did not finish its response.');
+        if(!partDone)throw Error('The model did not finish its response.');
         final={id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,
           modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:Math.round((performance.now()-startedAt)/100)/10};
         break;
@@ -400,6 +417,8 @@ export default function HomePage() {
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
       if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
       else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.`);
+      else setNotice('');
+      if(workspaceMode==='owner'&&recovery)setNotice('Recovered answer is preserved in this browser; legacy cloud history was not overwritten.');
       if (saved === false) setNotice('Reply completed, but private cloud history could not be saved.');
       // Only the authenticated owner can see server-side conversation history.
       if(workspaceMode==='owner')fetch('/api/conversations').then(r=>r.json()).then(d=>{
@@ -579,7 +598,7 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review the attached references and selected skill instructions. They are sent to {providerLabel(selected)} only when you send.</p>
               </div>}
-              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label>{workspaceMode==='byok'&&<label className="flex items-center gap-2" title="Up to four free requests per answer; uses your free quota. Stop at any time."><input type="checkbox" checked={autoContinue} disabled={loading} onChange={e=>setAutoContinue(e.target.checked)}/>Auto-continue (up to 4 free parts)</label>}</div>}<textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Free chat continues while new text arrives, within provider quotas. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>

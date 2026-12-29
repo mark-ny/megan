@@ -3,7 +3,7 @@ import { FREE_ROUTER, ChatError, MAX_REPLY_CHARS, MAX_RESPONSE_BYTES, dataEvents
 import { readLiveFreeCatalog, pickReasoningModel,selectReasoningControl } from './catalog';
 import { googleReasoningControl, googleReasoningParameters, routerReasoningParameters, AnswerOnlyFilter, type ReasoningControl } from './reasoning';
 
-const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+const RETRYABLE = new Set([408, 500, 502, 503, 504]);
 export type Completion = { reply: string; provider: ChatRequest['provider']; modelId: string; truncated: boolean };
 
 export async function runCompletion(
@@ -95,7 +95,7 @@ export async function runCompletion(
       const consume = (value: any) => {
         if (!value || typeof value !== 'object' || value.error) {
           const code = Number(value?.error?.code);
-          throw new ChatError(502, 'The provider reported a generation error.', RETRYABLE.has(code));
+          throw new ChatError(code===402||code===429?code:502, code===402||code===429?providerError(request.provider,code):'The provider reported a generation error.', RETRYABLE.has(code));
         }
         if (google) {
           if (typeof value.modelVersion === 'string') modelId = safeModelId(value.modelVersion, effective);
@@ -140,7 +140,7 @@ export async function runCompletion(
       if (signal.aborted) throw new ChatError(504, 'Request timed out or was stopped.');
       const e = error instanceof ChatError ? error : new ChatError(502, 'Upstream provider request failed.', true);
       // Cross-model fallback only by explicit opt-in, once, before visible output,
-      // on transient failures. Never send a prompt to another provider automatically.
+      // on transient failures, never quota/credit errors. Never send a prompt to another provider automatically.
       if (!request.reasoningMode && request.provider === 'openrouter' && request.allowFallback && effective !== FREE_ROUTER &&
           attempt === 0 && !reply && e.retryable) {
         effective = FREE_ROUTER; modelId = effective; reasoning = false; truncated = false;
