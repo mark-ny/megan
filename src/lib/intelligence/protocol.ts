@@ -22,6 +22,7 @@ export interface ChatRequest {
 export type ChatEvent =
   | { type: 'route'; provider: Provider; modelId: string; fallback: boolean; reasoning: boolean }
   | { type: 'delta'; content: string }
+  | { type: 'heartbeat' }
   | { type: 'done'; provider: Provider; modelId: string; latency: number; truncated: boolean; saved?: boolean }
   | { type: 'error'; error: string; status: number };
 
@@ -32,7 +33,9 @@ export class ChatError extends Error {
 export const MAX_REQUEST_BYTES = 160_000;
 export const MAX_RESPONSE_BYTES = 1_500_000;
 export const MAX_REPLY_CHARS = 60_000;
-export const MAX_DURATION_MS = 55_000;
+// Keep a 60-second margin beneath the 300-second Fluid function limit.
+export const MAX_DURATION_MS = 240_000;
+export const CHAT_HEARTBEAT_MS = 15_000;
 export const FREE_ROUTER = 'openrouter/free';
 
 export function isFreeModel(id: string) {
@@ -183,7 +186,7 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array> | null): 
         buffer = buffer.slice(newline + 1);
         if (!line.trim()) continue;
         const event = JSON.parse(line) as ChatEvent;
-        if (!event || !['route','delta','done','error'].includes(event.type)) throw new Error('Invalid response event.');
+        if (!event || !['route','delta','done','error','heartbeat'].includes(event.type)) throw new Error('Invalid response event.');
         if (terminal) throw new Error('Unexpected event after completion.');
         terminal = event.type === 'done' || event.type === 'error';
         yield event;

@@ -27,6 +27,8 @@ interface Message {
   modelName?: string;
   latency?: number;
   error?: boolean;
+  interruption?: string;
+  truncated?: boolean;
 }
 
 interface ConversationSummary {
@@ -214,8 +216,14 @@ export default function HomePage() {
     } catch { /* ignore */ }
   }
 
-  async function handleSend() {
-    const prompt = input.trim();
+  async function handleSend(recovery?: 'retry' | 'continue') {
+    const last=messages.at(-1), lastUser=messages.at(-2);
+    const recoverable=last?.role==='assistant' && (last.error || last.interruption || last.truncated);
+    if(recovery && (!recoverable || lastUser?.role!=='user'))return;
+    if(recovery==='continue' && (last?.error || !last?.content))return;
+    const prompt = recovery==='retry' ? lastUser!.content :
+      recovery==='continue' ? 'Continue exactly from where your previous answer stopped. Do not repeat the earlier text. If you were writing code, continue the same code and finish it.' :
+      input.trim();
     if (!prompt || loading || chatAbort.current) return;
 
     const model = getModel(activeModelId);
@@ -232,12 +240,16 @@ export default function HomePage() {
     chatAbort.current = abort;
     const answerId = 'a_' + crypto.randomUUID();
     let partial = '', actualModelId = model.id, completed = false;
-    const userMsg: Message = { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
-    const nextHistory = [...messages.filter(m => !m.error), userMsg];
+    const userMsg: Message = recovery==='retry' ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
+    // Retry replaces the failed turn; Continue explicitly includes the readable partial
+    // answer as assistant context without automatically making another request.
+    const nextHistory = recovery==='retry'
+      ? messages.slice(0,-1).filter(m=>!m.error)
+      : [...messages.filter(m => !m.error), userMsg];
     setMessages([...nextHistory, { id: answerId, role:'assistant', content:'', provider:model.provider, modelId:model.id, modelName:model.name }]);
     const summary = { id: convId, title: localTasks[convId]?.summary.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: nextHistory, system: systemPrompt}}));
-    setInput('');
+    if(!recovery)setInput('');
     setLoading(true);
 
     try {
@@ -300,12 +312,13 @@ export default function HomePage() {
       }
       if (abort.signal.aborted) throw new DOMException('Stopped','AbortError');
       if (!final || !partial.trim()) throw new Error('The model did not finish its response.');
+      final.truncated=truncated;
       completed = true;
       setStagedContext([]);
       const finished = [...nextHistory, final];
       setMessages(finished);
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
-      if (truncated) setNotice('The provider reached its output limit. Ask Megan to continue if needed.');
+      if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
       if (saved === false) setNotice('Reply completed, but private cloud history could not be saved.');
       // Only the authenticated owner can see server-side conversation history.
       fetch('/api/conversations').then(r=>r.json()).then(d=>{
@@ -313,10 +326,12 @@ export default function HomePage() {
       }).catch(()=>{});
     } catch (err) {
       const reason = abort.signal.aborted ? 'Response stopped.' : err instanceof Error ? err.message : 'Network error.';
-      const content = partial ? partial + '\n\n[Incomplete response: ' + reason + ']' : reason;
-      setMessages([...nextHistory,{id:answerId,role:'assistant',content,error:true,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId}]);
-      // Do not persist a partial or interrupted model reply.
-      if (!completed) setLocalTasks(prev=>({...prev,[convId]:{summary,messages:nextHistory,system:systemPrompt}}));
+      const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId};
+      const interruptedHistory=[...nextHistory,interrupted];
+      setMessages(interruptedHistory);
+      // Keep the explicitly labelled partial in browser history for recovery.
+      // The server continues to persist completed turns only.
+      if (!completed) setLocalTasks(prev=>({...prev,[convId]:{summary,messages:interruptedHistory,system:systemPrompt}}));
     } finally {
       if (chatAbort.current === abort) chatAbort.current = null;
       setLoading(false);
@@ -470,7 +485,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':'Copy'}</button>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…</div>}</div>}
+            </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{m.id===messages.at(-1)?.id&&!loading&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>void handleSend('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>void handleSend('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
@@ -478,7 +493,7 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review the reference data. It is sent to {providerLabel(selected)} only when you send.</p>
               </div>}
-              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label></div>}<textarea ref={inputRef} aria-label="Message Megan" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();handleSend()}}} rows={2} placeholder="Ask Megan anything…" maxLength={30000}/><MacroSkillMatches task={input} enabled={workspaceMode==='owner'}/><div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()} onClick={handleSend} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
+              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label></div>}<textarea ref={inputRef} aria-label="Message Megan" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();handleSend()}}} rows={2} placeholder="Ask Megan anything…" maxLength={30000}/><MacroSkillMatches task={input} enabled={workspaceMode==='owner'}/><div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
         </>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>

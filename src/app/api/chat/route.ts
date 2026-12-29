@@ -5,11 +5,11 @@ import { DEFAULT_MODELS } from '@/lib/models';
 import { ensureSchema, getSql, hasDatabase } from '@/lib/db';
 import { getAccountProviderKey } from '@/lib/accounts/vault';
 import { resolveChatAccess } from '@/lib/intelligence/access';
-import { ChatError, MAX_REQUEST_BYTES, MAX_DURATION_MS, eventLine, readBounded, validateChat, type ChatRequest, type ChatEvent } from '@/lib/intelligence/protocol';
+import { ChatError, MAX_REQUEST_BYTES, MAX_DURATION_MS, CHAT_HEARTBEAT_MS, eventLine, readBounded, validateChat, type ChatRequest, type ChatEvent } from '@/lib/intelligence/protocol';
 import { runCompletion, type Completion } from '@/lib/intelligence/providers';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 const googleModels = new Set(DEFAULT_MODELS.filter(m => m.provider === 'google').map(m => m.id));
 
 function publicError(error: unknown): ChatError {
@@ -79,7 +79,11 @@ export async function POST(req: Request) {
 
   const started = Date.now();
   const abort = new AbortController();
-  const signal = AbortSignal.any([req.signal, abort.signal, AbortSignal.timeout(MAX_DURATION_MS)]);
+  const deadline = AbortSignal.timeout(MAX_DURATION_MS);
+  const signal = AbortSignal.any([req.signal, abort.signal, deadline]);
+  const failure = (error:unknown) => deadline.aborted && !req.signal.aborted && !abort.signal.aborted
+    ? new ChatError(504, 'Generation reached the four-minute limit. You can continue or retry the answer.')
+    : publicError(error);
   const elapsed = () => Math.round((Date.now() - started) / 10) / 100;
   const complete = async (emit: (event: ChatEvent) => void) => {
     const result = await runCompletion(request, access.key, signal, emit);
@@ -91,7 +95,7 @@ export async function POST(req: Request) {
 
   if (!request.stream) {
     try { return NextResponse.json(await complete(() => {}), { headers: { 'Cache-Control': 'no-store' } }); }
-    catch (error) { return errorResponse(error); }
+    catch (error) { return errorResponse(failure(error)); }
   }
 
   const encoder = new TextEncoder();
@@ -101,17 +105,22 @@ export async function POST(req: Request) {
         const emit = (event: ChatEvent) => {
           if (!signal.aborted) controller.enqueue(encoder.encode(eventLine(event)));
         };
+        // Keep the response active during provider reasoning or queue stalls.
+        const heartbeat = setInterval(() => {
+          try { emit({type:'heartbeat'}); } catch { abort.abort(); }
+        }, CHAT_HEARTBEAT_MS);
         try {
           const result = await complete(emit);
           emit({ type: 'done', provider: result.provider, modelId: result.modelId, latency: result.latency,
             truncated: result.truncated, saved: result.saved });
         } catch (error) {
-          const cause = publicError(error);
+          const cause = failure(error);
           // Deadline expiry still gets a terminal error if the browser remains connected.
           if (!req.signal.aborted && !abort.signal.aborted) {
             try { controller.enqueue(encoder.encode(eventLine({ type: 'error', status: cause.status, error: cause.message }))); } catch { /* disconnected */ }
           }
         } finally {
+          clearInterval(heartbeat);
           try { controller.close(); } catch { /* disconnected */ }
         }
       })();

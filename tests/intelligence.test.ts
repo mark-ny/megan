@@ -128,9 +128,9 @@ test('Compare retains JSON and recognizes truncated output', async()=>{
   assert.equal(result.reply,'Compare answer');assert.equal(result.truncated,true);
 });
 test('browser NDJSON parser demands terminal event',async()=>{
-  const events=[]; const b=new Response('{"type":"delta","content":"abc"}\n{"type":"done","provider":"openrouter","modelId":"x","latency":1,"truncated":false}\n').body;
+  const events=[]; const b=new Response('{"type":"heartbeat"}\n{"type":"delta","content":"abc"}\n{"type":"done","provider":"openrouter","modelId":"x","latency":1,"truncated":false}\n').body;
   for await(const event of readChatEvents(b))events.push(event);
-  assert.equal(events.length,2);
+  assert.equal(events.length,3);assert.equal(events[0].type,'heartbeat');
   await assert.rejects(async()=>{for await(const _ of readChatEvents(new Response('{"type":"delta","content":"abc"}\n').body)){}},/stopped/);
 });
 test('Markdown renders formatting and blocks scripts, unsafe links, remote images',()=>{

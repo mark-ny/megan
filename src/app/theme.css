@@ -109,3 +109,11 @@ body button,body input,body textarea,body select{font-family:inherit}
 @media(prefers-reduced-motion:reduce){.workspace-visual .core-poster{animation:none!important}.visual-motion{display:none}}
 @media(min-width:1101px){.megan-shell .workspace-visual{max-height:300px;aspect-ratio:1.8}.megan-shell .motion-hero{min-height:300px}}
 @media(max-width:760px){.megan-shell .workspace-visual{max-height:176px;aspect-ratio:2.05}.megan-shell .hero-actions{margin-top:13px}}
+
+/* A transport interruption does not turn valid code or text into an error.
+   Keep the original partial Markdown and provide explicit recovery controls. */
+.megan-shell .response-recovery{margin-top:14px;padding:12px 14px;border:1px solid #ffffff2e;border-radius:12px;background:var(--panel);color:var(--muted);font-size:12px}
+.megan-shell .response-recovery strong{font:inherit;color:var(--text)}
+.megan-shell .response-recovery p{margin:5px 0 0;line-height:1.6;overflow-wrap:anywhere}
+.megan-shell .response-recovery-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.megan-shell .response-recovery-actions .primary-button,.megan-shell .response-recovery-actions .secondary-button{font-size:11px;padding:8px 12px}
