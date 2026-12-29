@@ -9,7 +9,9 @@ import {
 } from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
 import WorkspaceVisual from '@/components/WorkspaceVisual';
-import { FREE_ROUTER, isFreeModel,readChatEvents, type ChatContext } from '@/lib/intelligence/protocol';
+import { FREE_ROUTER, isFreeModel,readChatEvents, type ChatContext,type ModelExit } from '@/lib/intelligence/protocol';
+import {classifyTask} from '@/lib/intelligence/smart-router';
+import {contextForTask} from '@/lib/intelligence/task-context';
 import {rollingChatHistory,continuationDelta} from '@/lib/intelligence/continuation';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
@@ -41,6 +43,7 @@ interface Message {
   error?: boolean;
   interruption?: string;
   truncated?: boolean;
+  context?: ChatContext[];
 }
 
 interface ConversationSummary {
@@ -52,7 +55,7 @@ interface ConversationSummary {
 
 // Historical answers keep their React tree (and Markdown AST) while the active answer streams.
 const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,hasArtifact,showArtifact}:{m:Message;copied:boolean;copy:(text:string,id:string)=>void;canRecover:boolean;hasArtifact?:boolean;showArtifact?:(id:string)=>void;onRecover?:(mode:'continue'|'retry')=>void}){
-  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
+  return <article className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='user'&&Boolean(m.context?.length)&&<details className="attachment-history"><summary>Task attachments · {m.context!.length}</summary>{m.context!.map(c=><details key={c.title}><summary>{c.title}</summary><pre>{c.text}</pre></details>)}</details>}{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{hasArtifact&&<button type="button" className="workspace-artifact-button" onClick={()=>showArtifact?.(m.id)}><PanelsTopLeft size={15}/> Open artifact preview</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{canRecover&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>onRecover?.('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>onRecover?.('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>;
 });
 
 export default function HomePage() {
@@ -128,6 +131,16 @@ export default function HomePage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const skillAccountId=account?.user?.id;
+  const currentSkillScope=useRef<string|undefined>(skillAccountId);
+  currentSkillScope.current=skillAccountId;
+  const skillSelectionRequest=useRef<AbortController|null>(null);
+  function cancelSkillSelection(){
+    skillSelectionRequest.current?.abort();skillSelectionRequest.current=null;setSkillSelecting(false);
+  }
+  useEffect(()=>{
+    cancelSkillSelection();setSkillList([]);setSkillListStatus('idle');
+    return()=>{skillSelectionRequest.current?.abort();skillSelectionRequest.current=null;};
+  },[skillAccountId]);
   useEffect(()=>{
    if(!slashOpen||tab!=='workspace'||!skillAccountId)return;
    const c=new AbortController();setSkillListStatus('loading');setSkillList([]);
@@ -211,15 +224,20 @@ export default function HomePage() {
     requestAnimationFrame(() => inputRef.current?.focus());
     return true;
   }
-  function useSkill(skill:Skill){return stageContext('Skill /'+skill.slug,skill.instructions,'skill')}
+  function useSkill(skill:Skill,expectedScope=skillAccountId){
+    if(!expectedScope||currentSkillScope.current!==expectedScope||!skill||typeof skill.slug!=='string'||typeof skill.instructions!=='string')return false;
+    return stageContext('Skill /'+skill.slug,skill.instructions,'skill');
+  }
   async function selectSlashSkill(slug:string){
    if(skillSelecting||loading||!skillAccountId||!slash)return;
-   const original=input,position=slash.start;setSkillSelecting(true);
+   const original=input,position=slash.start,scope=skillAccountId,nav=navigationRequest.current;
+   const selection=new AbortController();skillSelectionRequest.current=selection;setSkillSelecting(true);
+   const stillCurrent=()=>!selection.signal.aborted&&skillSelectionRequest.current===selection&&currentSkillScope.current===scope&&navigationRequest.current===nav;
    try{
-    const r=await fetch('/api/skills?accountId='+encodeURIComponent(skillAccountId)+'&slug='+encodeURIComponent(slug),{cache:'no-store'});
-    const d=await r.json();if(!r.ok)throw Error(d.error||'Unable to open skill.');
-    if(useSkill(d.skill)){setInput(v=>v===original?v.slice(0,position):v);setSlashDismissed(true)}
-   }catch(e){setNotice(e instanceof Error?e.message:'Unable to attach skill.')}finally{setSkillSelecting(false)}
+    const r=await fetch('/api/skills?accountId='+encodeURIComponent(scope)+'&slug='+encodeURIComponent(slug),{cache:'no-store',signal:selection.signal});
+    const d=await r.json();if(!stillCurrent())return;if(!r.ok||d.skill?.slug!==slug)throw Error(d.error||'Unable to open skill.');
+    if(useSkill(d.skill,scope)){setInput(v=>v===original?v.slice(0,position):v);setSlashDismissed(true)}
+   }catch(e){if(stillCurrent())setNotice(e instanceof Error?e.message:'Unable to attach skill.')}finally{if(skillSelectionRequest.current===selection){skillSelectionRequest.current=null;setSkillSelecting(false)}}
   }
   function handleComposerKey(e:React.KeyboardEvent<HTMLTextAreaElement>){
    if(e.nativeEvent.isComposing)return;
@@ -242,6 +260,7 @@ export default function HomePage() {
   function startNewChat(tplSystem = '', tplPrompt = '') {
     if (loading) return;
     navigationRequest.current++;
+    cancelSkillSelection();
     followLatest.current=true;
     setSidebarOpen(false);
     setCurrentId(null);
@@ -257,6 +276,7 @@ export default function HomePage() {
   async function openConversation(id: string) {
     if (loading) return;
     const navigation=++navigationRequest.current;
+    cancelSkillSelection();
     followLatest.current=true;
     setSidebarOpen(false);
     setStagedContext([]);
@@ -333,6 +353,10 @@ export default function HomePage() {
     if (model.provider === 'google' && !allowGoogle) {
       setShowKeys(true); setNotice('Confirm your Google billing and quota settings before sending.'); return;
     }
+    let taskContext:ChatContext[]|undefined;
+    try{taskContext=contextForTask(stagedContext,Boolean(recovery),lastUser?.context);}catch(e){setNotice(e instanceof Error?e.message:'Invalid attached context.');return;}
+    const taskScope=currentSkillScope.current;
+    const sameTaskScope=()=>currentSkillScope.current===taskScope;
     const convId = currentId || crypto.randomUUID();
     if (!currentId) setCurrentId(convId);
 
@@ -342,7 +366,7 @@ export default function HomePage() {
     let partial = recovery==='continue' ? last!.content : '', actualModelId = recovery==='continue'&&last!.provider===model.provider?last!.modelId||model.id:model.id, completed = false;
     const startedAt=performance.now();
     let flushTimer:ReturnType<typeof setTimeout>|undefined;
-    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
+    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt,...(taskContext?{context:taskContext}:{}) };
     // Continue extends the same assistant message; retry replaces that same turn.
     const nextHistory = recovery
       ? messages.slice(0,-1).filter(m=>!m.error)
@@ -352,14 +376,16 @@ export default function HomePage() {
     const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
     if(!recovery)saveCloud(summary,nextHistory,systemPrompt);
-    if(!recovery)setInput('');
+    // Consumed on Send even if generation stops/fails. Retry/Continue is
+    // tied to userMsg.context, never to newly staged composer attachments.
+    if(!recovery){setInput('');setStagedContext([]);}
     setNotice('');setGenerationPart(1);setLoading(true);
     // Download the Markdown renderer in parallel with the selected provider.
     void import('@/components/ChatMarkdown');
 
     try {
       const updateAnswer = (value: Partial<Message>) => {
-        setMessages(prev => prev.map(m => m.id === answerId ? {...m,...value} : m));
+        if(sameTaskScope())setMessages(prev => prev.map(m => m.id === answerId ? {...m,...value} : m));
       };
       const publish=()=>{
         if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!abort.signal.aborted)updateAnswer({content:partial});},partial.length>40000?400:partial.length>10000?160:80);
@@ -369,12 +395,17 @@ export default function HomePage() {
       // Legacy owner-mode persistence stays single-request; Google always requires a new manual request.
       const auto=model.provider==='openrouter'&&workspaceMode==='byok';
       const recentShortParts:string[]=[];
-      let sticky=model.id===FREE_ROUTER&&actualModelId!==FREE_ROUTER&&isFreeModel(actualModelId)?actualModelId:model.id;
+      const smart=model.provider==='openrouter'&&model.id===FREE_ROUTER;
+      const task=smart?classifyTask(prompt):undefined;
+      const blocked=new Set<string>(),used=new Set<string>(),distinct=new Set<string>();
+      let previous:string|undefined;
+      // Route the original task again on each handoff; only the server picks live verified free models.
+      const requestModel=model.id;
       for(let part=1;;part++){
-        if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+        if(abort.signal.aborted||!sameTaskScope())throw new DOMException('Stopped','AbortError');
         usedParts=part;setGenerationPart(part);
         const beforePart=partial;
-        let raw='',timedOut=false,terminalError='',partDone=false;
+        let raw='',timedOut=false,terminalError='',partDone=false,modelExit:ModelExit|undefined,routedModelId:string|undefined;
         const append=(content:string)=>{
           raw+=content;
           const next=beforePart+continuationDelta(beforePart,raw);
@@ -384,13 +415,13 @@ export default function HomePage() {
           if(first)updateAnswer({content:partial});else publish();
         };
         truncated=false;final=undefined;
-        const requestModel=sticky;
         const metadata={
           stream:true,
-          routing:requestModel===FREE_ROUTER?'reasoning':'selected',
+          routing:smart?'auto':'selected',
+          ...(smart?{autoTask:task,rotation:{blocked:[...blocked],used:[...used],previous}}:{}),
           allowFallback:model.provider==='openrouter',
           allowGoogle:model.provider==='google'&&allowGoogle,
-          context:stagedContext.length?stagedContext:undefined,
+          context:taskContext,
           // Never insert a synthetic continuation/retry as a separate legacy DB turn.
           conversationId:workspaceMode==='owner'&&recovery?undefined:convId,conversationTitle:prompt.slice(0,60),
           provider:model.provider,modelId:requestModel,modelName:model.name,systemPrompt,
@@ -401,22 +432,29 @@ export default function HomePage() {
           method:'POST',headers:{'Content-Type':'application/json'},signal:abort.signal,
           body:JSON.stringify({...metadata,messages:historyForRequest}),
         });
-        if(!res.ok){
-          const data=await res.json().catch(()=>({}));
-          throw new Error(data.error||'Request failed.');
-        }
         try{
-          if(res.headers.get('content-type')?.includes('application/x-ndjson')){
+          if(!res.ok){
+            const data=await res.json().catch(()=>({}));
+            terminalError=data.error||'Request failed.';
+            modelExit=data.modelExit;
+          }else if(res.headers.get('content-type')?.includes('application/x-ndjson')){
             for await(const event of readChatEvents(res.body)){
               if(event.type==='route'){
                 actualModelId=event.modelId;
+                if(smart&&event.modelId!==FREE_ROUTER&&isFreeModel(event.modelId)){
+                  routedModelId=event.modelId;distinct.add(event.modelId);
+                  const changed=previous&&previous!==event.modelId;
+                  if(used.has(event.modelId))used.clear();
+                  used.add(event.modelId);previous=event.modelId;
+                  if(changed)setNotice(`Handed off ${task} task to ${models.find(m=>m.id===event.modelId)?.name||event.modelId}. Your existing answer is preserved.`);
+                }
                 updateAnswer({modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId});
                 if(event.fallback)setNotice('Using a zero-price OpenRouter fallback.');
               }else if(event.type==='delta')append(event.content);
               else if(event.type==='done'){
                 actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;partDone=true;
               }else if(event.type==='error'){
-                terminalError=event.error;timedOut=event.status===504;break;
+                terminalError=event.error;timedOut=event.status===504;modelExit=event.modelExit;break;
               }
             }
           }else{
@@ -433,7 +471,7 @@ export default function HomePage() {
         const newText=partial.slice(beforePart.length).trim();
         // A looping provider can alternate short identical segments instead of
         // repeating the very last one. Keep a bounded exact fingerprint window.
-        if(auto&&(truncated||timedOut)&&newText.length>0&&newText.length<160){
+        if(auto&&(truncated||timedOut||modelExit)&&newText.length>0&&newText.length<160){
           if(recentShortParts.includes(newText)){
             partial=beforePart;updateAnswer({content:partial});
             throw Error('The model repeated an earlier continuation. Automatic continuation stopped; your existing answer is preserved.');
@@ -442,10 +480,26 @@ export default function HomePage() {
           if(recentShortParts.length>32)recentShortParts.shift();
         }
         const madeProgress=newText.length>0;
+        if(auto&&smart&&modelExit&&!abort.signal.aborted&&modelExit.modelId!==FREE_ROUTER&&isFreeModel(modelExit.modelId)&&
+          (!routedModelId||routedModelId===modelExit.modelId)&&['provider-capacity','provider-unavailable','context-window','output-limit'].includes(modelExit.reason)){
+          if(blocked.has(modelExit.modelId)||blocked.size>=256)throw Error('The verified free model pool is exhausted. Your existing answer is preserved.');
+          const delay=modelExit.retryAfterMs??0;
+          if(!Number.isFinite(delay)||delay<0||delay>5000)throw Error('The provider requested a longer wait. Your existing answer is preserved.');
+          blocked.add(modelExit.modelId);previous=modelExit.modelId;
+          if(delay)await new Promise<void>((resolve,reject)=>{
+            const stopped=()=>{clearTimeout(timer);reject(new DOMException('Stopped','AbortError'));};
+            const timer=setTimeout(()=>{abort.signal.removeEventListener('abort',stopped);resolve();},delay);
+            abort.signal.addEventListener('abort',stopped,{once:true});
+            if(abort.signal.aborted)stopped();
+          });
+          // Server-confirmed model-specific loss: rotate even before a visible token;
+          // the blocked set prevents cycling. No rotation for 402 or unknown 429.
+          setNotice('A free model reached a model-specific limit. Finding another verified free model…');
+          continue;
+        }
         if(!madeProgress)throw Error(terminalError||'The model produced no new text. Automatic continuation stopped; your existing answer is preserved.');
         if(auto&&(truncated||timedOut)&&!abort.signal.aborted){
-          if(model.id===FREE_ROUTER&&isFreeModel(actualModelId)&&actualModelId!==FREE_ROUTER)sticky=actualModelId;
-          setNotice(`Continuing the free-model answer (part ${part+1}). Stop at any time.`);
+          setNotice(smart?`Preparing a structured handoff (part ${part+1}). Stop at any time.`:`Continuing the free-model answer (part ${part+1}). Stop at any time.`);
           continue;
         }
         if(terminalError)throw Error(terminalError);
@@ -454,17 +508,16 @@ export default function HomePage() {
           modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:Math.round((performance.now()-startedAt)/100)/10};
         break;
       }
-      if (abort.signal.aborted) throw new DOMException('Stopped','AbortError');
+      if (abort.signal.aborted||!sameTaskScope()) throw new DOMException('Stopped','AbortError');
       if (!final || !partial.trim()) throw new Error('The model did not finish its response.');
       final.truncated=truncated;
       completed = true;
-      setStagedContext([]);
       const finished = [...nextHistory, final];
       setMessages(finished);
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
       saveCloud(summary,finished,systemPrompt);
       if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
-      else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.`);
+      else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.${distinct.size>1?` Used ${distinct.size} verified free models.`:''}`);
       else setNotice('');
       if(workspaceMode==='owner'&&recovery)setNotice('Recovered answer is preserved in this browser; legacy cloud history was not overwritten.');
       if (saved === false) setNotice('Reply completed, but private cloud history could not be saved.');
@@ -473,6 +526,7 @@ export default function HomePage() {
         if (Array.isArray(d?.conversations)) setConversations(d.conversations);
       }).catch(()=>{});
     } catch (err) {
+      if(!sameTaskScope())return;
       const reason = abort.signal.aborted ? 'Response stopped.' : err instanceof Error ? err.message : 'Network error.';
       const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId};
       const interruptedHistory=[...nextHistory,interrupted];
@@ -589,6 +643,7 @@ export default function HomePage() {
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
   const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills'} as const;
   function selectTab(id: typeof tab) {
+    if(id!=='workspace')cancelSkillSelection();
     if (id === 'execution') setExecutionVisited(true);
     if (id === 'agents') setAgentsVisited(true);
     setTab(id); setSidebarOpen(false);
@@ -647,16 +702,16 @@ export default function HomePage() {
               {stagedContext.length>0 && <div className="staged-context">
                 <div className="staged-heading"><Paperclip size={15}/><strong>Attached context</strong><span>{stagedContext.reduce((n,c)=>n+c.text.length,0).toLocaleString()} characters</span></div>
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
-                <p>Review the attached references and selected skill instructions. They are sent to {providerLabel(selected)} only when you send.</p>
+                <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
-              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Free chat continues while new text arrives, within provider quotas. Stop at any time.</p></div>
+              <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>setShowAccount(true)}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses verified free models for your task and hands off unfinished work. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
           <div className="compare-grid">{[{label:'Model A',id:compareA,set:setCompareA,out:cmpOutA},{label:'Model B',id:compareB,set:setCompareB,out:cmpOutB}].map(pane=><section key={pane.label} className="compare-panel"><div className="compare-select"><label>{pane.label}</label><select aria-label={pane.label} value={pane.id} disabled={cmpLoading} onChange={e=>pane.set(e.target.value)}>{modelOptions}</select></div><div className="compare-output"><div className="model-meta"><span>{providerLabel(getModel(pane.id))}</span>{pane.out.latency!==undefined&&<span>{pane.out.latency}s</span>}</div>{pane.out.error?<p className="error-text">{pane.out.text}</p>:<ChatMarkdown content={pane.out.text||'The response will appear here.'}/>}{pane.out.text&&!pane.out.error&&!cmpLoading&&<button className="copy-button" onClick={()=>copy(pane.out.text,pane.label)}>{copiedId===pane.label?<Check size={14}/>:<Copy size={14}/>} Copy</button>}</div></section>)}</div>
           <div className="compare-composer"><textarea aria-label="Comparison prompt" placeholder="Enter a prompt to run on both models…" rows={3} value={cmpInput} onChange={e=>setCmpInput(e.target.value)} maxLength={30000}/><button className="primary-button" disabled={cmpLoading||!cmpInput.trim()} onClick={handleCompare}>{cmpLoading?<RefreshCw className="spin" size={17}/>:<Columns2 size={17}/>} {cmpLoading?'Running both…':'Run both'}</button></div>
         </main>}
-        {tab === 'skills' && <SkillsPanel accountId={skillAccountId} onSignIn={()=>setShowAccount(true)} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
+        {tab === 'skills' && <SkillsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>setShowAccount(true)} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
         {tab === 'knowledge' && <KnowledgePanel onUseContext={text => stageContext('Knowledge excerpts',text)}/>}
         {executionVisited && <main className="section-view phase-panel" hidden={tab !== 'execution'}><ExecutionPanel onUseInChat={text=>stageContext('Artifact excerpt',text)}/></main>}
         {agentsVisited && <main className="section-view phase-panel" hidden={tab !== 'agents'}><AgentsPanel sessionPersistence={workspaceMode==='byok'&&Boolean(account)&&!account?.user} accountId={storedOr?account?.user?.id:undefined}/></main>}

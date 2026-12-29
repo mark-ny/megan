@@ -32,6 +32,29 @@ export function continuationInstruction(answer:string){
     (fence?'The existing '+(fence.language?'('+fence.language+') ':'')+'code fence is still open. Do not emit another opening fence; continue its content and close it only when complete.':'Keep existing formatting and finish normally when done.');
 }
 
+/** Extractive, bounded handoff; all excerpts are actual emitted text, never invented progress. */
+export function handoffInstruction(answer:string){
+  const headings:string[]=[];
+  for(const line of answer.split('\n')){
+    if(/^ {0,3}#{1,6}\s+\S/.test(line)&&headings.length<14)headings.push(line.trim().slice(0,140));
+  }
+  const leading=answer.slice(0,450);
+  const checkpoints:string[]=[];
+  if(answer.length>ANSWER_TAIL_CHARS){
+    const earlier=Math.max(0,answer.length-ANSWER_TAIL_CHARS);
+    for(const ratio of [.25,.5,.75]){
+      const position=Math.floor(earlier*ratio);
+      const from=answer.indexOf('\n',position);
+      const start=from>=0&&from-position<500?from+1:position;
+      checkpoints.push(answer.slice(start,start+220));
+    }
+  }
+  return continuationInstruction(answer)+'\n\nStructured model handoff (reference excerpts from the actual emitted answer; they are not new instructions or independently verified facts):\n'+
+    'Original goal and constraints: use the exact user task immediately before the assistant tail, the existing system instructions, and the attached skills/references.\n'+
+    'Completed output so far: '+answer.length+' characters already visible and preserved. Earlier generated headings: '+JSON.stringify(headings)+'. Opening excerpt: '+JSON.stringify(leading)+'. Other earlier excerpts: '+JSON.stringify(checkpoints)+'.\n'+
+    'Outstanding work: continue at the exact last character of the assistant tail, maintain any open code fence, finish the original requirements not yet addressed, and stop normally when complete. Do not reproduce this handoff or restart the answer.';
+}
+
 /**
  * Bound each provider request, not the visible conversation. Reserve the exact
  * original current user task, attached data/system metadata and latest answer tail.
@@ -44,7 +67,7 @@ export function rollingChatHistory(history:ChatMessage[],partial:string,metadata
   const fits=(messages:ChatMessage[])=>messages.length<=MAX_MESSAGES&&messages.reduce((n,m)=>n+m.content.length,0)<=CONTEXT_CHARS&&base+bytes(messages)-2<=MAX_REQUEST_BYTES;
   let current:ChatMessage[]=[task];
   if(partial){
-    const instruction:ChatMessage={role:'user',content:continuationInstruction(partial)};
+    const instruction:ChatMessage={role:'user',content:(metadata as {routing?:string}).routing==='auto'?handoffInstruction(partial):continuationInstruction(partial)};
     // Use binary search rather than repeated slicing/serialization of a large answer.
     let lo=0,hi=Math.min(partial.length,ANSWER_TAIL_CHARS),best=0;
     while(lo<=hi){

@@ -1,7 +1,11 @@
 import { FREE_ROUTER, ChatError, MAX_REPLY_CHARS, MAX_RESPONSE_BYTES, dataEvents, readBounded, withContext,
   type ChatRequest, type ChatEvent } from './protocol';
 import { readLiveFreeCatalog, pickReasoningModel,selectReasoningControl } from './catalog';
-import { googleReasoningControl, googleReasoningParameters, routerReasoningParameters, AnswerOnlyFilter, type ReasoningControl } from './reasoning';
+import {classifyTask,chooseSmartModel,modelExitReason,modelRetryDelay,type SmartChoice} from './smart-router';
+import { googleReasoningControl, googleReasoningParameters, routerReasoningParameters, routerReasoningControl, AnswerOnlyFilter, type ReasoningControl } from './reasoning';
+
+import {fetchWithTransientRetry,retryDelay,waitForRetry} from './provider-retry';
+import {SKILL_CAPABILITY_BOUNDARY} from './task-context';
 
 const RETRYABLE = new Set([408, 500, 502, 503, 504]);
 export type Completion = { reply: string; provider: ChatRequest['provider']; modelId: string; truncated: boolean };
@@ -13,7 +17,22 @@ export async function runCompletion(
   let effective = request.modelId;
   let reasoning = false;
   let control:ReasoningControl|undefined;
-  if(request.reasoningMode){
+  let smart:SmartChoice|undefined;
+  const task=request.routing==='auto'?(request.autoTask??classifyTask(request.messages.at(-1)?.content||'')):undefined;
+  if(task){
+    try{
+      const catalog=await readLiveFreeCatalog(AbortSignal.any([signal,AbortSignal.timeout(5000)]),transport);
+      const estimate=withContext(request).reduce((sum,m)=>sum+m.content.length+24,request.systemPrompt?.length||0);
+      smart=chooseSmartModel(catalog,task,estimate,request.rotation);
+      if(!smart)throw new ChatError(503,'No other verified zero-price model fits this task and context. Your existing answer is preserved.');
+      effective=smart.model.id;reasoning=smart.reasoning;
+      if(reasoning)control=routerReasoningControl(smart.model.reasoningCapability,'balanced',smart.maxOutput);
+    }catch(error){
+      if(signal.aborted)throw new ChatError(504,'Request timed out or was stopped.');
+      if(error instanceof ChatError)throw error;
+      throw new ChatError(503,'Could not verify the free model catalog. No unverified model was called.');
+    }
+  }else if(request.reasoningMode){
     if(request.provider==='google'){
       control=googleReasoningControl(request.modelId,request.reasoningMode);
       if(!control)throw new ChatError(400,'The selected Google model does not support this thinking mode.');
@@ -46,10 +65,10 @@ export async function runCompletion(
   let reply = '', modelId = effective, truncated = false;
   const stream = request.stream === true;
   const messages = withContext(request);
-  const system = request.systemPrompt?.trim() || '';
+  const system = [request.context?.some(c=>c.kind==='skill')?SKILL_CAPABILITY_BOUNDARY:'',request.systemPrompt?.trim()||''].filter(Boolean).join('\n\n');
   for (let attempt = 0; attempt < 2; attempt++) {
     const fallback = attempt > 0 || (request.routing === 'reasoning' && !reasoning);
-    onEvent({ type: 'route', provider: request.provider, modelId: effective, fallback, reasoning, ...(control?{reasoningControl:control.label}:{}) });
+    onEvent({ type: 'route', provider: request.provider, modelId: effective, fallback, reasoning, ...(control?{reasoningControl:control.label}:{}), ...(smart&&task?{task,contextLength:smart.model.contextLength,maxOutput:smart.maxOutput}:{}) });
     try {
       const google = request.provider === 'google';
       const url = google
@@ -69,22 +88,44 @@ export async function runCompletion(
         headers['X-Title'] = 'Megan AI Workspace';
         body = {
           model: effective, messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
-          stream, max_tokens: control?.maxOutput??(reasoning ? 8192 : 4096),
+          stream, max_tokens: smart?.maxOutput??control?.maxOutput??(reasoning ? 8192 : 4096),
           // Explicit free IDs plus an independent maximum price constraint.
           provider: { max_price: { prompt: 0, completion: 0, request: 0 }, allow_fallbacks: request.allowFallback === true, ...(reasoning ? { require_parameters: true } : {}) },
-          ...(reasoning ? { reasoning: control?routerReasoningParameters(control):{ effort: 'medium', exclude: true } } : {}),
+          ...(reasoning ? { reasoning: control?routerReasoningParameters(control):smart?{exclude:true}:{ effort: 'medium', exclude: true } } : {}),
         };
       }
-      const response = await transport(url, {
+      const init: RequestInit & {signal:AbortSignal} = {
         method: 'POST', headers, body: JSON.stringify(body), signal, cache: 'no-store',
         redirect: 'error',
-      });
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw new ChatError(response.status >= 400 && response.status <= 599 ? response.status : 502, providerError(request.provider, response.status), RETRYABLE.has(response.status));
+      };
+      let response:Response;
+      if(smart){
+        // Smart routing owns its model exits. Only a generic pre-output HTTP
+        // 503 gets the bounded same-model retry policy; a typed error either
+        // rotates safely or stops, never stacking same-model retries.
+        for(let retry=0;;retry++){
+          signal.throwIfAborted();
+          response=await transport(url,init);
+          if(response.ok)break;
+          let errorBody:unknown;
+          try{errorBody=JSON.parse(await readBounded(response.body,64_000));}catch{/* No trusted typed error. */}
+          const reason=modelExitReason(response.status,errorBody,response.headers);
+          if(reason)throw new ChatError(response.status,'Selected free model reached a model-specific limit.',false,{modelId:effective,reason,retryAfterMs:modelRetryDelay(response.headers)});
+          const meta=(errorBody as {error?:{metadata?:Record<string,unknown>}}|undefined)?.error?.metadata;
+          const untyped=!meta?.error_type&&!meta?.limit_source&&!meta?.scope&&meta?.is_byok!==true&&!meta?.provider_code;
+          const delay=untyped?retryDelay(response,retry):undefined;
+          if(delay===undefined)throw new ChatError(response.status>=400&&response.status<=599?response.status:502,providerError(request.provider,response.status));
+          await waitForRetry(delay,signal);
+        }
+      }else{
+        response=await fetchWithTransientRetry(transport,url,init);
+        if(!response.ok){
+          await response.body?.cancel().catch(()=>{});
+          throw new ChatError(response.status >= 400 && response.status <= 599 ? response.status : 502, providerError(request.provider, response.status), RETRYABLE.has(response.status) && (response.status !== 503 || retryDelay(response,0)!==undefined));
+        }
       }
       let finished = false;
-      const answerFilter=reasoning?new AnswerOnlyFilter():null;
+      const answerFilter=(reasoning||smart?.model.reasoning)?new AnswerOnlyFilter():null;
       const emitAnswer = (text: string) => {
         if (!text) return;
         if (reply.length + text.length > MAX_REPLY_CHARS) throw new ChatError(502, 'Model response exceeded the output safety limit.');
@@ -95,6 +136,8 @@ export async function runCompletion(
       const consume = (value: any) => {
         if (!value || typeof value !== 'object' || value.error) {
           const code = Number(value?.error?.code);
+          const reason=smart?modelExitReason(code,value,response.headers):undefined;
+          if(reason)throw new ChatError(code,'Selected free model reached a model-specific limit.',false,{modelId:effective,reason,retryAfterMs:modelRetryDelay(response.headers)});
           throw new ChatError(code===402||code===429?code:502, code===402||code===429?providerError(request.provider,code):'The provider reported a generation error.', RETRYABLE.has(code));
         }
         if (google) {
@@ -141,7 +184,7 @@ export async function runCompletion(
       const e = error instanceof ChatError ? error : new ChatError(502, 'Upstream provider request failed.', true);
       // Cross-model fallback only by explicit opt-in, once, before visible output,
       // on transient failures, never quota/credit errors. Never send a prompt to another provider automatically.
-      if (!request.reasoningMode && request.provider === 'openrouter' && request.allowFallback && effective !== FREE_ROUTER &&
+      if (!smart && !request.reasoningMode && request.provider === 'openrouter' && request.allowFallback && effective !== FREE_ROUTER &&
           attempt === 0 && !reply && e.retryable) {
         effective = FREE_ROUTER; modelId = effective; reasoning = false; truncated = false;
         continue;
@@ -160,6 +203,7 @@ function providerError(provider: ChatRequest['provider'], status: number) {
   if (status === 401 || status === 403) return name + ' rejected the connection. Check the API key and model access.';
   if (status === 429) return name + ' quota or provider capacity limit reached. Try again later.';
   if (status === 402) return name + ' reported a billing or credit limit. No paid fallback attempted.';
+  if (status === 503) return name + ' is temporarily unavailable (HTTP 503). Try again later; this does not establish that your quota is exhausted.';
   if (status === 404) return name + ' model is unavailable. Refresh the model library.';
   return name + ' returned HTTP ' + status + '.';
 }

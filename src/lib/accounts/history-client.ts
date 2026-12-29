@@ -1,5 +1,6 @@
+import type {ChatContext} from '../intelligence/task-context';
 export type HistoryMessage={
- id:string;role:'user'|'assistant';content:string;provider?:string;modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean
+ id:string;role:'user'|'assistant';content:string;provider?:string;modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[]
 };
 export type HistorySummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
 export type HistorySnapshot={id:string;title:string;modelId:string;systemPrompt:string;messages:HistoryMessage[]};

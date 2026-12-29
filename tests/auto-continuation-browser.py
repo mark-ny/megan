@@ -4,11 +4,11 @@ import json,os
 from playwright.sync_api import sync_playwright
 BASE=os.environ.get('MEGAN_AUTO_URL','http://127.0.0.1:4122')
 MODEL='openrouter/free'
-ACTUAL='example/verified:free'
+A='example/coder:free';B='example/reason:free';C='example/writer:free'
 KEY='sk-or-v1-'+'f'*32
 def line(events):return ''.join(json.dumps(x)+'\n' for x in events)
 def part(i):return ('PART-'+str(i)+'-START '+('unique-'+str(i)+' text '*1800)+' PART-'+str(i)+'-END\n\n')
-def done(truncated=False):return {'type':'done','provider':'openrouter','modelId':ACTUAL,'latency':1,'truncated':truncated}
+def done(actual,truncated=False):return {'type':'done','provider':'openrouter','modelId':actual,'latency':1,'truncated':truncated}
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path='/tmp/chromium',headless=True,args=['--no-sandbox'])
  for width in [1440,390]:
@@ -20,14 +20,19 @@ with sync_playwright() as p:
    if u==BASE+'/api/chat':
     req=r.request.post_data_json
     received.append(req);i=len(received)
-    ev=[{'type':'route','modelId':ACTUAL,'provider':'openrouter','fallback':False,'reasoning':True},{'type':'heartbeat'}]
+    actual=([A,B,C,B,C,B,C][i-1] if i<=7 else A if i in [8,14,15,16] else B if i in [9,17] else req['modelId'])
+    ev=[{'type':'route','modelId':actual,'provider':'openrouter','fallback':False,'reasoning':True},{'type':'heartbeat'}]
     if i<=7:
      ev+=[{'type':'delta','content':part(i)}]
-     if i==1:ev+=[{'type':'error','status':504,'error':'fixture hosting limit'}]
-     else:ev+=[done(i!=7)]
-    elif i<=9:ev+=[{'type':'delta','content':duplicate},done(True)]
-    elif i==10:ev+=[{'type':'delta','content':'Explicit model answer.'},done()]
-    else:ev+=[{'type':'delta','content':'Short fragment A. ' if i%2 else 'Short fragment B. '},done(True)]
+     if i==1:ev+=[{'type':'error','status':429,'error':'Model-specific provider capacity','modelExit':{'modelId':A,'reason':'provider-capacity'}}]
+     else:ev+=[done(actual,i!=7)]
+    elif i<=9:ev+=[{'type':'delta','content':duplicate},done(actual,True)]
+    elif i==10:ev+=[{'type':'delta','content':'Explicit model answer.'},done(actual)]
+    elif i<=13:ev+=[{'type':'delta','content':'Short fragment A. ' if i%2 else 'Short fragment B. '},done(actual,True)]
+    elif i==14:ev+=[{'type':'error','status':429,'error':'Shared account rate limit.'}]
+    elif i==15:ev+=[{'type':'error','status':402,'error':'Account billing limit.'}]
+    elif i==16:ev+=[{'type':'error','status':503,'error':'Model temporarily unavailable','modelExit':{'modelId':A,'reason':'provider-unavailable'}}]
+    else:ev+=[{'type':'delta','content':'Rotated before any output.'},done(actual)]
     r.fulfill(content_type='application/x-ndjson',status=200,body=line(ev))
    elif u.startswith(BASE):r.continue_()
    else:r.abort()
@@ -39,7 +44,7 @@ with sync_playwright() as p:
   page.get_by_role('button',name='Connect API key',exact=True).click()
   page.get_by_label('OpenRouter',exact=True).fill(KEY)
   page.get_by_role('button',name='Apply connections').click()
-  page.get_by_role('textbox',name='Message Megan').fill('Long fixture')
+  page.get_by_role('textbox',name='Message Megan').fill('Build a website in HTML')
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('Answer completed in 7 free-model parts.').wait_for(timeout=90000)
   assert len(received)==7
@@ -47,13 +52,15 @@ with sync_playwright() as p:
   assert all('PART-'+str(i)+'-START' in answer and 'PART-'+str(i)+'-END' in answer for i in range(1,8))
   assert len(answer)>60000,len(answer)
   assert page.locator('.message.user').count()==1 and page.locator('.message.assistant').count()==1
-  assert received[0]['modelId']==MODEL and received[0]['routing']=='reasoning'
-  assert all(r['modelId']==ACTUAL and r['routing']=='selected' for r in received[1:])
+  assert received[0]['modelId']==MODEL and received[0]['routing']=='auto' and received[0]['autoTask']=='coding'
+  assert all(r['modelId']==MODEL and r['routing']=='auto' and r['autoTask']=='coding' for r in received)
+  assert all(A in r['rotation']['blocked'] for r in received[1:])
+  assert [r['rotation']['previous'] for r in received[1:]]==[A,B,C,B,C,B]
   assert all(r['provider']=='openrouter' and r['allowGoogle']==False and r['allowFallback']==True for r in received)
   for r in received[1:]:
-   assert r['messages'][-3]['content']=='Long fixture'
+   assert r['messages'][-3]['content']=='Build a website in HTML'
    assert len(r['messages'][-2]['content'])<=28000
-   assert 'Continue exactly' in r['messages'][-1]['content']
+   assert 'Continue exactly' in r['messages'][-1]['content'] and 'Structured model handoff' in r['messages'][-1]['content']
    assert len(json.dumps(r).encode())<=300000
   page.get_by_role('textbox',name='Message Megan').fill('Duplicate-only fixture')
   page.get_by_role('button',name='Send message').click()
@@ -71,6 +78,19 @@ with sync_playwright() as p:
   page.get_by_role('button',name='Send message').click()
   page.get_by_text('The model repeated an earlier continuation.',exact=False).wait_for(timeout=30000)
   assert len(received)==13 and page.locator('.message.assistant').last.inner_text().count('Short fragment A.')==1
+  page.locator('#active-model').select_option(MODEL)
+  page.get_by_role('textbox',name='Message Megan').fill('Write a brand caption')
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Shared account rate limit.',exact=True).wait_for()
+  assert len(received)==14 and received[-1]['autoTask']=='writing'
+  page.get_by_role('textbox',name='Message Megan').fill('Prove an equation')
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Account billing limit.',exact=True).wait_for()
+  assert len(received)==15 and received[-1]['autoTask']=='reasoning'
+  page.get_by_role('textbox',name='Message Megan').fill('Explain the subject')
+  page.get_by_role('button',name='Send message').click()
+  page.get_by_text('Rotated before any output.',exact=True).wait_for()
+  assert len(received)==17 and received[-1]['rotation']['blocked']==[A]
   page.close()
-  print(f'{width}px: seven parts >60k merge, exact task + bounded rolling tail, verified free model stickiness and duplicate-stop passed',flush=True)
+  print(f'{width}px: seven parts >60k merge, exact task + bounded rolling tail, task routing, typed capacity handoff, shared quota stop, explicit selection, duplicate-stop and pre-output rotation passed',flush=True)
  browser.close()

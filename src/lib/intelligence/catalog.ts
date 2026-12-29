@@ -2,7 +2,7 @@ import { createPublicMetadataCache } from '../public-metadata-cache';
 import { FREE_ROUTER, isFreeModel, readBounded } from './protocol';
 import { parseReasoningCapability, routerReasoningControl, type ReasoningCapability, type ReasoningMode, type ReasoningControl } from './reasoning';
 
-export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; description: string };
+export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; coding?:boolean;writing?:boolean; description: string };
 
 export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) return [];
@@ -12,22 +12,26 @@ export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
     if (!m || typeof m.id !== 'string' || m.id === FREE_ROUTER || !isFreeModel(m.id) || seen.has(m.id)) continue;
     const p = m.pricing;
     // Only explicit zero inference prices, with no non-zero listed request fee.
-    if (!p || !zeroPrice(p.prompt) || !zeroPrice(p.completion) ||
-        (p.request != null && !zeroPrice(p.request)) ||
-        (p.internal_reasoning != null && !zeroPrice(p.internal_reasoning))) continue;
+    const textPrices=['prompt','completion','request','internal_reasoning','input_cache_read','input_cache_write'];
+    if(!p||!zeroPrice(p.prompt)||!zeroPrice(p.completion)||textPrices.some(k=>p[k]!=null&&!zeroPrice(p[k])))continue;
+    // Reject models with any known paid conditional text pricing, e.g. long
+    // context or time-of-day prices. Do not depend on an opaque quota estimate.
+    if(p.overrides!=null&&(!Array.isArray(p.overrides)||p.overrides.some((o:unknown)=>!o||typeof o!=='object'||textPrices.some(k=>(o as Record<string,unknown>)[k]!=null&&!zeroPrice((o as Record<string,unknown>)[k])))))continue;
     const input = m.architecture?.input_modalities;
     const output = m.architecture?.output_modalities;
     if (!Array.isArray(input) || !input.includes('text') || !Array.isArray(output) || !output.includes('text')) continue;
-    const contextLength = Number(m.context_length);
+    const declaredContext=Number(m.context_length),providerContext=Number(m.top_provider?.context_length);
+    const contextLength=Number.isSafeInteger(providerContext)&&providerContext>0?Math.min(declaredContext,providerContext):declaredContext;
     if (!Number.isSafeInteger(contextLength) || contextLength < 4096) continue;
     const parameters = Array.isArray(m.supported_parameters) ? m.supported_parameters : [];
     const capability=parseReasoningCapability(m.reasoning,parameters);
     const rawLimit=Number(m.top_provider?.max_completion_tokens);
     const maxCompletionTokens=Number.isSafeInteger(rawLimit)&&rawLimit>0?rawLimit:undefined;
+    const descriptor=String(m.name||'')+' '+String(m.description||'')+' '+m.id;
     out.push({
       id: m.id, name: typeof m.name === 'string' ? m.name.slice(0,120) : m.id,
       contextLength, vision: input.includes('image'),
-      reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,
+      reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,coding:/\b(code|coding|coder|programming|software engineering)\b/i.test(descriptor),writing:/\b(creative writing|storytelling|writing|language generation)\b/i.test(descriptor),
       description: typeof m.description === 'string' ? m.description.slice(0,180) : 'Verified free text model in the current OpenRouter catalog.',
     });
     seen.add(m.id);

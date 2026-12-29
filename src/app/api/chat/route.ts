@@ -17,7 +17,7 @@ function publicError(error: unknown): ChatError {
 }
 function errorResponse(error: unknown) {
   const cause = publicError(error);
-  return NextResponse.json({ error: cause.message }, { status: cause.status, headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ error: cause.message, ...(cause.modelExit?{modelExit:cause.modelExit}:{}) }, { status: cause.status, headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** Legacy Neon data belongs only to the original private owner. No visitor or future account shares it. */
@@ -117,7 +117,7 @@ export async function POST(req: Request) {
           const cause = failure(error);
           // Deadline expiry still gets a terminal error if the browser remains connected.
           if (!req.signal.aborted && !abort.signal.aborted) {
-            try { controller.enqueue(encoder.encode(eventLine({ type: 'error', status: cause.status, error: cause.message }))); } catch { /* disconnected */ }
+            try { controller.enqueue(encoder.encode(eventLine({ type: 'error', status: cause.status, error: cause.message, ...(cause.modelExit?{modelExit:cause.modelExit}:{}) }))); } catch { /* disconnected */ }
           }
         } finally {
           clearInterval(heartbeat);

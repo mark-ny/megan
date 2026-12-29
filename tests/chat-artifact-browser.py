@@ -32,7 +32,7 @@ with sync_playwright() as p:
         send({type:'route',provider:'openrouter',modelId:'openrouter/free',fallback:false,reasoning:false});
         // Deliberately leave the first code fence incomplete until the delay.
         send({type:'delta',content:answer.slice(0,Math.min(30,answer.length))});
-        setTimeout(()=>{send({type:'delta',content:answer.slice(30)});send({type:'done',provider:'openrouter',modelId:'openrouter/free',latency:1,truncated:false});c.close()},400);
+        setTimeout(()=>{send({type:'delta',content:answer.slice(30)});send({type:'done',provider:'openrouter',modelId:'openrouter/free',latency:1,truncated:false});c.close()},1500);
       }});
       return Promise.resolve(new Response(stream,{headers:{'Content-Type':'application/x-ndjson'}}));
     }

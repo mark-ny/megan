@@ -104,7 +104,7 @@ with sync_playwright() as pw:
         page.locator(".compare-output").filter(has_text="Comparison fixture").nth(1).wait_for()
         assert len(calls)==3 and all(not c.get("context") for c in calls[1:])
         nav("Model library")
-        page.get_by_role("textbox",name="Search models").fill("Free Models Router")
+        page.get_by_role("textbox",name="Search models").fill("Auto Router")
         assert page.locator(".model-card").count()==1
         page.get_by_role("button",name="Use model").click()
         assert page.get_by_role("textbox",name="Message Megan").is_visible()

@@ -88,17 +88,17 @@ test('reasoning selection uses live catalog only, remains free, requests exclude
   assert.equal(result.reply,'Reasoned answer');
   assert.equal(events[0].type,'route');assert.equal((events[0] as any).reasoning,true);
 });
-test('no opt-in means no fallback (same transient HTTP status)',async()=>{
+test('no opt-in means same-model retry only, never fallback',async()=>{
   let calls=0;await assert.rejects(runCompletion({...input,modelId:'example/selected:free'},'fixture',signal(),()=>{},fetcher(async()=>{calls++;return new Response(null,{status:503})})),/503/);
-  assert.equal(calls,1);
+  assert.equal(calls,3);
 });
 test('one opted-in same-provider fallback prior to output only',async()=>{
   const calls:string[]=[];
   const result=await runCompletion({...input,modelId:'example/selected:free',allowFallback:true},'fixture',signal(),()=>{},fetcher(async(url,init)=>{
     assert.match(url,/^https:\/\/openrouter\.ai\//);calls.push(JSON.parse(init!.body as string).model);
-    return calls.length===1?new Response(null,{status:503}):sse(chunks('Fallback'));
+    return calls.length<=3?new Response(null,{status:503}):sse(chunks('Fallback'));
   }));
-  assert.deepEqual(calls,['example/selected:free','openrouter/free']);assert.equal(result.reply,'Fallback');
+  assert.deepEqual(calls,['example/selected:free','example/selected:free','example/selected:free','openrouter/free']);assert.equal(result.reply,'Fallback');
 });
 test('no fallback after partial output, denial, or malformed/incomplete stream',async()=>{
   for(const response of [
