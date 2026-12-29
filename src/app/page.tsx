@@ -6,6 +6,7 @@ import {
   Copy, Check, Trash2, RefreshCw, Database, Sun, Moon, X, Menu,
   Code2, Bug, PenLine, Mail, ListChecks, Route, ArrowRight, SlidersHorizontal, Search, ShieldCheck, ChevronDown
 } from 'lucide-react';
+import MeganCore from '@/components/MeganCore';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 
 interface Message {
@@ -338,11 +339,16 @@ export default function HomePage() {
           {showSystem && <div className="instruction-panel"><label htmlFor="system-prompt">Custom instructions</label><textarea id="system-prompt" value={systemPrompt} onChange={e=>setSystemPrompt(e.target.value)} rows={2} placeholder="Tell the model how to respond…" disabled={loading}/></div>}
           <main className="chat-feed" ref={feedRef}>
             {!messages.length ? <div className="welcome">
-              <div className="welcome-mark"><Sparkles size={30}/></div>
-              <div className="eyebrow"><span/> THINK · CREATE · BUILD</div>
-              <h1>Make space<br className="desktop-break"/> for better ideas<span>.</span></h1>
-              <p>One workspace for your ideas, code and everyday work.<br className="desktop-break"/> Choose a model, start a conversation, or try a template.</p>
-              <div className="starter-label"><span>START WITH A TEMPLATE</span><span>06</span></div>
+              <div className="motion-hero">
+                <div className="motion-copy">
+                  <div className="hero-kicker"><span className="hero-kicker-icon"><Sparkles size={16}/></span>Megan / AI workspace</div>
+                  <h1>Make space for<br className="desktop-break"/> better ideas<span>.</span></h1>
+                  <p>One workspace to explore ideas, write, build and compare intelligent models. Start a conversation or choose a template.</p>
+                  <div className="hero-actions"><button className="primary-button hero-start" onClick={() => inputRef.current?.focus()}>Start a conversation <ArrowRight size={17}/></button><button className="hero-link" onClick={() => setTab('models')}>Explore models <ArrowRight size={15}/></button></div>
+                </div>
+                <MeganCore dark={dark}/>
+              </div>
+              <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
             </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.content}</div>{m.role==='assistant'&&!m.error&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':'Copy'}</button>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {selected.name} is thinking…</div>}</div>}
           </main>

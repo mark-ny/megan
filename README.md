@@ -20,3 +20,7 @@ Optional server variables (private workspace only):
 - `GOOGLE_AI_STUDIO_API_KEY` — Google AI Studio key.
 
 Never commit actual credentials. Set them under Vercel Environment Variables. Check provider billing and free-tier limits independently. OpenRouter requests use free-designated models only. Requests have bounded input and output sizes. No provider credentials are needed to build the application.
+
+## Megan Core motion design
+
+The welcome screen features an original procedural 3D sparkle sculpture rendered with Three.js. The geometry, lighting, camera and orbital tracks are editable in `src/components/MeganCore.tsx`. No remote visual assets or model credentials are needed. The canvas is decorative, lazy-loaded, and removed when a conversation starts. It pauses at the user's command and does not render additional frames while offscreen or the document is hidden. Reduced-motion and unsupported WebGL devices see a static SVG. The rest of the workspace uses short, purposeful interface transitions that respect reduced motion.

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 540" fill="none">
+ <defs>
+  <radialGradient id="halo"><stop stop-color="#8cf4c5" stop-opacity=".2"/><stop offset="1" stop-color="#8cf4c5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="metal" x1="100" y1="90" x2="431" y2="457" gradientUnits="userSpaceOnUse"><stop stop-color="#e4fff5"/><stop offset=".25" stop-color="#9cebcf"/><stop offset=".48" stop-color="#426e68"/><stop offset=".61" stop-color="#b4f3d8"/><stop offset=".78" stop-color="#2c605c"/><stop offset="1" stop-color="#a9f6ce"/></linearGradient>
+  <linearGradient id="edge" x1="140" y1="100" x2="370" y2="438" gradientUnits="userSpaceOnUse"><stop stop-color="#b1edce"/><stop offset=".5" stop-color="#284e43"/><stop offset="1" stop-color="#577d81"/></linearGradient>
+  <linearGradient id="ring" x1="104" y1="130" x2="426" y2="425" gradientUnits="userSpaceOnUse"><stop stop-color="#bfd9cd"/><stop offset=".55" stop-color="#486d60"/><stop offset="1" stop-color="#7f9f95"/></linearGradient>
+ </defs>
+ <circle cx="270" cy="270" r="226" fill="url(#halo)"/>
+ <g transform="rotate(-31 270 270)">
+  <ellipse cx="270" cy="270" rx="227" ry="146" stroke="url(#ring)" stroke-width="8" stroke-dasharray="1040 160" stroke-linecap="round"/>
+  <ellipse cx="270" cy="270" rx="238" ry="155" stroke="#739d8d" stroke-width="1.6" stroke-dasharray="410 830" opacity=".7"/>
+  <circle cx="481" cy="223" r="7" fill="#d6ffea"/>
+ </g>
+ <g transform="rotate(8 270 270)">
+ <path d="M269 104 Q278 92 286 110 C304 200 340 237 434 254 Q450 262 436 275 C340 292 302 330 286 426 Q280 443 268 426 C251 331 208 295 110 278 Q93 268 111 254 C211 236 248 196 269 104Z" fill="url(#edge)" transform="translate(9 10)" stroke="#315f55" stroke-width="2"/>
+ <path d="M269 104 Q278 92 286 110 C304 200 340 237 434 254 Q450 262 436 275 C340 292 302 330 286 426 Q280 443 268 426 C251 331 208 295 110 278 Q93 268 111 254 C211 236 248 196 269 104Z" fill="url(#metal)" stroke="#cbf4de" stroke-opacity=".56" stroke-width="2"/>
+ <path d="M273 119 C287 202 335 253 413 264 M272 119 C251 205 198 247 127 265" stroke="#d4ffeb" stroke-width="1.8" opacity=".5"/>
+ </g>
+ <path d="M84 393 C170 438 345 377 470 225" stroke="url(#ring)" stroke-width="2.7" stroke-linecap="round" opacity=".75"/>
+</svg>
