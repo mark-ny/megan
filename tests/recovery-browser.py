@@ -44,6 +44,9 @@ with sync_playwright() as p:
         assert 'class="fixture"' in page.locator('.message.assistant pre code').inner_text()
         assert page.locator('.message.assistant.message-error').count()==0
         page.get_by_role('button',name='Continue',exact=True).click()
+        page.get_by_role('complementary',name='Generated artifact').wait_for()
+        page.frame_locator('iframe[title="Generated website static preview"]').get_by_text('Complete fixture',exact=True).wait_for()
+        page.get_by_role('button',name='Close artifact preview').click()
         page.get_by_text('Complete fixture',exact=False).filter(has_not_text='Here is the code').last.wait_for()
         assert len(calls)==2
         assert calls[1]['messages'][0]['content']=='Build a dashboard'
@@ -52,6 +55,8 @@ with sync_playwright() as p:
         send('Build another dashboard')
         page.get_by_role('button',name='Retry answer').wait_for()
         page.get_by_role('button',name='Retry answer').click()
+        page.get_by_role('complementary',name='Generated artifact').wait_for()
+        page.get_by_role('button',name='Close artifact preview').click()
         page.get_by_role('button',name='Send message').wait_for()
         assert len(calls)==4
         assert [m['content'] for m in calls[3]['messages']].count('Build another dashboard')==1

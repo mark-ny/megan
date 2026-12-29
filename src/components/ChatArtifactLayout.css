@@ -1,0 +1,8 @@
+/* Chat is unchanged when no generated artifact is open. */
+.workspace-chat-layout{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
+.workspace-chat-pane{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.workspace-artifact-pane{width:52%;max-width:850px;min-width:385px;flex-shrink:0;min-height:0;overflow:hidden}
+.workspace-artifact-button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--surface);padding:8px 10px;border-radius:8px;font-size:11px;line-height:1.3;margin-top:10px;color:var(--text)}
+.workspace-artifact-button:hover{border-color:var(--accent)}
+@media(min-width:1051px){.workspace-with-artifact .chat-toolbar{padding:10px 15px}.workspace-with-artifact .model-dropdown select{max-width:min(26vw,190px)}.workspace-with-artifact .chat-feed{padding-left:16px;padding-right:16px}.workspace-with-artifact .composer-wrap{padding-left:12px;padding-right:12px}}
+@media(max-width:1050px){.workspace-artifact-pane{width:100%;max-width:none;min-width:0}.workspace-with-artifact .workspace-chat-pane{display:none}}
