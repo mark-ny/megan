@@ -16,6 +16,7 @@ with sync_playwright() as p:
             else: route.abort()
         page.route('**/*',route_it)
         def check(node,desc):
+            node.wait_for(state='visible')
             assert node.is_visible(),(width,desc)
             assert 'Space Mono' in node.evaluate('n=>getComputedStyle(n).fontFamily'),(width,desc,node.evaluate('n=>getComputedStyle(n).fontFamily'))
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,desc,'overflow')

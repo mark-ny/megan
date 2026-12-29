@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, memo, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Plus, ArrowUp, Sparkles, Cpu, Columns2, MessageSquare, KeyRound,
   Copy, Check, Trash2, RefreshCw, Database, X, Menu,
@@ -8,15 +9,17 @@ import {
 } from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
 import WorkspaceVisual from '@/components/WorkspaceVisual';
-import ChatMarkdown from '@/components/ChatMarkdown';
-import KnowledgePanel from '@/components/KnowledgePanel';
-import ExecutionPanel from '@/components/ExecutionPanel';
-import { MacroSkillMatches } from '@/components/MacroSkillsPanel';
-import AccountDialog,{signOutAccount} from '@/components/AccountDialog';
-import AgentsPanel from '@/components/AgentsPanel';
-import { FREE_ROUTER, readChatEvents, type RoutingMode, type ChatContext } from '@/lib/intelligence/protocol';
+import { FREE_ROUTER, MAX_REPLY_CHARS,readChatEvents, type RoutingMode, type ChatContext } from '@/lib/intelligence/protocol';
 import { DEFAULT_MODELS, WORK_TEMPLATES, type AIModel } from '@/lib/models';
 import {validProviderKey,providerKeyFormatError,MAX_PROVIDER_KEY_LENGTH} from '@/lib/accounts/key-format';
+
+const PanelLoading=()=> <div className="panel-loading" role="status">Loading workspace…</div>;
+const ChatMarkdown=memo(dynamic(()=>import('@/components/ChatMarkdown'),{ssr:false,loading:()=> <span className="panel-loading">Formatting response…</span>}));
+const KnowledgePanel=dynamic(()=>import('@/components/KnowledgePanel'),{ssr:false,loading:PanelLoading});
+const ExecutionPanel=dynamic(()=>import('@/components/ExecutionPanel'),{ssr:false,loading:PanelLoading});
+const AgentsPanel=dynamic(()=>import('@/components/AgentsPanel'),{ssr:false,loading:PanelLoading});
+const MacroSkillMatches=dynamic(()=>import('@/components/MacroSkillsPanel').then(m=>m.MacroSkillMatches),{ssr:false});
+const AccountDialog=dynamic(()=>import('@/components/AccountDialog'),{ssr:false,loading:()=> <div className="modal-backdrop"><div className="key-modal panel-loading" role="status">Loading account…</div></div>});
 
 interface Message {
   id: string;
@@ -62,6 +65,8 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [routing, setRouting] = useState<RoutingMode>('selected');
   const [allowFallback, setAllowFallback] = useState(false);
+  const [autoContinue,setAutoContinue]=useState(true);
+  const [generationPart,setGenerationPart]=useState(1);
   const [allowGoogle, setAllowGoogle] = useState(false);
   const [catalogSource, setCatalogSource] = useState<'curated-unverified' | 'live-openrouter'>('curated-unverified');
   const [workspaceMode, setWorkspaceMode] = useState<'unknown' | 'byok' | 'owner'>('unknown');
@@ -111,7 +116,10 @@ export default function HomePage() {
       .then((d) => {
         if (d?.workspaceMode === 'byok') {
           setWorkspaceMode('byok');
-        } else if (d?.workspaceMode === 'owner') setWorkspaceMode('owner');
+        } else if (d?.workspaceMode === 'owner') {
+          setWorkspaceMode('owner');
+          fetch('/api/conversations').then(r=>r.json()).then(d=>{if(Array.isArray(d?.conversations))setConversations(d.conversations)}).catch(()=>{});
+        }
         setServerStatus({
           db: Boolean(d?.database?.connected),
           or: Boolean(d?.serverKeys?.openrouter),
@@ -120,12 +128,6 @@ export default function HomePage() {
       })
       .catch(() => {});
 
-    fetch('/api/conversations')
-      .then((r) => r.json())
-      .then((d) => {
-        if (Array.isArray(d?.conversations)) setConversations(d.conversations);
-      })
-      .catch(() => {});
   }, []);
 
   useEffect(()=>{if(loaded&&workspaceMode==='byok'&&account&&!account.user){try{const saved=sessionStorage.getItem('megan_tasks_v2_byok');if(saved)setLocalTasks(prev=>({...JSON.parse(saved),...prev}));}catch{/* storage unavailable */}}},[loaded,workspaceMode,account?.user?.id,account?.configured]);
@@ -240,6 +242,8 @@ export default function HomePage() {
     chatAbort.current = abort;
     const answerId = 'a_' + crypto.randomUUID();
     let partial = '', actualModelId = model.id, completed = false;
+    const startedAt=performance.now();
+    let flushTimer:ReturnType<typeof setTimeout>|undefined;
     const userMsg: Message = recovery==='retry' ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt };
     // Retry replaces the failed turn; Continue explicitly includes the readable partial
     // answer as assistant context without automatically making another request.
@@ -250,65 +254,84 @@ export default function HomePage() {
     const summary = { id: convId, title: localTasks[convId]?.summary.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: nextHistory, system: systemPrompt}}));
     if(!recovery)setInput('');
-    setLoading(true);
+    setGenerationPart(1);setLoading(true);
+    // Download the Markdown renderer in parallel with the selected provider.
+    void import('@/components/ChatMarkdown');
 
     try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: abort.signal,
-        body: JSON.stringify({
-          stream: true,
-          routing: model.id === FREE_ROUTER ? routing : 'selected',
-          allowFallback: model.provider === 'openrouter' && allowFallback,
-          allowGoogle: model.provider === 'google' && allowGoogle,
-          context: stagedContext.length ? stagedContext : undefined,
-          conversationId: convId,
-          conversationTitle: prompt.slice(0, 60),
-          provider: model.provider,
-          modelId: model.id,
-          modelName: model.name,
-          systemPrompt,
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          apiKey: model.provider === 'google' ? googleKey : orKey,
-          accountId: account?.user?.id,
-        }),
-      });
       const updateAnswer = (value: Partial<Message>) => {
         setMessages(prev => prev.map(m => m.id === answerId ? {...m,...value} : m));
       };
-      let final: Message | undefined;
-      let saved: boolean | undefined;
-      let truncated = false;
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Request failed.');
-      }
-      if (res.headers.get('content-type')?.includes('application/x-ndjson')) {
-        for await (const event of readChatEvents(res.body)) {
-          if (event.type === 'route') {
-            actualModelId = event.modelId;
-            updateAnswer({ modelId: actualModelId, modelName: models.find(m => m.id === actualModelId)?.name || actualModelId });
-            if (event.fallback) setNotice('Using the opted-in free OpenRouter fallback.');
-          } else if (event.type === 'delta') {
-            partial += event.content;
-            updateAnswer({content: partial});
-          } else if (event.type === 'done') {
-            actualModelId = event.modelId;
-            final = {id:answerId,role:'assistant',content:partial,provider:event.provider,modelId:actualModelId,
-              modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:event.latency};
-            saved = event.saved; truncated = event.truncated;
-          } else if (event.type === 'error') throw new Error(event.error);
+      const append=(content:string)=>{
+        if(partial.length+content.length>MAX_REPLY_CHARS)throw Error('Combined answer reached the local output limit.');
+        const wasEmpty=!partial;
+        partial+=content;
+        if(wasEmpty){updateAnswer({content:partial});return;}
+        // Batch token bursts; preceding Markdown components keep their memoized rendering.
+        if(!flushTimer)flushTimer=setTimeout(()=>{flushTimer=undefined;if(!abort.signal.aborted)updateAnswer({content:partial});},80);
+      };
+      let final: Message | undefined, saved: boolean | undefined, truncated = false, usedParts=1;
+      // Free-only (zero-priced provider routes) continuation is bounded and opt-out.
+      // Never auto-continue Google, legacy owner persistence, or a failed/no-progress request.
+      const maxParts=model.provider==='openrouter'&&workspaceMode==='byok'&&autoContinue?4:1;
+      for(let part=1;part<=maxParts;part++){
+        if(abort.signal.aborted)throw new DOMException('Stopped','AbortError');
+        usedParts=part;setGenerationPart(part);
+        const continuation='Continue the unfinished answer immediately after its last character. Output only the missing continuation. Do not repeat the previous answer. If an unfinished code fence is open, continue its contents and close it at the correct point.';
+        const historyForRequest=part===1?nextHistory.map(m=>({role:m.role,content:m.content})):
+          [...nextHistory.map(m=>({role:m.role,content:m.content})),{role:'assistant',content:partial},{role:'user',content:continuation}];
+        const beforePart=partial.length;
+        let timedOut=false,terminalError='',partDone=false;
+        truncated=false;final=undefined;
+        const res = await fetch('/api/chat', {
+          method: 'POST',headers: {'Content-Type':'application/json'},signal:abort.signal,
+          body:JSON.stringify({
+            stream:true,
+            routing: model.id===FREE_ROUTER?routing:'selected',
+            allowFallback:model.provider==='openrouter'&&allowFallback,
+            allowGoogle:model.provider==='google'&&allowGoogle,
+            context:stagedContext.length?stagedContext:undefined,
+            conversationId:convId,conversationTitle:prompt.slice(0,60),
+            provider:model.provider,modelId:model.id,modelName:model.name,systemPrompt,
+            messages:historyForRequest,
+            apiKey:model.provider==='google'?googleKey:orKey,accountId:account?.user?.id,
+          }),
+        });
+        if(!res.ok){
+          const data=await res.json().catch(()=>({}));
+          throw new Error(data.error||'Request failed.');
         }
-      } else {
-        // Retain compatibility with a JSON chat response during upgrades.
-        const data = await res.json();
-        if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('No text returned by model.');
-        actualModelId = typeof data.modelId === 'string' ? data.modelId : model.id;
-        partial = data.reply;
-        final = {id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,
-          modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:data.latency};
-        saved = data.saved; truncated = Boolean(data.truncated);
+        if(res.headers.get('content-type')?.includes('application/x-ndjson')){
+          for await(const event of readChatEvents(res.body)){
+            if(event.type==='route'){
+              actualModelId=event.modelId;
+              updateAnswer({modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId});
+              if(event.fallback)setNotice('Using the opted-in free OpenRouter fallback.');
+            }else if(event.type==='delta')append(event.content);
+            else if(event.type==='done'){
+              actualModelId=event.modelId;saved=event.saved;truncated=event.truncated;partDone=true;
+            }else if(event.type==='error'){
+              terminalError=event.error;timedOut=event.status===504;break;
+            }
+          }
+        }else{
+          const data=await res.json();
+          if(typeof data.reply!=='string'||!data.reply.trim())throw Error('No text returned by model.');
+          actualModelId=typeof data.modelId==='string'?data.modelId:model.id;
+          append(data.reply);saved=data.saved;truncated=Boolean(data.truncated);partDone=true;
+        }
+        const madeProgress=partial.slice(beforePart).trim().length>0;
+        const canContinue=part<maxParts&&(truncated||timedOut)&&madeProgress&&partial.length<55_000&&!abort.signal.aborted;
+        if(canContinue){
+          updateAnswer({content:partial});
+          setNotice(`Continuing the free-model answer automatically (part ${part+1} of ${maxParts}). Stop at any time.`);
+          continue;
+        }
+        if(terminalError)throw Error(terminalError);
+        if(!partDone||!madeProgress)throw Error('The model did not finish its response.');
+        final={id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,
+          modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,latency:Math.round((performance.now()-startedAt)/100)/10};
+        break;
       }
       if (abort.signal.aborted) throw new DOMException('Stopped','AbortError');
       if (!final || !partial.trim()) throw new Error('The model did not finish its response.');
@@ -319,9 +342,10 @@ export default function HomePage() {
       setMessages(finished);
       setLocalTasks(prev => ({...prev,[convId]:{summary,messages:finished,system:systemPrompt}}));
       if (truncated) setNotice('The provider reached its output limit. Use Continue or Retry answer below.');
+      else if(usedParts>1)setNotice(`Answer completed in ${usedParts} free-model parts.`);
       if (saved === false) setNotice('Reply completed, but private cloud history could not be saved.');
       // Only the authenticated owner can see server-side conversation history.
-      fetch('/api/conversations').then(r=>r.json()).then(d=>{
+      if(workspaceMode==='owner')fetch('/api/conversations').then(r=>r.json()).then(d=>{
         if (Array.isArray(d?.conversations)) setConversations(d.conversations);
       }).catch(()=>{});
     } catch (err) {
@@ -333,6 +357,7 @@ export default function HomePage() {
       // The server continues to persist completed turns only.
       if (!completed) setLocalTasks(prev=>({...prev,[convId]:{summary,messages:interruptedHistory,system:systemPrompt}}));
     } finally {
+      if(flushTimer)clearTimeout(flushTimer);
       if (chatAbort.current === abort) chatAbort.current = null;
       setLoading(false);
     }
@@ -417,7 +442,7 @@ export default function HomePage() {
   }
 
 
-  const filteredModels = models.filter((m) => {
+  const filteredModels = useMemo(()=>models.filter((m) => {
     if (filter === 'google' && m.provider !== 'google') return false;
     if (filter === 'openrouter' && m.provider !== 'openrouter') return false;
     if (filter === 'vision' && !m.vision) return false;
@@ -427,7 +452,7 @@ export default function HomePage() {
       return `${m.name} ${m.id} ${m.desc}`.toLowerCase().includes(q);
     }
     return true;
-  });
+  }),[models,filter,search]);
 
   useEffect(() => { if (showKeys) { setDraftOrKey(orKey); setDraftGoogleKey(googleKey);setKeyError(''); } }, [showKeys, orKey, googleKey]);
   const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle);
@@ -458,7 +483,7 @@ export default function HomePage() {
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">Your conversations will appear here.</p>}
         </section>
         <div className="sidebar-footer">
-          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" onClick={()=>{chatAbort.current?.abort();void signOutAccount().catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
+          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>setShowAccount(true)}>Sign in</button>}</div>}
           <div className="storage-status"><ShieldCheck size={17}/><div><strong>{serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div></div>
           <button onClick={() => setShowKeys(true)} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
         </div>
@@ -485,7 +510,7 @@ export default function HomePage() {
               </div>
               <div className="starter-label"><span>Start with a template</span><span>Six ways to get moving</span></div>
               <div className="starter-grid">{WORK_TEMPLATES.map((t,i)=>{const Icon=templateIcons[i];return <button key={t.id} className="starter-card" onClick={()=>startNewChat(t.system,t.prompt)}><span className="starter-icon"><Icon size={19}/></span><span className="starter-text"><strong>{t.title}</strong><small>{templateDetails[i]}</small></span><ArrowRight className="starter-arrow" size={16}/></button>})}</div>
-            </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{m.id===messages.at(-1)?.id&&!loading&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>void handleSend('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>void handleSend('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…</div>}</div>}
+            </div> : <div className="message-list">{messages.map(m=><article key={m.id} className={`message ${m.role} ${m.error?'message-error':''}`}><div className="message-avatar">{m.role==='user'?'You':<Sparkles size={17}/>}</div><div className="message-body"><div className="message-meta"><strong>{m.role==='user'?'You':m.modelName||'Megan'}</strong>{m.latency!==undefined&&<span>{m.latency}s</span>}</div><div className="message-content">{m.role==='assistant'&&!m.error?<ChatMarkdown content={m.content}/>:m.content}</div>{m.role==='assistant'&&!m.error&&m.content&&<button className="copy-button" onClick={()=>copy(m.content,m.id)}>{copiedId===m.id?<Check size={14}/>:<Copy size={14}/>} {copiedId===m.id?'Copied':m.interruption||m.truncated?'Copy partial answer':'Copy'}</button>}{m.role==='assistant'&&(m.interruption||m.truncated)&&<div className="response-recovery" role="status"><strong>{m.truncated?'Output limit reached':m.error?'Response failed':'Incomplete response'}</strong>{(!m.error||m.truncated)&&<p>{m.truncated?'The model reached its output limit. Your existing answer is preserved.':m.interruption}</p>}{m.id===messages.at(-1)?.id&&!loading&&<div className="response-recovery-actions">{!m.error&&m.content&&<button className="primary-button" onClick={()=>void handleSend('continue')}>Continue <ArrowRight size={15}/></button>}<button className="secondary-button" onClick={()=>void handleSend('retry')}><RefreshCw size={15}/> Retry answer</button></div>}</div>}</div></article>)}{loading&&<div className="thinking" role="status"><RefreshCw size={17} className="spin"/> {messages.at(-1)?.modelName || selected.name} is responding…{generationPart>1?` (part ${generationPart})`:''}</div>}</div>}
           </main>
           <div className="composer-wrap"><div className="composer">
               {stagedContext.length>0 && <div className="staged-context">
@@ -493,7 +518,7 @@ export default function HomePage() {
                 {stagedContext.map(c=><div className="context-row" key={c.title}><details><summary>{c.title} · {c.text.length.toLocaleString()} characters</summary><pre>{c.text}</pre></details><button type="button" className="icon-button" aria-label={'Remove '+c.title} disabled={loading} onClick={()=>setStagedContext(old=>old.filter(item=>item.title!==c.title))}><X size={15}/></button></div>)}
                 <p>Review the reference data. It is sent to {providerLabel(selected)} only when you send.</p>
               </div>}
-              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label></div>}<textarea ref={inputRef} aria-label="Message Megan" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();handleSend()}}} rows={2} placeholder="Ask Megan anything…" maxLength={30000}/><MacroSkillMatches task={input} enabled={workspaceMode==='owner'}/><div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
+              {selected.provider==='openrouter'&&<div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs">{selected.id===FREE_ROUTER&&<label className="flex items-center gap-2"><span>Routing</span><select className="rounded border p-1 bg-transparent" aria-label="Routing mode" value={routing} disabled={loading} onChange={e=>setRouting(e.target.value as RoutingMode)}><option value="selected">Free auto router</option><option value="reasoning">Reasoning-capable</option></select></label>}<label className="flex items-center gap-2"><input type="checkbox" checked={allowFallback} disabled={loading} onChange={e=>setAllowFallback(e.target.checked)}/>Allow one free fallback</label>{workspaceMode==='byok'&&<label className="flex items-center gap-2" title="Up to four free requests per answer; uses your free quota. Stop at any time."><input type="checkbox" checked={autoContinue} disabled={loading} onChange={e=>setAutoContinue(e.target.checked)}/>Auto-continue (up to 4 free parts)</label>}</div>}<textarea ref={inputRef} aria-label="Message Megan" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();handleSend()}}} rows={2} placeholder="Ask Megan anything…" maxLength={30000}/>{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span>{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Model access and quotas vary.</p></div>
         </>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>

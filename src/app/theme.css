@@ -117,3 +117,4 @@ body button,body input,body textarea,body select{font-family:inherit}
 .megan-shell .response-recovery p{margin:5px 0 0;line-height:1.6;overflow-wrap:anywhere}
 .megan-shell .response-recovery-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
 .megan-shell .response-recovery-actions .primary-button,.megan-shell .response-recovery-actions .secondary-button{font-size:11px;padding:8px 12px}
+.panel-loading{font-size:12px;color:var(--muted);padding:12px}

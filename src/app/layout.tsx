@@ -10,6 +10,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark">
+      <head><link rel="preload" href="/megan-template/i7dPIFZifjKcF5UAWdDRYEF8RQ.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/></head>
       <body className="antialiased min-h-screen">
         {children}
       </body>

@@ -186,3 +186,10 @@
 .megan-template .fallback-poster{object-fit:cover;animation:megan-poster-drift 12s ease-in-out infinite alternate}
 @keyframes megan-poster-drift{from{transform:scale(1)}to{transform:scale(1.025)}}
 .megan-template .visual:has(.fallback-poster)::after{background:transparent}
+
+.megan-template .visual[data-active="false"] .fallback-poster{animation-play-state:paused}
+
+/* Keep the heading laid out and readable immediately; animate a short overlay, not the copy. */
+.megan-template .scramble{position:relative;display:inline-block}
+.megan-template .scramble[data-scramble-effect]{color:transparent}
+.megan-template .scramble[data-scramble-effect]::after{content:attr(data-scramble-effect);position:absolute;inset:0;color:#fff;white-space:pre;pointer-events:none}

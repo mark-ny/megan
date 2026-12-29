@@ -33,8 +33,8 @@ export class ChatError extends Error {
 export const MAX_REQUEST_BYTES = 160_000;
 export const MAX_RESPONSE_BYTES = 1_500_000;
 export const MAX_REPLY_CHARS = 60_000;
-// Keep a 60-second margin beneath the 300-second Fluid function limit.
-export const MAX_DURATION_MS = 240_000;
+// Keep a margin beneath the 300-second Fluid function limit for cleanup.
+export const MAX_DURATION_MS = 280_000;
 export const CHAT_HEARTBEAT_MS = 15_000;
 export const FREE_ROUTER = 'openrouter/free';
 

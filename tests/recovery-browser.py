@@ -31,6 +31,7 @@ with sync_playwright() as p:
         page.get_by_role('button',name='Connect API key',exact=True).click()
         page.get_by_label('OpenRouter',exact=True).fill(KEY)
         page.get_by_role('button',name='Apply connections').click()
+        page.get_by_role('checkbox',name='Auto-continue (up to 4 free parts)').uncheck()
         def send(prompt):
             page.get_by_role('textbox',name='Message Megan').fill(prompt)
             page.get_by_role('button',name='Send message').click()
@@ -38,6 +39,7 @@ with sync_playwright() as p:
         page.get_by_text('Incomplete response',exact=True).wait_for()
         assert len(calls)==1
         assert page.get_by_role('button',name='Copy partial answer').is_visible()
+        page.locator('.message.assistant pre code').wait_for()
         assert page.locator('.message.assistant pre code').count()==1
         assert 'class="fixture"' in page.locator('.message.assistant pre code').inner_text()
         assert page.locator('.message.assistant.message-error').count()==0

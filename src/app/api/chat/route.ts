@@ -82,7 +82,7 @@ export async function POST(req: Request) {
   const deadline = AbortSignal.timeout(MAX_DURATION_MS);
   const signal = AbortSignal.any([req.signal, abort.signal, deadline]);
   const failure = (error:unknown) => deadline.aborted && !req.signal.aborted && !abort.signal.aborted
-    ? new ChatError(504, 'Generation reached the four-minute limit. You can continue or retry the answer.')
+    ? new ChatError(504, 'Generation reached the hosting time limit. You can continue or retry the answer.')
     : publicError(error);
   const elapsed = () => Math.round((Date.now() - started) / 10) / 100;
   const complete = async (emit: (event: ChatEvent) => void) => {

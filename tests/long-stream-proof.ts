@@ -9,7 +9,7 @@ import {MAX_DURATION_MS,readChatEvents,type ChatEvent} from '../src/lib/intellig
 
 test('an active response survives the old 55s deadline, emits keepalives and completes', {timeout:90_000}, async()=>{
   assert.equal(maxDuration,300);
-  assert.equal(MAX_DURATION_MS,240_000);
+  assert.equal(MAX_DURATION_MS,280_000);
   const original=globalThis.fetch;
   const originalPassword=process.env.MEGAN_WORKSPACE_PASSWORD;
   let calls=0,providerSignal:AbortSignal|undefined;

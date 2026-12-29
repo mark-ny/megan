@@ -7,26 +7,45 @@ import BrandIcon from './BrandIcon';
 
 type Scene = 'hero' | 'cine' | 'metrics' | 'tech' | 'footer';
 const initialScenes: Record<Scene, number> = {hero: .2, cine: 1.6, metrics: 2.2, tech: 3, footer: 4};
-const sources: Record<Scene,string> = {
- hero: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_083515_290e5a10-0b95-41af-a5e2-32b6389baa4d.mp4',
- cine: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_092455_089c54f8-3b03-4966-9df1-e9746063d0ef.mp4',
- metrics: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_095810_ecea3dd2-fc5e-4e41-8696-4219290b6589.mp4',
- tech: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_095750_32a52ce0-2005-45c9-9093-41f03fde9530.mp4',
- footer: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260622_080203_fd7f4f85-3a86-4837-8192-85e7bfe68e75.mp4',
+// Direct transcodes of the five original, verified silent template clips.
+// Same frame count, timing and composition; smaller files served from Megan.
+const sources:Record<Scene,string>={
+ hero:'/megan-template/optimized/v1/hero.mp4',
+ cine:'/megan-template/optimized/v1/cine.mp4',
+ metrics:'/megan-template/optimized/v1/metrics.mp4',
+ tech:'/megan-template/optimized/v1/tech.mp4',
+ footer:'/megan-template/optimized/v1/footer.mp4',
 };
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+~|}{[]:;?><';
 
 /** Silent original procedural visualization; not a stock or copied movie. */
 function Visual({scene, paused, scrub}: {scene: Scene; paused:boolean; scrub: React.MutableRefObject<number>}) {
+  const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [loaded,setLoaded]=useState(false);
   const [failed,setFailed]=useState(false);
+  const [posterFailed,setPosterFailed]=useState(false);
+  const [visible,setVisible]=useState(false);
+  const [pageVisible,setPageVisible]=useState(true);
+  const [started,setStarted]=useState(false);
+  const [mobile,setMobile]=useState(false);
+  const active=visible&&pageVisible&&!paused;
+  useEffect(()=>{
+    const host=container.current;if(!host)return;
+    setMobile(window.matchMedia('(max-width: 767px)').matches);
+    const observer=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting&&entry.intersectionRatio>.015),{threshold:[0,.015]});
+    observer.observe(host);
+    const visibility=()=>setPageVisible(!document.hidden);
+    visibility();document.addEventListener('visibilitychange',visibility);
+    return()=>{observer.disconnect();document.removeEventListener('visibilitychange',visibility)};
+  },[]);
+  useEffect(()=>{if(active)setStarted(true)},[active]);
   useEffect(()=>{
     const v=video.current;if(!v)return;
-    if(paused||scene==='hero') v.pause();
-    else if(loaded) void v.play().catch(()=>{setLoaded(false);setFailed(true)});
-    if(paused||scene!=='hero')return;
+    if(!active||scene==='hero') v.pause();
+    else void v.play().catch(()=>{/* an offscreen pause may interrupt play; actual media errors use onError */});
+    if(!active||scene!=='hero')return;
     let raf=0;
     const frame=()=>{
       if(Number.isFinite(v.duration)&&v.duration>0&&!v.seeking){
@@ -37,11 +56,11 @@ function Visual({scene, paused, scrub}: {scene: Scene; paused:boolean; scrub: Re
     };
     raf=requestAnimationFrame(frame);
     return()=>cancelAnimationFrame(raf);
-  },[scene,paused,loaded,scrub]);
+  },[scene,active,loaded,scrub,started]);
   useEffect(() => {
     const element = canvas.current, context = element?.getContext('2d');
-    if (!element || !context || loaded) return;
-    let width=0,height=0,animation=0,visible=true;
+    if (!element || !context || loaded || !posterFailed || !visible) return;
+    let width=0,height=0,animation=0;
     const resize = () => {
       const r=element.getBoundingClientRect(), d=Math.min(window.devicePixelRatio||1,1.5);
       width=element.width=Math.round(r.width*d);height=element.height=Math.round(r.height*d);
@@ -101,15 +120,14 @@ function Visual({scene, paused, scrub}: {scene: Scene; paused:boolean; scrub: Re
       }
       context!.globalCompositeOperation='source-over';
     }
-    function frame(now:number){if(visible)draw(now);if(!paused)animation=requestAnimationFrame(frame)}
-    const observer=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting; if(visible&&paused)draw(performance.now())});
-    observer.observe(element);
-    const ro=new ResizeObserver(resize);ro.observe(element);resize();if(!paused)animation=requestAnimationFrame(frame);
-    return()=>{cancelAnimationFrame(animation);observer.disconnect();ro.disconnect()};
-  },[scene,paused,scrub,loaded]);
-  return <div className="visual" data-scene={scene} aria-hidden="true"><canvas ref={canvas} style={{visibility:loaded?'hidden':'visible'}}/>
-    {!loaded&&<img className="vid fallback-poster" alt="" src={`/megan-template/${scene}.jpg`} onError={e=>{e.currentTarget.style.display='none'}}/>}
-    {!failed&&<video ref={video} className="vid source-video" muted playsInline autoPlay={scene!=='hero'&&!paused} loop={scene!=='hero'} preload={scene==='hero'?'auto':'metadata'} src={sources[scene]} style={{opacity:loaded?1:0}} onLoadedData={()=>setLoaded(true)} onError={()=>{setLoaded(false);setFailed(true)}}/>}
+    function frame(now:number){draw(now);if(active)animation=requestAnimationFrame(frame)}
+    const ro=new ResizeObserver(resize);ro.observe(element);resize();if(active)animation=requestAnimationFrame(frame);
+    return()=>{cancelAnimationFrame(animation);ro.disconnect()};
+  },[scene,paused,scrub,loaded,posterFailed,visible,active]);
+  return <div ref={container} className="visual" data-scene={scene} data-active={active} aria-hidden="true">
+    {posterFailed&&!loaded&&<canvas ref={canvas}/>}
+    {!loaded&&!posterFailed&&<img className="vid fallback-poster" alt="" src={`/megan-template/${scene}.jpg`} loading={scene==='hero'?'eager':'lazy'} fetchPriority={scene==='hero'?'high':'low'} decoding="async" onError={()=>setPosterFailed(true)}/>}
+    {started&&!failed&&<video ref={video} className="vid source-video" muted playsInline loop={scene!=='hero'} preload="auto" src={scene==='hero'&&mobile?'/megan-template/optimized/v1/hero-mobile.mp4':sources[scene]} style={{opacity:loaded?1:0}} onLoadedData={()=>setLoaded(true)} onError={()=>{setLoaded(false);setFailed(true)}}/>}
   </div>;
 }
 
@@ -133,19 +151,18 @@ export default function MeganTemplateLanding(){
     const nav=el.querySelector('nav'),hc=el.querySelector('.hero-content'),cine=el.querySelector('#cine'),ct=el.querySelector<HTMLElement>('.cine-t');
     const reveal=()=>{nav?.classList.add('on');hc?.classList.add('on')};
     function scramble(target:HTMLElement,word:string,delay:number){
-      target.textContent='\u00a0';
       schedule(()=>{
         let p=0;
         const iv=setInterval(()=>{
-          p+=.5;const r=Math.floor(p);
-          target.textContent=Array.from(word,(c,i)=>c===' '?' ':i<r?c:i<r+3?random():' ').join('');
-          if(r>=word.length){clearInterval(iv);intervals.delete(iv);target.textContent=word}
-        },25);intervals.add(iv)
-      },delay);
-      cleanups.push(()=>{target.textContent=word});
+          p+=1.5;const r=Math.floor(p);
+          target.dataset.scrambleEffect=Array.from(word,(c,i)=>c===' '?' ':i<r?c:i<r+3?random():' ').join('');
+          if(r>=word.length){clearInterval(iv);intervals.delete(iv);delete target.dataset.scrambleEffect;}
+        },20);intervals.add(iv)
+      },Math.min(180,delay*.15));
+      cleanups.push(()=>{delete target.dataset.scrambleEffect;});
     }
     if(paused){reveal();el.querySelectorAll('.rv,.layers').forEach(n=>n.classList.add('in'));return}
-    schedule(()=>{reveal();el.querySelectorAll<HTMLElement>('[data-sc]').forEach(n=>scramble(n,n.textContent||'',Number(n.dataset.sc)))},800);
+    reveal();el.querySelectorAll<HTMLElement>('[data-sc]').forEach(n=>scramble(n,n.textContent||'',Number(n.dataset.sc)));
     el.querySelectorAll<HTMLElement>('[data-t]').forEach(n=>{
       const target=n.querySelector<HTMLElement>('span')||n,word=n.dataset.t||'';
       let iv:ReturnType<typeof setInterval>|undefined;
@@ -160,12 +177,15 @@ export default function MeganTemplateLanding(){
     const move=(x:number)=>{if(lastX!==null)scrub.current=Math.max(0,Math.min(12,scrub.current+(x-lastX)/window.innerWidth*9.6));lastX=x};
     const mouse=(e:MouseEvent)=>move(e.clientX),touch=(e:TouchEvent)=>{if(e.touches[0])move(e.touches[0].clientX)},end=()=>{lastX=null};
     window.addEventListener('mousemove',mouse);window.addEventListener('touchmove',touch,{passive:true});window.addEventListener('touchend',end);
-    let af=0,cur=0,vel=0;
+    let af=0,cur=0,vel=0,cineVisible=false;
     function progress(){if(!cine)return 0;const r=cine.getBoundingClientRect(),h=window.innerHeight;return Math.min(1,Math.max(0,(h-r.top)/(h+r.height)))}
     cur=progress();
-    function frame(){const a=(15*(progress()-cur)-32*vel)/1.8;vel+=a/60;cur+=vel/60;if(ct){ct.style.transform=`rotateX(24deg) translateY(${60-180*cur}px) translateZ(15px)`;ct.style.opacity=String(Math.min(1,Math.max(0,(cur-.3)/.2)))}af=requestAnimationFrame(frame)}
-    af=requestAnimationFrame(frame);
-    return()=>{timers.forEach(clearTimeout);intervals.forEach(clearInterval);cleanups.forEach(fn=>fn());io.disconnect();cancelAnimationFrame(af);window.removeEventListener('mousemove',mouse);window.removeEventListener('touchmove',touch);window.removeEventListener('touchend',end)};
+    function frame(){const a=(15*(progress()-cur)-32*vel)/1.8;vel+=a/60;cur+=vel/60;if(ct){ct.style.transform=`rotateX(24deg) translateY(${60-180*cur}px) translateZ(15px)`;ct.style.opacity=String(Math.min(1,Math.max(0,(cur-.3)/.2)))}af=cineVisible&&!document.hidden?requestAnimationFrame(frame):0}
+    const animateCine=()=>{if(cineVisible&&!document.hidden&&!af){cur=progress();af=requestAnimationFrame(frame)}else if((!cineVisible||document.hidden)&&af){cancelAnimationFrame(af);af=0}};
+    const cineObserver=new IntersectionObserver(([entry])=>{cineVisible=entry.isIntersecting;animateCine()});
+    if(cine)cineObserver.observe(cine);
+    document.addEventListener('visibilitychange',animateCine);
+    return()=>{timers.forEach(clearTimeout);intervals.forEach(clearInterval);cleanups.forEach(fn=>fn());io.disconnect();cineObserver.disconnect();document.removeEventListener('visibilitychange',animateCine);cancelAnimationFrame(af);window.removeEventListener('mousemove',mouse);window.removeEventListener('touchmove',touch);window.removeEventListener('touchend',end)};
   },[paused]);
   const jump=(id:string,close:()=>void)=>{root.current?.querySelector(id)?.scrollIntoView({behavior:paused?'auto':'smooth'});close()};
   const menu=(mobile:boolean,open:boolean,setOpen:(v:boolean)=>void)=> <>
@@ -176,7 +196,7 @@ export default function MeganTemplateLanding(){
     </div>
   </>;
   return <div className="megan-template" ref={root} data-motion={paused?'paused':'active'}>
-    <nav aria-label="Main navigation">
+    <nav className="on" aria-label="Main navigation">
       <div className="grp desk" style={{display:'flex',flex:'none'}}>{menu(false,deskOpen,setDeskOpen)}</div>
       <a className="dl desk" href="/workspace" data-t="Workspace" aria-label="Open Workspace"><ArrowUpRight size={17}/><span>Workspace</span></a>
       <div className={`mnav mob ${mobileOpen?'menu-open':''}`}>
@@ -189,7 +209,7 @@ export default function MeganTemplateLanding(){
         <Visual scene="hero" paused={paused} scrub={scrub}/>
         <div className="dots"/><div className="mark" aria-hidden="true">INTELLIGENCE</div>
         <button className="motion-control" onClick={()=>setPaused(p=>!p)} aria-pressed={paused}>{paused?'Resume motion':'Pause motion'}</button>
-        <div className="hero-content"><div className="spacer"/><div className="bottom">
+        <div className="hero-content on"><div className="spacer"/><div className="bottom">
           <div className="col"><h1 className="big"><span className="scramble" data-sc="200">Think</span><br/><span className="scramble" data-sc="500">And Build</span></h1>
           <p className="hero-p">Built at the intersection of human curiosity and artificial intelligence. Megan brings conversations, model choices, knowledge, and creative workflows into a single adaptable workspace.</p></div>
           <h1 className="big r"><span className="scramble" data-sc="700">One</span><br/><span className="scramble" data-sc="1000">Workspace</span></h1>
