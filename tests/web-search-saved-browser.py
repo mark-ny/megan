@@ -25,8 +25,8 @@ def setup(page):
    return r.fulfill(json={'conversation':{'id':cid,'title':d['title'],'modelId':d['modelId'],'messageCount':len(d['messages']),'revision':row['revision'],'updatedAt':'2026-12-29T00:00:00.000Z'}})
   if u.path=='/api/web/search':
    d=req.post_data_json;searches.append(d)
-   assert d=={'query':'open website tenders in Zambia','accountId':USER},d
-   return r.fulfill(json={'query':d['query'],'checkedAt':'2026-12-29T00:00:00.000Z','sources':[{'id':1,'title':'Public procurement fixture','url':'https://example.org/public-procurement','excerpt':'Synthetic procurement test result.'}]})
+   assert d=={'query':['top liked cars','open website tenders in Zambia'][len(searches)-1],'accountId':USER},d
+   return r.fulfill(json={'query':d['query'],'checkedAt':'2026-12-29T00:00:00.000Z','sources':[{'id':1,'title':'Public car ranking fixture','url':'https://example.org/public-car-rankings','excerpt':'Synthetic car-ranking test result.'}]})
   if u.path=='/api/chat':
    d=req.post_data_json;chats.append(d)
    assert KEY not in json.dumps(d) and d['accountId']==USER
@@ -51,12 +51,19 @@ with sync_playwright() as p:
  assert m.locator('#tavily-key').input_value()==''
  assert m.locator('label[for=tavily-key]').get_by_text('Saved in your account').count()==1
  m.get_by_role('button',name='Close connections').click()
- m.get_by_role('textbox',name='Message Megan').fill('Search for open website tenders in Zambia')
+ m.get_by_role('textbox',name='Message Megan').fill('search for me top liked cars')
  assert not searches
  m.get_by_role('button',name='Send message').click()
  m.get_by_text('Public answer [S1].',exact=False).wait_for()
- m.get_by_text('Synced to your account',exact=True).wait_for(timeout=30000)
+ m.get_by_text('Synced to your account',exact=True).wait_for(state='attached',timeout=30000)
  assert len(searches)==1 and len(chats)==1
+ # Preserve the existing procurement route, and verify ordinary chat Send as a second turn.
+ m.get_by_role('textbox',name='Message Megan').fill('Search for open website tenders in Zambia')
+ assert len(searches)==1
+ m.get_by_role('button',name='Send message').click()
+ m.get_by_text('Public answer [S1].',exact=False).last.wait_for()
+ m.wait_for_function("document.querySelectorAll('.message.assistant').length === 2 && !document.querySelector('.thinking')",timeout=30000)
+ assert len(searches)==2 and len(chats)==2
  assert KEY not in m.evaluate('JSON.stringify(sessionStorage)+JSON.stringify(localStorage)')
  assert any(row.get('messages',[{}])[0].get('context',[{}])[0].get('kind')=='web' for row in records.values())
  print('PASS: opted-in signed-in connection saved once; second-device key is not returned, automatic fresh search sends only query/account ID, immutable context saved privately, no typing call',flush=True)

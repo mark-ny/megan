@@ -20,3 +20,17 @@ test('public procurement discovery and deadline requests trigger automatically w
  for(const p of ['Find the bug in this file','Find tenders in this spreadsheet','Find open tenders in my database','Do not search the web for open tenders','Don’t use web search for current news','Explain the history of tenders','Create a web search feature','Write a hypothetical tender proposal with current deadlines','List project tasks']) assert.equal(wantsAutoSearch(p),false,p);
  for(const p of ['Search for open website tenders for my client','Find open tenders in Zambia and email john@example.com','Search for tenders with API key abcdef']) assert.equal(publicQuery(p),undefined,p);
 });
+
+
+test('natural explicit search commands work without special category or a web toggle',()=>{
+ for(const [prompt,query] of [
+   ['search for me top liked cars','top liked cars'],
+   ['Search for top liked cars','top liked cars'],
+   ['Please search for me the most popular cars','the most popular cars'],
+   ['Could you search for me trending motion graphics techniques?','trending motion graphics techniques'],
+   ['Search best laptop processors','best laptop processors'],
+   ['Search online for car reviews','car reviews']
+ ]){assert.equal(wantsAutoSearch(prompt),true,prompt);assert.equal(publicQuery(prompt),query,prompt);}
+ for(const prompt of ['Search for the bug in this file','Search for events in my database','Search for songs in my project','Do not search the web for top cars','Build a web search feature'])assert.equal(wantsAutoSearch(prompt),false,prompt);
+ for(const prompt of ['Search for me my account details','Search for john@example.com','Search for me private customer data','Search for API key abcdef'])assert.equal(publicQuery(prompt),undefined,prompt);
+});
