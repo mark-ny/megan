@@ -34,7 +34,7 @@ with sync_playwright() as p:
         page.get_by_role('button',name='Cancel').click()
         page.get_by_role('button',name='Connect API key',exact=True).click()
         check(page.get_by_role('heading',name='Connect your models'),'connections')
-        assert page.locator('.key-modal input[type=checkbox]').evaluate('n=>n.getBoundingClientRect().width')<=20
+        assert page.locator('.key-modal input[type=checkbox]').evaluate_all('ns=>ns.every(n=>n.getBoundingClientRect().width<=20)')
         page.get_by_role('button',name='Close',exact=True).click()
         if width in [1440,390]:page.screenshot(path=f'/tmp/megan-theme-chat-{width}.png')
         for label in ['Compare models','Model library','Knowledge','Artifacts','Agents']:

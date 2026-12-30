@@ -8,9 +8,11 @@ export const MAX_ACTIVE_CONVERSATIONS=200;
 export const MAX_CONVERSATION_RECORDS=5000;
 export const MAX_ACCOUNT_HISTORY_BYTES=50_000_000;
 export const MAX_REVISION=2_147_483_646;
+export type RecoveryCheckpoint={blocked:string[];used:string[];previous?:string;smart:boolean};
+export type ArtifactVersion={source:string;createdAt:number};
 export type SavedMessage={
  id:string;role:'user'|'assistant';content:string;provider?:'openrouter'|'google';
- modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];
+ modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[];
 };
 export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[]};
 export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
@@ -23,7 +25,7 @@ const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&
 const string=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=max;
 const bad=()=>new ChatError(400,'Invalid conversation snapshot. No history was overwritten.');
 const fields=(x:Record<string,unknown>,allowed:readonly string[])=>Object.keys(x).every(k=>allowed.includes(k));
-const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification'] as const;
+const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification','checkpoint','taskSystem','artifactVersions'] as const;
 const allowedSnapshot=['title','modelId','systemPrompt','messages'] as const;
 /** Reject transport credentials and arbitrary nested data; retain the exact user-visible conversation. */
 export function normalizeSnapshot(x:unknown):ConversationSnapshot{
@@ -42,14 +44,27 @@ export function normalizeSnapshot(x:unknown):ConversationSnapshot{
   }
   let clarification:ClarificationRound[]|undefined;
   if(m.clarification!==undefined){if(m.role!=='assistant')throw bad();try{clarification=parseRounds(m.clarification,true);}catch{throw bad();}}
+  let checkpoint:RecoveryCheckpoint|undefined;
+  if(m.checkpoint!==undefined){
+   const c=m.checkpoint;
+   if(m.role!=='assistant'||!object(c)||!fields(c,['blocked','used','previous','smart'])||!Array.isArray(c.blocked)||!Array.isArray(c.used)||c.blocked.length>256||c.used.length>256||!c.blocked.every(model)||!c.used.every(model)||typeof c.smart!=='boolean'||c.previous!==undefined&&!model(c.previous))throw bad();
+   checkpoint={blocked:c.blocked,used:c.used,smart:c.smart,...(c.previous?{previous:c.previous as string}:{})};
+  }
+  const taskSystem=m.taskSystem;
+  if(taskSystem!==undefined&&(m.role!=='user'||!string(taskSystem,50_000)))throw bad();
+  let artifactVersions:ArtifactVersion[]|undefined;
+  if(m.artifactVersions!==undefined){
+   if(m.role!=='assistant'||!Array.isArray(m.artifactVersions)||m.artifactVersions.length>12)throw bad();
+   artifactVersions=m.artifactVersions.map(v=>{if(!object(v)||!fields(v,['source','createdAt'])||!string(v.source,100_000)||new TextEncoder().encode(v.source).length>100_000||typeof v.createdAt!=='number'||!Number.isSafeInteger(v.createdAt)||v.createdAt<0)throw bad();return {source:v.source,createdAt:v.createdAt};});
+  }
   ids.add(m.id);
   return {id:m.id,role:m.role,content:m.content,
    ...(m.provider===undefined?{}:{provider:m.provider}),...(m.modelId===undefined?{}:{modelId:m.modelId}),...(m.modelName===undefined?{}:{modelName:m.modelName}),
-   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{})} as SavedMessage;
+   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{}),...(checkpoint?{checkpoint}:{}),...(taskSystem!==undefined?{taskSystem}:{}),...(artifactVersions?{artifactVersions}:{})} as SavedMessage;
  });
  const snapshot={title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages};
  // Reject recognizable provider credentials pasted inadvertently, do not silently redact or truncate.
- if([snapshot.title,snapshot.modelId,snapshot.systemPrompt,...messages.flatMap(m=>[m.content,m.modelId??'',m.modelName??'',m.interruption??'',...(m.context??[]).flatMap(c=>[c.title,c.text])])].some(s=>probableSecret.test(s)))throw new ChatError(400,'A possible provider key was found in this conversation. Remove the key before saving; existing cloud history was preserved.');
+ if([snapshot.title,snapshot.modelId,snapshot.systemPrompt,...messages.flatMap(m=>[m.content,m.modelId??'',m.modelName??'',m.interruption??'',m.taskSystem??'',...(m.artifactVersions??[]).map(v=>v.source),...(m.context??[]).flatMap(c=>[c.title,c.text])])].some(s=>probableSecret.test(s)))throw new ChatError(400,'A possible provider key was found in this conversation. Remove the key before saving; existing cloud history was preserved.');
  if(snapshotBytes(snapshot)>MAX_CONVERSATION_BYTES)throw new ChatError(413,'Conversation exceeds the 1.5 MB cloud history limit. Export or start a new conversation; nothing was overwritten.');
  return snapshot;
 }

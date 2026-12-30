@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import DurableAgentsPanel from './DurableAgentsPanel';
 import { Bot, CheckCircle2, Circle, Code2, Download, Loader2, Megaphone, Palette, Play, Search, ShieldCheck, StopCircle, Workflow, XCircle } from 'lucide-react';
 import {
   cancel, decideApproval, dependencyContext, dispatch, LIMITS, localArtifact, makePlan, resolve, restoreSession, start,
@@ -49,7 +50,10 @@ function TaskCard({task,job,onDecision}:{task:AgentTask;job:Job;onDecision:(id:s
   );
 }
 
-export default function AgentsPanel({sessionPersistence=true,accountId}:{sessionPersistence?:boolean;accountId?:string}={}){
+export default function AgentsPanel(props:{sessionPersistence?:boolean;accountId?:string;storedModelKey?:boolean}={}){
+ return props.accountId?<DurableAgentsPanel key={props.accountId} accountId={props.accountId} storedModelKey={props.storedModelKey}/>:<SessionAgentsPanel {...props}/>;
+}
+function SessionAgentsPanel({sessionPersistence=true,accountId}:{sessionPersistence?:boolean;accountId?:string}={}){
   const [goal,setGoal]=useState(''),[context,setContext]=useState(''),[mode,setMode]=useState<RunMode>('local');
   const [gate,setGate]=useState(false),[apiKey,setApiKey]=useState('');
   const [job,setJob]=useState<Job|null>(null),[notice,setNotice]=useState('');

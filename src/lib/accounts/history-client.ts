@@ -1,7 +1,8 @@
+import type {ArtifactVersion,RecoveryCheckpoint} from '../conversations/format';
 import type {ChatContext} from '../intelligence/task-context';
 import type {ClarificationRound} from '../intelligence/clarification';
 export type HistoryMessage={
- id:string;role:'user'|'assistant';content:string;provider?:string;modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[]
+ id:string;role:'user'|'assistant';content:string;provider?:string;modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[]
 };
 export type HistorySummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
 export type HistorySnapshot={id:string;title:string;modelId:string;systemPrompt:string;messages:HistoryMessage[]};

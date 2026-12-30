@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,useState,useMemo} from 'react';
 import BrandIcon from '@/components/BrandIcon';
+import MediaLibrary from '@/components/MediaLibrary';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
 
@@ -35,6 +36,7 @@ export default function ImageStudio(){
  const [url,setUrl]=useState('');
  const [extension,setExtension]=useState('png');
  const [receipt,setReceipt]=useState('');
+ const [receiptMetadata,setReceiptMetadata]=useState<{id:string;model:string;description:string}|undefined>(undefined);
  const requestRef=useRef<AbortController|null>(null);
  const objectRef=useRef('');
  const locked=useRef(false);
@@ -87,7 +89,8 @@ export default function ImageStudio(){
    objectRef.current=URL.createObjectURL(blob);setUrl(objectRef.current);
    setExtension(mime.split('/')[1]==='jpeg'?'jpg':mime.split('/')[1]);
    const actual=response.headers.get('X-Megan-Actual-Cost-USD');
-   setReceipt(provider==='cloudflare'?'Cloudflare • FLUX.1-schnell · Check your daily allowance':actual!==null?'Provider-reported cost: $'+actual:'Quoted estimate: $'+quote!.estimatedUsd.toFixed(4)+' · Check provider activity');
+   const description=provider==='cloudflare'?'Cloudflare • FLUX.1-schnell · Check your daily allowance':actual!==null?'Provider-reported cost: $'+actual:'Quoted estimate: $'+quote!.estimatedUsd.toFixed(4)+' · Check provider activity';
+   setReceipt(description);setReceiptMetadata({id:'img-'+crypto.randomUUID(),model:provider==='cloudflare'?'Cloudflare / FLUX.1-schnell':modelId,description});
   }catch(e){if(mounted.current)setError(e instanceof Error?e.message+' No automatic retry.':'Generation unavailable. Check provider activity.')}
   finally{locked.current=false;requestRef.current=null;if(mounted.current){setBusy(null);setApproved(false);setQuote(null);setCfQuota(false)}}
  }
@@ -142,6 +145,7 @@ export default function ImageStudio(){
       {url?<>{/* Object URLs are local session previews, not remote uploads. */}<img src={url} decoding="async" alt="Generated image preview"/></>:<div className={styles.placeholder}><svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" width="94" height="94" rx="4" fill="none" stroke="currentColor"/><circle cx="69" cy="28" r="10" fill="none" stroke="currentColor"/><path d="M4 78 34 38 54 65 75 48 96 75" stroke="currentColor" fill="none"/></svg><p>{busy==='generate'?'Your image is rendering…':'A blank canvas. An open possibility.'}</p><span>{busy==='generate'?'Do not resubmit while the request runs.':'Your generated image will appear here.'}</span></div>}
      </div>
      <div className={styles.previewFoot}>{url?<><span>{receipt}</span><a download={'megan-image.'+extension} href={url}>Download ↓</a></>:<span>Private session · PNG/JPEG/WebP · Up to 4 MB</span>}</div>
+     {account?.user&&<MediaLibrary key={account.user.id} accountId={account.user.id} kind="image" image={url?receiptMetadata:undefined} disabled={Boolean(busy)}/>}
     </section>
    </div>
    <footer className={styles.footer}>MEGAN. / IMAGE STUDIO <span>CREATE WITH INTENT.</span></footer>

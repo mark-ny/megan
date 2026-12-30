@@ -1,0 +1,14 @@
+import {sameOrigin} from '../accounts/origin';
+import {readBounded,ChatError} from '../intelligence/protocol';
+import {validSearchKey,type WebEvidence} from '../web-search/sources';
+import {executeResearch,validateToolCall} from './bus';
+type Deps={workspaceIsPrivate:()=>boolean;workspaceAuthorized:(req:Request)=>Promise<boolean>;getKey:(id:string)=>Promise<string|undefined>;search:(key:string,query:string,signal:AbortSignal)=>Promise<WebEvidence>};
+const headers={'Cache-Control':'private, no-store','Vary':'Origin, Cookie','X-Content-Type-Options':'nosniff'};
+export function createResearchHandler(d:Deps){return async function POST(req:Request){
+ const fail=(error:string,status:number)=>Response.json({error},{status,headers});if(!sameOrigin(req,true))return fail('Cross-origin request rejected.',403);if(d.workspaceIsPrivate()&&!await d.workspaceAuthorized(req))return fail('Private workspace sign-in required.',401);if(!req.headers.get('content-type')?.startsWith('application/json'))return fail('Expected JSON.',415);
+ let body:any,call;try{body=JSON.parse(await readBounded(req.body,6000));if(!body||Object.keys(body).some(k=>!['accountId','queries','creditBudget','consent'].includes(k))||body.consent!==true||typeof body.accountId!=='string'||!body.accountId||body.accountId.length>100||!Number.isInteger(body.creditBudget)||body.creditBudget<1||body.creditBudget>3)throw Error();call=validateToolCall({name:'research.search',input:{queries:body.queries}},{localRead:false,publicSearch:true,maxQueries:body.creditBudget});}catch{return fail('Select 1–3 distinct public queries, a matching credit budget, and explicitly consent to Tavily.',400);}
+ let key:string|undefined;try{key=await d.getKey(body.accountId);}catch(e){return fail(e instanceof ChatError?e.message:'Private key unavailable.',e instanceof ChatError?e.status:503);}if(!validSearchKey(key))return fail('Save a Tavily free-plan key in Connections first.',401);
+ const cancel=new AbortController();const signal=AbortSignal.any([req.signal,cancel.signal,AbortSignal.timeout(60_000)]);const encoder=new TextEncoder();const secret=key;
+ const stream=new ReadableStream<Uint8Array>({start(controller){void(async()=>{try{for await(const event of executeResearch(call,{localRead:false,publicSearch:true,maxQueries:body.creditBudget},async(q,s)=>{try{return await d.search(secret,q,AbortSignal.any([s,AbortSignal.timeout(18_000)]));}catch(e){throw new Error(e instanceof ChatError?e.message:'Search temporarily unavailable.');}},signal)){if(!cancel.signal.aborted&&!req.signal.aborted)controller.enqueue(encoder.encode(JSON.stringify(event)+'\n'));}}catch{if(!cancel.signal.aborted)controller.enqueue(encoder.encode(JSON.stringify({kind:'error',index:0,message:'Research stopped.'})+'\n'));}finally{try{controller.close();}catch{}}})();},cancel(){cancel.abort();}});
+ return new Response(stream,{headers:{...headers,'Content-Type':'application/x-ndjson'}});
+};}

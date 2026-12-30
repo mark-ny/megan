@@ -5,11 +5,12 @@ import { ARTIFACT_LIMIT_BYTES, buildArtifactPreview, createArtifactDownload, typ
 import { completeCSS, CSS_SAMPLE, type ChatArtifact } from '@/lib/execution/chat-artifact';
 import styles from './ChatArtifactPanel.module.css';
 
-export default function ChatArtifactPanel({ value, onClose }: {value:ChatArtifact;onClose:()=>void}){
-  const [source,setSource]=useState(value.artifact.source);
-  const [renderedSource,setRenderedSource]=useState(value.artifact.source);
+export default function ChatArtifactPanel({ value, onClose,versions=[],onSaveVersion }: {value:ChatArtifact;onClose:()=>void;versions?:{source:string;createdAt:number}[];onSaveVersion?:(source:string)=>void}){
+  const [source,setSource]=useState(versions.at(-1)?.source??value.artifact.source);
+  const [renderedSource,setRenderedSource]=useState(versions.at(-1)?.source??value.artifact.source);
   const [mode,setMode]=useState<'preview'|'code'>('preview');
   const [viewport,setViewport]=useState<'desktop'|'phone'>('desktop');
+  const [interactive,setInteractive]=useState(false);
   const [rendered,setRendered]=useState<{html:string;removed:number}|null>(null);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
@@ -17,11 +18,11 @@ export default function ChatArtifactPanel({ value, onClose }: {value:ChatArtifac
   const closeRef=useRef<HTMLButtonElement>(null);
   const timeout=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const artifact:Artifact={...value.artifact,source};
-  function makePreview(text:string){
+  function makePreview(text:string,enableNative=interactive){
     try{
       if(value.cssOnly&&!completeCSS(text))throw Error('Finish the stylesheet before previewing.');
       const previewArtifact:Artifact=value.cssOnly?{title:'CSS sample preview',kind:'html',source:'<style>'+text+'</style>'+CSS_SAMPLE}:{...value.artifact,source:text};
-      setRendered(buildArtifactPreview(previewArtifact,document));setRenderedSource(text);setError('');setNotice('');
+      setRendered(buildArtifactPreview(previewArtifact,document,{interactive:enableNative}));setRenderedSource(text);setError('');setNotice('');
     }catch(reason){setError(reason instanceof Error?reason.message:'Unable to preview this artifact.');setRendered(null);}
   }
   useEffect(()=>{
@@ -33,12 +34,16 @@ export default function ChatArtifactPanel({ value, onClose }: {value:ChatArtifac
     // The panel is keyed by the source message and mounts once per artifact.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[]);
+  function closeAndSave(){
+    if(onSaveVersion&&source!==value.artifact.source&&!versions.some(v=>v.source===source))onSaveVersion(source);
+    onClose();
+  }
   useEffect(()=>{
-    function closeOnEscape(e:KeyboardEvent){if(e.key==='Escape')onClose()}
+    function closeOnEscape(e:KeyboardEvent){if(e.key==='Escape')closeAndSave()}
     const panel=closeRef.current?.closest('aside');
     panel?.addEventListener('keydown',closeOnEscape as EventListener);
     return()=>panel?.removeEventListener('keydown',closeOnEscape as EventListener);
-  },[onClose]);
+  },[onClose,onSaveVersion,source,versions,value.artifact.source]);
   async function copy(){
     try{await navigator.clipboard.writeText(source);setCopied(true);setNotice('Source copied.');if(timeout.current)clearTimeout(timeout.current);timeout.current=setTimeout(()=>setCopied(false),1500)}
     catch{setNotice('Clipboard unavailable. Select and copy the source in Code.')}
@@ -55,7 +60,7 @@ export default function ChatArtifactPanel({ value, onClose }: {value:ChatArtifac
   return <aside id="chat-artifact-panel" className={styles.panel} aria-label="Generated artifact">
     <div className={styles.heading}>
       <div className={styles.title}><span>ARTIFACT / {value.cssOnly?'CSS':'HTML'}</span><h2>{value.artifact.title}</h2></div>
-      <button ref={closeRef} type="button" className={styles.close} aria-label="Close artifact preview" onClick={onClose}><X size={17}/><span>Back to chat</span></button>
+      <button ref={closeRef} type="button" className={styles.close} aria-label="Close artifact preview" onClick={closeAndSave}><X size={17}/><span>Back to chat</span></button>
     </div>
     <div className={styles.toolbar}>
       <div className={styles.tabs} role="group" aria-label="Artifact view">
@@ -68,17 +73,17 @@ export default function ChatArtifactPanel({ value, onClose }: {value:ChatArtifac
       </div>
     </div>
     {mode==='preview'?<>
-      <div className={styles.previewControls}><span><ShieldCheck size={13}/> Static preview</span><div className={styles.tools}><button type="button" aria-label="Full-width artifact preview" aria-pressed={viewport==='desktop'} onClick={()=>setViewport('desktop')}><Monitor size={16}/></button><button type="button" aria-label="Phone artifact preview" aria-pressed={viewport==='phone'} onClick={()=>setViewport('phone')}><Smartphone size={16}/></button></div></div>
-      <div className={styles.canvas}>{rendered?<iframe title="Generated website static preview" className={viewport==='phone'?styles.phone:styles.frame} sandbox="" referrerPolicy="no-referrer" srcDoc={rendered.html}/>:<div className={styles.empty}>{error?'This code could not be previewed safely. Edit it in Code.':'Preparing static preview…'}</div>}</div>
+      <div className={styles.previewControls}><span><ShieldCheck size={13}/> {interactive?'Interactive controls':'Static preview'}</span><label className="text-xs flex items-center gap-1"><input type="checkbox" checked={interactive} onChange={e=>{setInteractive(e.target.checked);makePreview(source,e.target.checked)}}/> Enable native controls</label><div className={styles.tools}><button type="button" aria-label="Full-width artifact preview" aria-pressed={viewport==='desktop'} onClick={()=>setViewport('desktop')}><Monitor size={16}/></button><button type="button" aria-label="Phone artifact preview" aria-pressed={viewport==='phone'} onClick={()=>setViewport('phone')}><Smartphone size={16}/></button></div></div>
+      <div className={styles.canvas}>{rendered?<iframe title={interactive?"Generated website interactive preview":"Generated website static preview"} className={viewport==='phone'?styles.phone:styles.frame} sandbox="" referrerPolicy="no-referrer" srcDoc={rendered.html}/>:<div className={styles.empty}>{error?'This code could not be previewed safely. Edit it in Code.':'Preparing static preview…'}</div>}</div>
     </>:<div className={styles.codeView}>
-      <label htmlFor="chat-artifact-source"><PenLine size={14}/> Edit artifact source</label>
+      {versions.length>0&&<label>Versions <select aria-label="Artifact versions" defaultValue={String(versions.length-1)} onChange={e=>setSource(e.target.value==='original'?value.artifact.source:versions[Number(e.target.value)].source)}><option value="original">Original</option>{versions.map((v,i)=><option key={i} value={i}>Version {i+1} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></label>}<label htmlFor="chat-artifact-source"><PenLine size={14}/> Edit artifact source</label>
       <textarea id="chat-artifact-source" aria-label="Generated artifact source" spellCheck={false} maxLength={ARTIFACT_LIMIT_BYTES} value={source} onChange={e=>{setSource(e.target.value);setError('');setNotice('')}}/>
-      <div className={styles.codeActions}><span>{new TextEncoder().encode(source).byteLength.toLocaleString()} / 100 KB</span><button type="button" onClick={()=>{makePreview(source);setMode('preview')}}><Eye size={15}/> Update preview</button></div>
+      <div className={styles.codeActions}>{onSaveVersion&&<button type="button" onClick={()=>{onSaveVersion(source);setNotice('Version retained; check conversation sync status.')}}>Save version</button>}<span>{new TextEncoder().encode(source).byteLength.toLocaleString()} / 100 KB</span><button type="button" onClick={()=>{makePreview(source);setMode('preview')}}><Eye size={15}/> Update preview</button></div>
       {!value.cssOnly&&<button type="button" className={styles.original} onClick={()=>download(true)}><Download size={14}/> Download original HTML as text</button>}
     </div>}
     <div className={styles.footer}>
       {value.cssOnly&&<p>CSS-only demo: this canvas uses sample HTML, not a generated website.</p>}
-      <p><ShieldCheck size={14}/> Static, isolated preview. JavaScript, external resources, form submissions and navigation are disabled.</p>
+      <p><ShieldCheck size={14}/> {interactive?'Interactive native HTML controls and CSS states only. Do not enter real or sensitive data. No JavaScript or form actions.':'Static, isolated preview.'} JavaScript, external resources, form submissions and navigation are disabled.</p>
       {rendered&&rendered.removed>0&&<p>{rendered.removed} unsupported elements or attributes omitted.</p>}
       {error&&<p role="alert" className={styles.error}>{error}</p>}{notice&&<p role="status">{notice}</p>}
     </div>

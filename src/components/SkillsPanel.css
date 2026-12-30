@@ -6,3 +6,5 @@
 .attachment-history summary{cursor:pointer}
 .attachment-history details{margin:.5rem 0 .5rem .8rem}
 .attachment-history pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;margin:.4rem 0}
+
+.projects-page .skill-detail label{display:block;font-size:12px;color:var(--muted);margin:12px 0}.projects-page .skill-detail textarea,.projects-page .skill-detail input:not([type=checkbox]){display:block;width:100%;margin:8px 0;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}.projects-page .skill-detail input[type=checkbox]{margin-right:6px}.projects-page .skill-detail{margin-bottom:16px}.projects-page .skill-detail h3{font-size:14px;margin:16px 0 6px}

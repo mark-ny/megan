@@ -4,6 +4,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import {ArrowLeft,ArrowUpRight,Clapperboard,Download,Film,ImagePlus,KeyRound,RefreshCw,ShieldCheck,Sparkles,Upload,Video,X} from 'lucide-react';
 import BrandIcon from '@/components/BrandIcon';
+import MediaLibrary from '@/components/MediaLibrary';
 import type {VideoInput,VideoModel} from '@/lib/video/catalog';
 import type {PublicStatus} from '@/lib/video/service';
 import {validProviderKey} from '@/lib/accounts/key-format';
@@ -190,8 +191,13 @@ export default function VideoStudio(){
             <button type="button" className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>{status&&terminal(status.status)?'Start another scene':'Clear local receipt (does not cancel provider)'}</button></div>}
           {restoredUnknown&&<div className={styles.job}><p className={styles.warning}>A previous paid submission may still be running. Its input was not retained after reload. Check OpenRouter Activity before you make another.</p><button className={styles.textButton} onClick={reset}>Clear warning after checking Activity</button></div>}
           {unresolved&&!job&&<button className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>Clear unresolved receipt after checking Activity</button>}
+          {account?.user&&<MediaLibrary key={account.user.id} accountId={account.user.id} kind="video" videoJob={canUseVault&&useVault?job?.job:undefined} disabled={Boolean(busy)} restoreDisabled={Boolean(job||unresolved||restoredUnknown||!canUseVault)} onRestore={receipt=>{
+            if(job||unresolved||restoredUnknown||busy||!canUseVault)return;
+            const restored:Job={job:receipt.job,status:'pending',model:receipt.model,estimatedCostUsd:receipt.estimatedCostUsd};
+            setUseVault(true);setStatus(null);setError('');setQuote(null);setAck(false);storageWrite({job:restored});setJob(restored);
+          }}/>}
           <div className={styles.footer}><a href="https://openrouter.ai/activity" target="_blank" rel="noreferrer">OpenRouter Activity <ArrowUpRight size={12}/></a><a href="https://openrouter.ai/docs/api_reference/videos" target="_blank" rel="noreferrer">Provider billing &amp; retention <ArrowUpRight size={12}/></a></div>
-          <p className={styles.micro}>No free video models are available through this provider. Your credits, your generation. No automatic paid retries or cloud gallery.</p>
+          <p className={styles.micro}>No free video models are available through this provider. Your credits, your generation. No automatic paid retries. Account receipts are metadata only, not stored media.</p>
         </section>
       </div>
     </main>

@@ -54,7 +54,7 @@ export type SanitizedMarkup = { body: string; removed: number };
  * executable markup or active forms. CSP + opaque sandbox form independent
  * defense layers. Non-HTML namespaces are dropped in full.
  */
-export function sanitizeHTML(source: string, doc: Document): SanitizedMarkup {
+export function sanitizeHTML(source: string, doc: Document, options:{interactive?:boolean}={}): SanitizedMarkup {
   if (new TextEncoder().encode(source).byteLength > ARTIFACT_LIMIT_BYTES) throw new Error('HTML exceeds 100 KB.');
   const template = doc.createElement('template');
   template.innerHTML = source;
@@ -84,7 +84,8 @@ export function sanitizeHTML(source: string, doc: Document): SanitizedMarkup {
     let attributes = '';
     for (const attr of Array.from(element.attributes)) {
       const name = attr.name.toLowerCase();
-      if (attr.namespaceURI || !SAFE_ATTRIBUTES.has(name)) {
+      const allowedNative = options.interactive && ((outputTag==='label' && name==='for') || (outputTag==='input' && ['name','min','max','step'].includes(name)) || (outputTag==='select' && name==='multiple'));
+      if (attr.namespaceURI || (!SAFE_ATTRIBUTES.has(name) && !allowedNative)) {
         if (tag === 'img' && name === 'src' && /^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(attr.value)) {
           attributes += ' src="' + escapeHTML(attr.value) + '"';
         } else {
@@ -96,7 +97,10 @@ export function sanitizeHTML(source: string, doc: Document): SanitizedMarkup {
       if (name === 'type' && tag === 'button') continue;
       attributes += ' ' + name + '="' + escapeHTML(attr.value) + '"';
     }
-    if (['input', 'textarea', 'select', 'button'].includes(outputTag)) attributes += ' disabled';
+    // Interactive controls only opt in to native browser state, not scripts, navigation or forms.
+    // Password inputs stay disabled to avoid deceptive credential prompts.
+    const enableNative = options.interactive && !(outputTag==='input' && element.getAttribute('type')?.toLowerCase()==='password');
+    if (['input', 'textarea', 'select', 'button'].includes(outputTag) && !enableNative) attributes += ' disabled';
     if (outputTag === 'button') attributes += ' type="button"';
     if (VOID.has(outputTag)) return '<' + outputTag + attributes + '>';
     return '<' + outputTag + attributes + '>' +
@@ -161,11 +165,11 @@ export function markdownToHTML(source: string): string {
   return out;
 }
 
-export function buildArtifactPreview(artifact: Artifact, doc: Document): { html: string; removed: number } {
+export function buildArtifactPreview(artifact: Artifact, doc: Document, options:{interactive?:boolean}={}): { html: string; removed: number } {
   const error = validateArtifact(artifact);
   if (error) throw new Error(error);
   if (artifact.kind === 'html') {
-    const sanitized = sanitizeHTML(artifact.source, doc);
+    const sanitized = sanitizeHTML(artifact.source, doc, options);
     return { html: documentHTML(artifact.title, sanitized.body,
       ':root{font:16px/1.5 system-ui,sans-serif;color:#202b2b;background:#fff}body{margin:0;overflow-wrap:anywhere}img{max-width:100%}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}'),
       removed: sanitized.removed };

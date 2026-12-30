@@ -26,6 +26,7 @@ import '@/components/ChatArtifactLayout.css';
 import {useChatArtifact} from '@/components/useChatArtifact';
 import {useFocusBoundary,useMobileDrawer} from '@/components/useFocusBoundary';
 import {useAccountHistory} from '@/components/useAccountHistory';
+import type {ArtifactVersion,RecoveryCheckpoint} from '@/lib/conversations/format';
 import {HistoryRequestError} from '@/lib/accounts/history-client';
 import {sanitizeGuestHistory,GUEST_HISTORY_KEY,GUEST_CONTEXT_UNAVAILABLE} from '@/lib/accounts/guest-history';
 
@@ -36,6 +37,8 @@ const ExecutionPanel=dynamic(()=>import('@/components/ExecutionPanel'),{ssr:fals
 const AgentsPanel=dynamic(()=>import('@/components/AgentsPanel'),{ssr:false,loading:PanelLoading});
 const MacroSkillMatches=dynamic(()=>import('@/components/MacroSkillsPanel').then(m=>m.MacroSkillMatches),{ssr:false});
 const ChatArtifactPanel=dynamic(()=>import('@/components/ChatArtifactPanel'),{ssr:false,loading:PanelLoading});
+const ProjectsPanel=dynamic(()=>import('@/components/ProjectsPanel'),{ssr:false,loading:PanelLoading});
+const VoiceControls=dynamic(()=>import('@/components/VoiceControls'),{ssr:false});
 const SkillsPanel=dynamic(()=>import('@/components/SkillsPanel'),{ssr:false,loading:PanelLoading});
 const AccountDialog=dynamic(()=>import('@/components/AccountDialog'),{ssr:false,loading:()=> <div className="modal-backdrop"><div className="key-modal panel-loading" role="status">Loading account…</div></div>});
 
@@ -53,6 +56,7 @@ interface Message {
   context?: ChatContext[];
   clarification?:ClarificationRound[];
   guestRecoveryUnavailable?:boolean;
+  checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[];
 }
 
 interface ConversationSummary {
@@ -68,7 +72,7 @@ const MessageRow=memo(function MessageRow({m,copied,copy,canRecover,onRecover,ha
 });
 
 export default function HomePage() {
-  const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents' | 'skills'>('workspace');
+  const [tab, setTab] = useState<'workspace' | 'compare' | 'models' | 'knowledge' | 'execution' | 'agents' | 'skills' | 'projects'>('workspace');
   const [stagedContext, setStagedContext] = useState<ChatContext[]>([]);
   const [webPreference,setWebPreference]=useState<SearchPreference>('auto');
   const [webQuery,setWebQuery]=useState('');
@@ -393,6 +397,13 @@ export default function HomePage() {
     });
   }
 
+  function saveArtifactVersion(id:string,source:string){
+    if(loading||!currentId||new TextEncoder().encode(source).length>100000)return;
+    const history=messages.map(m=>m.id===id?{...m,artifactVersions:[...(m.artifactVersions??[]),{source,createdAt:Date.now()}].slice(-8)}:m);
+    const summary=localTasks[currentId]?.summary||{id:currentId,title:messages[0]?.content.slice(0,60)||'Conversation',modelId:activeModelId};
+    setMessages(history);setLocalTasks(prev=>({...prev,[currentId]:{summary,messages:history,system:systemPrompt}}));saveCloud(summary,history,systemPrompt);
+    setNotice(historyClient?'Artifact version retained in conversation; see sync status.':'Artifact version retained in this tab.');
+  }
   function dismissClarification(){
     const last=messages.at(-1),round=last?.clarification?.at(-1);
     if(loading||!last||!round||round.answers||round.dismissed||!currentId)return;
@@ -428,7 +439,7 @@ export default function HomePage() {
 
     // Clarification recovery must not silently switch provider or selected model.
     const clarificationRecovery=Boolean(recovery&&(recovery==='clarify'||originalRounds.length));
-    const originalModel=clarificationRecovery?(lastUser?.modelId??(currentId?localTasks[currentId]?.summary.modelId:undefined)):undefined;
+    const originalModel=recovery?(lastUser?.modelId??(currentId?localTasks[currentId]?.summary.modelId:undefined)):undefined;
     const model = getModel(originalModel||activeModelId);
     if(recovery&&originalModel&&model.id!==originalModel){setNotice('The original model is unavailable. Refresh the model catalog before resuming.');return;}
     if(clarificationRecovery&&lastUser?.provider&&lastUser.provider!==model.provider){setNotice('Reconnect the original provider before resuming.');return;}
@@ -469,6 +480,7 @@ export default function HomePage() {
       }
       if(searchAbort.signal.aborted||!sameTaskScope())return;
     }
+    const taskSystem=recovery?lastUser?.taskSystem??systemPrompt:systemPrompt;
     const convId = currentId || crypto.randomUUID();
     if (!currentId) setCurrentId(convId);
 
@@ -478,7 +490,7 @@ export default function HomePage() {
     let partial = (recovery==='continue'||(recovery==='clarify'&&!editingClarification)) ? last!.content : '', actualModelId = (recovery==='continue'||recovery==='clarify')&&last!.provider===model.provider?last!.modelId||model.id:model.id, completed = false;
     const startedAt=performance.now();
     let flushTimer:ReturnType<typeof setTimeout>|undefined;
-    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt,provider:model.provider,modelId:model.id,...(taskContext?{context:taskContext}:{}) };
+    const userMsg: Message = recovery ? lastUser! : { id: 'u_' + crypto.randomUUID(), role: 'user', content: prompt,provider:model.provider,modelId:model.id,taskSystem,...(taskContext?{context:taskContext}:{}) };
     // Continue extends the same assistant message; retry replaces that same turn.
     const nextHistory = recovery
       ? messages.slice(0,-1).filter(m=>!m.error)
@@ -487,7 +499,7 @@ export default function HomePage() {
     setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{}) }]);
     const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
-    if(!recovery)saveCloud(summary,nextHistory,systemPrompt);
+
     if(recovery==='clarify'){
       const accepted:Message={...last!,content:partial,error:false,truncated:false,clarification:rounds,interruption:'Clarification answered. Resume if this response was interrupted.'};
       const acceptedHistory=[...nextHistory,accepted];
@@ -500,6 +512,22 @@ export default function HomePage() {
     // Download the Markdown renderer in parallel with the selected provider.
     void import('@/components/ChatMarkdown');
 
+    const canSaveCheckpoint=Boolean(historyClient);
+    let checkpointTimer:ReturnType<typeof setInterval>|undefined;
+    let checkpointSignature='';
+    let checkpointState:RecoveryCheckpoint|undefined=recovery==='continue'?last?.checkpoint:undefined;
+    const checkpoint=()=>{
+      if(!canSaveCheckpoint||completed||!sameTaskScope()||historyClient!.isPending(convId))return;
+      const interrupted:Message={id:answerId,role:'assistant',content:partial,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,interruption:'Saved partial response. Generation was interrupted if this page was closed. Continue or retry when ready.',...(rounds.length?{clarification:rounds}:{}),...(checkpointState?{checkpoint:checkpointState}:{})};
+      const signature=JSON.stringify(interrupted);
+      if(signature===checkpointSignature)return;
+      checkpointSignature=signature;
+      const snapshot=[...nextHistory,interrupted];
+      setLocalTasks(prev=>({...prev,[convId]:{summary,messages:snapshot,system:systemPrompt}}));
+      saveCloud(summary,snapshot,systemPrompt);
+    };
+    checkpoint(); // Initial recoverable answer placeholder, even before first token.
+    if(canSaveCheckpoint)checkpointTimer=setInterval(checkpoint,5000);
     try {
       const updateAnswer = (value: Partial<Message>) => {
         if(sameTaskScope())setMessages(prev => prev.map(m => m.id === answerId ? {...m,...value} : m));
@@ -512,15 +540,17 @@ export default function HomePage() {
       // Legacy owner-mode persistence stays single-request; Google always requires a new manual request.
       const auto=model.provider==='openrouter'&&workspaceMode==='byok';
       const recentShortParts:string[]=[];
-      let smart=model.provider==='openrouter'&&model.id===FREE_ROUTER;
+      let smart=model.provider==='openrouter'&&(model.id===FREE_ROUTER||Boolean(recovery==='continue'&&last?.checkpoint?.smart));
       const canRotate=auto&&isFreeModel(model.id);
       const task=smart||canRotate?classifyTask(prompt,(taskContext??[]).filter(c=>c.kind==='skill').map(c=>c.title)):undefined;
-      const blocked=new Set<string>(),used=new Set<string>(),distinct=new Set<string>();
-      let previous:string|undefined;
+      const resumed=recovery==='continue'?last?.checkpoint:undefined;
+      const blocked=new Set<string>(resumed?.blocked),used=new Set<string>(resumed?.used),distinct=new Set<string>();
+      let previous:string|undefined=resumed?.previous;
       // Route the original task again on each handoff; only the server picks live verified free models.
       for(let part=1;;part++){
         if(abort.signal.aborted||!sameTaskScope())throw new DOMException('Stopped','AbortError');
         usedParts=part;setGenerationPart(part);
+        checkpointState={blocked:[...blocked],used:[...used],previous,smart};
         const beforePart=partial;
         let raw='',timedOut=false,terminalError='',partDone=false,modelExit:ModelExit|undefined,routedModelId:string|undefined,questions:ClarificationQuestion[]|undefined;
         const append=(content:string)=>{
@@ -542,7 +572,7 @@ export default function HomePage() {
           context:taskContext,clarify:true,...(rounds.length?{clarificationAnswers:rounds}:{}),
           // Never insert a synthetic continuation/retry as a separate legacy DB turn.
           conversationId:workspaceMode==='owner'&&recovery?undefined:convId,conversationTitle:prompt.slice(0,60),
-          provider:model.provider,modelId:requestModel,modelName:model.name,systemPrompt,
+          provider:model.provider,modelId:requestModel,modelName:model.name,systemPrompt:taskSystem,
           apiKey:model.provider==='google'?googleKey:orKey,accountId:account?.user?.id,
         };
         const historyForRequest=rollingChatHistory(nextHistory.map(m=>({role:m.role,content:m.content})),beforePart,metadata);
@@ -563,7 +593,7 @@ export default function HomePage() {
                   routedModelId=event.modelId;distinct.add(event.modelId);
                   const changed=previous&&previous!==event.modelId;
                   if(used.has(event.modelId))used.clear();
-                  used.add(event.modelId);previous=event.modelId;
+                  used.add(event.modelId);previous=event.modelId;checkpointState={blocked:[...blocked],used:[...used],previous,smart};
                   if(changed)setNotice(`Handed off ${task} task to ${models.find(m=>m.id===event.modelId)?.name||event.modelId}. Your existing answer is preserved.`);
                 }
                 updateAnswer({modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId});
@@ -608,7 +638,7 @@ export default function HomePage() {
           if(blocked.has(modelExit.modelId)||blocked.size>=256)throw Error('The verified free model pool is exhausted. Your existing answer is preserved.');
           const delay=modelExit.retryAfterMs??0;
           if(!Number.isFinite(delay)||delay<0||delay>60000)throw Error('The provider requested a longer wait. Your existing answer is preserved.');
-          blocked.add(modelExit.modelId);previous=modelExit.modelId;smart=true;
+          blocked.add(modelExit.modelId);previous=modelExit.modelId;smart=true;checkpointState={blocked:[...blocked],used:[...used],previous,smart};
           if(delay)setNotice('The provider requested a '+Math.ceil(delay/1000)+' second wait. Switching free models afterward. Stop at any time.');
           if(delay)await new Promise<void>((resolve,reject)=>{
             const stopped=()=>{clearTimeout(timer);reject(new DOMException('Stopped','AbortError'));};
@@ -654,7 +684,7 @@ export default function HomePage() {
     } catch (err) {
       if(!sameTaskScope())return;
       const reason = abort.signal.aborted ? 'Response stopped.' : err instanceof Error ? err.message : 'Network error.';
-      const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{})};
+      const interrupted:Message={id:answerId,role:'assistant',content:partial||reason,error:!partial,interruption:reason,...(checkpointState?{checkpoint:checkpointState}:{}),provider:model.provider,modelId:actualModelId,modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{})};
       const interruptedHistory=[...nextHistory,interrupted];
       setMessages(interruptedHistory);
       // Keep the explicitly labelled partial in browser history for recovery.
@@ -662,6 +692,7 @@ export default function HomePage() {
       if (!completed){setLocalTasks(prev=>({...prev,[convId]:{summary,messages:interruptedHistory,system:systemPrompt}}));saveCloud(summary,interruptedHistory,systemPrompt)}
     } finally {
       if(flushTimer)clearTimeout(flushTimer);
+      if(checkpointTimer)clearInterval(checkpointTimer);
       if (chatAbort.current === abort) chatAbort.current = null;
       setLoading(false);
     }
@@ -769,7 +800,7 @@ export default function HomePage() {
   const selected = getModel(activeModelId);
   const templateIcons = [Code2, Bug, PenLine, Mail, ListChecks, Route];
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
-  const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills'} as const;
+  const tabLabels = {workspace:'Chat',compare:'Compare',models:'Model library',knowledge:'Knowledge',execution:'Artifacts',agents:'Agents',skills:'Skills',projects:'Projects'} as const;
   function selectTab(id: typeof tab) {
     if(id!=='workspace'){cancelSkillSelection();setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);}
     if (id === 'execution') setExecutionVisited(true);
@@ -787,11 +818,11 @@ export default function HomePage() {
         <button className="primary-button new-task" onClick={() => startNewChat()} disabled={loading||skillSelecting}><Plus size={18}/>New conversation</button>
         <nav className="megan-nav" aria-label="Main navigation">
           <span className="section-label">WORKSPACE</span>
-          {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['execution','Artifacts',PanelsTopLeft],['skills','Skills',BookOpen],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
+          {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['projects','Projects',BookOpen],['execution','Artifacts',PanelsTopLeft],['skills','Skills',BookOpen],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
         </nav>
         <nav className="studio-navigation" aria-label="Creative and reasoning tools">
           <span className="section-label">INTELLIGENCE &amp; CREATE</span>
-          {([['/reasoning','Deep reasoning',BrainCircuit],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
+          {([['/reasoning','Deep reasoning',BrainCircuit],['/intelligence-tools','Intelligence Tools',Cpu],['/connectors','Connected apps',KeyRound],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
         </nav>
         <section className="history"><div className="section-label history-label">RECENT CONVERSATIONS<span>{allTasks.length}</span></div>
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">{historyState.loading?'Loading saved conversations…':'Your conversations will appear here.'}</p>}
@@ -833,17 +864,19 @@ export default function HomePage() {
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
               {webQueryOpen&&webWanted&&<section className="web-search-panel" aria-label="Public search query"><label>Public search query<input value={webQuery} maxLength={300} disabled={loading} onChange={e=>setWebQuery(e.target.value)} placeholder="Short public topic only"/></label><p>Only this query goes to Tavily. Your chat, attachments and skills are not sent.</p><button type="button" className="secondary-button" onClick={()=>{setWebQueryOpen(false);setWebQuery('')}}>Use message topic</button></section>}
+              <details className="mb-1 text-xs"><summary className="cursor-pointer text-white/60">Voice controls</summary><VoiceControls disabled={loading||skillSelecting||webSearching} onTranscript={text=>setInput(old=>(old+(old.trim()?' ':'')+text).slice(0,30000))} textToRead={messages.filter(m=>m.role==='assistant'&&!m.error).at(-1)?.content}/></details>
               <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting||webSearching} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span><button type="button" className="web-search-toggle" aria-label="Search web" aria-pressed={webWanted} title={webPreference==='auto'?'Automatic web search for fresh public information':'Web search for this message'} disabled={loading||skillSelecting||awaitingClarification} onClick={()=>{setWebPreference(webWanted?'off':'on');if(webWanted){setWebQueryOpen(false);setWebQuery('')}}}><Globe size={14}/> Web search{webWanted?' on':webPreference==='off'?' off':' auto'}</button>{webWanted&&<button type="button" className="web-search-toggle web-query-button" aria-label="Edit public search query" disabled={loading} onClick={()=>setWebQueryOpen(v=>!v)}>Query</button>}{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
-        </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
+        </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} versions={messages.find(m=>m.id===chatArtifact.open?.id)?.artifactVersions} onSaveVersion={source=>saveArtifactVersion(chatArtifact.open!.id,source)} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
           <div className="view-intro"><div className="eyebrow"><span/> SIDE BY SIDE</div><h1>Two perspectives. One prompt.</h1><p>Compare the same request across two models and see the differences.</p></div>
           <div className="compare-grid">{[{label:'Model A',id:compareA,set:setCompareA,out:cmpOutA},{label:'Model B',id:compareB,set:setCompareB,out:cmpOutB}].map(pane=><section key={pane.label} className="compare-panel"><div className="compare-select"><label>{pane.label}</label><select aria-label={pane.label} value={pane.id} disabled={cmpLoading} onChange={e=>pane.set(e.target.value)}>{modelOptions}</select></div><div className="compare-output"><div className="model-meta"><span>{providerLabel(getModel(pane.id))}</span>{pane.out.latency!==undefined&&<span>{pane.out.latency}s</span>}</div>{pane.out.error?<p className="error-text">{pane.out.text}</p>:<ChatMarkdown content={pane.out.text||'The response will appear here.'}/>}{pane.out.text&&!pane.out.error&&!cmpLoading&&<button className="copy-button" onClick={()=>copy(pane.out.text,pane.label)}>{copiedId===pane.label?<Check size={14}/>:<Copy size={14}/>} Copy</button>}</div></section>)}</div>
           <div className="compare-composer"><textarea aria-label="Comparison prompt" placeholder="Enter a prompt to run on both models…" rows={3} value={cmpInput} onChange={e=>setCmpInput(e.target.value)} maxLength={30000}/><button className="primary-button" disabled={cmpLoading||!cmpInput.trim()} onClick={handleCompare}>{cmpLoading?<RefreshCw className="spin" size={17}/>:<Columns2 size={17}/>} {cmpLoading?'Running both…':'Run both'}</button></div>
         </main>}
+        {tab === 'projects' && <ProjectsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} onStage={refs=>{if(loading||chatAbort.current)return false;try{const next=contextForTask([...stagedContext.filter(c=>!refs.some(r=>r.title===c.title)),...refs],false);setStagedContext(next??[]);setTab('workspace');setSidebarOpen(false);setNotice('Project context staged. Review before sending.');return true}catch(e){setNotice(e instanceof Error?e.message:'Too many attachments.');return false}}}/> }
         {tab === 'skills' && <SkillsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
         {tab === 'knowledge' && <KnowledgePanel onUseContext={text => stageContext('Knowledge excerpts',text)}/>}
         {executionVisited && <main className="section-view phase-panel" hidden={tab !== 'execution'}><ExecutionPanel onUseInChat={text=>stageContext('Artifact excerpt',text)}/></main>}
-        {agentsVisited && <main className="section-view phase-panel" hidden={tab !== 'agents'}><AgentsPanel sessionPersistence={workspaceMode==='byok'&&Boolean(account)&&!account?.user} accountId={storedOr?account?.user?.id:undefined}/></main>}
+        {agentsVisited && <main className="section-view phase-panel" hidden={tab !== 'agents'}><AgentsPanel sessionPersistence={workspaceMode==='byok'&&Boolean(account)&&!account?.user} accountId={account?.user?.id} storedModelKey={storedOr}/></main>}
         {tab === 'models' && <main className="section-view model-library">
           <div className="view-intro directory-header"><div><div className="eyebrow"><span/> EXPLORE THE STACK</div><h1>Find your next model.</h1><p>Refresh OpenRouter’s verified free text catalog. Google models are curated and access depends on your own key and billing settings.</p></div><button className="secondary-button" disabled={syncing} onClick={syncModels}><RefreshCw size={16} className={syncing?'spin':''}/> {syncing?'Refreshing…':'Refresh catalog'}</button></div>
           <div className="directory-controls"><div className="filter-tabs">{(['all','google','openrouter','vision','coding'] as const).map(f=><button key={f} onClick={()=>setFilter(f)} aria-pressed={filter===f} className={filter===f?'chosen':''}>{f==='all'?'All models':f==='vision'?'Vision models':f==='coding'?'Coding':f==='google'?'Google':'OpenRouter'}</button>)}</div><label className="search-control"><Search size={16}/><input aria-label="Search models" placeholder="Search model name…" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
