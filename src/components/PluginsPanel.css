@@ -1,0 +1,23 @@
+.plugins-view .view-intro{margin-bottom:20px}
+.plugin-library-status{display:flex;align-items:flex-start;gap:10px;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--muted);font-size:12px;line-height:1.6;margin-bottom:20px}
+.plugin-library-status svg,.plugin-permission svg{flex:none}
+.plugin-library-status span{flex:1;min-width:0}
+.plugin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-top:20px}
+.plugin-card{display:flex;flex-direction:column;gap:12px;min-width:0}
+.plugin-card h2{margin:0}
+.plugin-card p{min-height:3em}
+.plugin-permission{display:flex;gap:8px;align-items:flex-start;color:var(--muted);line-height:1.5;margin-top:auto}
+.plugin-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.plugin-footer{color:var(--muted);font-size:11px;margin-top:24px;line-height:1.5}
+.plugin-composer{position:relative;min-width:0;display:inline-block;margin:4px 0}
+.plugin-composer-popover{padding:12px;border:1px solid var(--line);border-radius:12px;margin:8px 0;max-height:min(40vh,370px);overflow:auto;display:grid;gap:10px}
+.plugin-quick-list{display:flex;flex-wrap:wrap;gap:7px}
+.plugin-local{display:grid;gap:12px;border:1px solid var(--line);border-radius:12px;padding:14px;max-width:720px}
+.plugin-local label{display:grid;gap:6px;font-size:12px}
+.plugin-local .plugin-check{display:flex;align-items:center;gap:8px}
+.plugin-local textarea{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:10px;color:var(--text);resize:vertical}
+.plugin-local p,.plugin-local small{font-size:12px;color:var(--muted)}
+.plugin-local pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;border:1px solid var(--line);padding:12px;border-radius:8px;font-size:13px}
+.plugin-heading{display:flex;justify-content:space-between;align-items:center}
+.plugin-error{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text)}
+@media(max-width:500px){.plugin-library-status{flex-wrap:wrap}.plugin-grid{grid-template-columns:1fr}.plugin-local{padding:10px}.plugin-composer-popover{max-height:32vh}}

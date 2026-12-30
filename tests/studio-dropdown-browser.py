@@ -3,7 +3,7 @@ import os,json
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
 base=os.getenv('MEGAN_DROPDOWN_URL','http://127.0.0.1:4214')
-tools=['Deep reasoning','Intelligence Tools','Deep research','Connected apps','Image Studio','Video Studio']
+tools=['Deep reasoning','Intelligence Tools','Deep research','Connected apps','Plugins','Image Studio','Video Studio']
 rows=[{'id':f'fixture-{i}','title':f'Recent chat {i+1}','modelId':'openrouter/free','messageCount':2,'revision':1,'updatedAt':'2026-12-30T03:30:00.000Z'} for i in range(12)]
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/tmp/chromium'),headless=True,args=['--no-sandbox'])
@@ -50,5 +50,5 @@ with sync_playwright() as p:
    assert page.locator('.megan-sidebar').bounding_box()['width']==68
    toggle.click();expect(page.get_by_role('link',name='Deep reasoning',exact=True)).to_be_visible()
    toggle.click();page.get_by_role('button',name='Expand sidebar').click()
-  page.close();print(f'PASS {width}x{height}: collapsed history {compact:.0f}px vs expanded {expanded:.0f}px; six accessible tools, same-shell auto-collapse, zero writes',flush=True)
+  page.close();print(f'PASS {width}x{height}: collapsed history {compact:.0f}px vs expanded {expanded:.0f}px; seven accessible tools, same-shell auto-collapse, zero writes',flush=True)
  browser.close()

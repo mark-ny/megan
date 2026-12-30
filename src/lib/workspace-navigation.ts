@@ -1,4 +1,4 @@
-export const WORKSPACE_VIEWS=['workspace','compare','models','knowledge','execution','agents','skills','projects','reasoning','intelligence','deep-research','connectors','image','video','privacy'] as const;
+export const WORKSPACE_VIEWS=['workspace','compare','models','knowledge','execution','agents','skills','plugins','projects','reasoning','intelligence','deep-research','connectors','image','video','privacy'] as const;
 export type WorkspaceView=typeof WORKSPACE_VIEWS[number];
 export function viewFromQuery(search:string):WorkspaceView{const view=new URLSearchParams(search).get('view');return WORKSPACE_VIEWS.includes(view as WorkspaceView)?view as WorkspaceView:'workspace';}
 export function workspaceHref(view:WorkspaceView):string{return view==='workspace'?'/workspace':'/workspace?view='+view;}
