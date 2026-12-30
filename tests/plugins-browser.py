@@ -14,6 +14,7 @@ with sync_playwright() as p:
    if u.path=='/api/account':
     return r.fulfill(json={'configured':True,'user':{'id':scope['id'],'email':'fixture@example.invalid'} if scope['id'] else None,'keys':{'openrouter':False,'google':False,'tavily':False,'cloudflare':False}})
    if u.path=='/api/health':return r.fulfill(json={'workspaceMode':'byok','database':{'connected':False},'serverKeys':{}})
+   if u.path=='/api/account/third-party-plugins':return r.fulfill(json={'revision':0,'plugins':[]})
    if u.path=='/api/account/plugins':
     assert parse_qs(u.query)['accountId']==[scope['id']]
     if req.method=='PUT':
