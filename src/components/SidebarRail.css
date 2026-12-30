@@ -48,3 +48,62 @@
  .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-settings .status-dot{position:absolute;right:6px;top:6px;margin:0;box-shadow:0 0 0 2px var(--sidebar)}
 }
 @media(max-width:760px){.megan-shell .megan-sidebar .privacy-nav .privacy-shield{display:none}}
+
+
+/* Intelligence tools occupy one row until explicitly expanded, so conversation history gets the remaining height. */
+.megan-shell .megan-sidebar{gap:12px}
+.megan-shell .megan-nav{flex-shrink:0}
+.megan-shell .megan-nav button{padding:8px 10px;min-height:36px}
+.megan-shell .studio-navigation{padding:6px 0 0;gap:4px}
+.megan-shell .studio-navigation .studio-group-toggle{
+ display:flex;align-items:center;gap:9px;min-height:35px;width:100%;padding:7px 10px;text-align:left;
+ border:1px solid transparent;border-radius:9px;color:var(--muted);font-size:11px;white-space:nowrap;
+}
+.megan-shell .studio-navigation .studio-group-toggle:hover,.megan-shell .studio-navigation .studio-group-toggle[aria-expanded=true]{
+ background:var(--surface);color:var(--text)
+}
+.megan-shell .studio-navigation .studio-group-toggle svg{flex-shrink:0}
+.megan-shell .studio-navigation .studio-group-toggle .studio-chevron{margin-left:auto;transition:transform .18s ease}
+.megan-shell .studio-navigation .studio-group-toggle[aria-expanded=true] .studio-chevron{transform:rotate(180deg)}
+.megan-shell .studio-tool-list{display:flex;flex-direction:column;gap:2px;width:100%;padding-left:7px}
+.megan-shell .studio-tool-list[hidden]{display:none!important}
+.megan-shell .studio-tool-list a{min-height:34px;padding:7px 10px}
+.megan-shell .history{flex:1 1 140px;min-height:110px;overscroll-behavior:contain}
+.megan-shell .history .history-label{position:sticky;top:0;z-index:1;background:var(--sidebar);padding-top:4px}
+.megan-shell .sidebar-footer{padding-top:9px}
+.megan-shell .sidebar-footer .storage-status{padding:6px 8px 9px}
+@media(min-width:761px){
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .studio-tool-list{align-items:center;padding-left:0}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .studio-navigation .studio-group-toggle{width:42px;height:40px;padding:0;gap:0;justify-content:center}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .studio-navigation .studio-group-toggle .studio-chevron{display:none}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .megan-nav button{min-height:40px;padding:0}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .history{display:none}
+}
+@media(max-height:800px){
+ .megan-shell .megan-sidebar{gap:8px}
+ .megan-shell .sidebar-footer .storage-status{padding:5px 6px 7px}
+}
+@media(prefers-reduced-motion:reduce){.megan-shell .studio-navigation .studio-group-toggle .studio-chevron{transition:none}}
+
+
+/* Keep account controls available without permanently spending history space on status cards. */
+.megan-shell .megan-nav{gap:1px}
+.megan-shell .megan-nav button{min-height:31px;padding:6px 10px}
+.megan-shell .sidebar-footer{padding-top:5px}
+.megan-shell .sidebar-footer .account-status-toggle{
+ display:flex;align-items:center;gap:8px;min-height:30px;width:100%;padding:5px 8px;
+ text-align:left;border-radius:8px;font-size:11px;color:var(--muted)
+}
+.megan-shell .sidebar-footer .account-status-toggle:hover{background:var(--surface);color:var(--text)}
+.megan-shell .account-status-toggle>span:first-of-type{flex:1;min-width:0}
+.megan-shell .account-status-toggle[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.megan-shell .account-status-list[hidden]{display:none!important}
+.megan-shell .sidebar-footer .sidebar-settings{padding:6px 8px;min-height:32px}
+.megan-shell .sidebar-footer .privacy-nav{padding:5px 8px;min-height:27px}
+@media(min-width:761px){
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .account-status-toggle,
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .account-status-list{display:none!important}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .megan-nav button{min-height:40px;padding:0}
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .sidebar-footer .sidebar-settings,
+ .megan-shell[data-sidebar-collapsed=true] .megan-sidebar .sidebar-footer .privacy-nav{padding:0}
+}

@@ -33,6 +33,9 @@ with sync_playwright() as p:
   page.route('**/*',route);page.add_init_script('''(()=>{const original=window.fetch.bind(window);window.__fixtureChatCalls=0;window.fetch=(url,options)=>{if(!String(url).endsWith('/api/chat'))return original(url,options);window.__fixtureChatCalls++;const encoder=new TextEncoder();return Promise.resolve(new Response(new ReadableStream({start(c){const emit=o=>c.enqueue(encoder.encode(JSON.stringify(o)+'\\n'));emit({type:'route',provider:'openrouter',modelId:'openrouter/free',fallback:false,reasoning:false});emit({type:'delta',content:'\\x60\\x60\\x60html\\n<main><h1>Stream'});setTimeout(()=>{emit({type:'delta',content:' completed</h1></main>\\n\\x60\\x60\\x60'});emit({type:'done',provider:'openrouter',modelId:'openrouter/free',latency:1,truncated:false});c.close();},2200)}}),{headers:{'Content-Type':'application/x-ndjson'}}));};})();''');page.on('domcontentloaded',lambda:load_count.append(1));page.goto(base+'/workspace');page.get_by_text('fixture-a@example.invalid').wait_for(state='attached');page.evaluate('window.__workspaceSentinel=123')
   def nav(name,kind='link'):
    if width<=760:page.get_by_role('button',name='Open navigation').click()
+   if name in ('Deep reasoning','Intelligence Tools','Deep research','Connected apps','Image Studio','Video Studio'):
+    toggle=page.get_by_role('button',name='Intelligence & Create',exact=True)
+    if toggle.get_attribute('aria-expanded')=='false':toggle.click()
    loc=page.get_by_role(kind,name=name,exact=True)
    loc.click()
   box=page.get_by_role('textbox',name='Message Megan');box.fill('Keep this unsent chat draft')

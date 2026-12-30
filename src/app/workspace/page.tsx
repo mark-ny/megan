@@ -101,6 +101,9 @@ export default function HomePage() {
   const [localTasks, setLocalTasks] = useState<Record<string, { summary: ConversationSummary; messages: Message[]; system: string }>>({});
   const [loaded, setLoaded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [studioOpen,setStudioOpen]=useState(false);
+  const [accountDetailsOpen,setAccountDetailsOpen]=useState(false);
+  const studioToggle=useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState('');
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [activeProjectId,setActiveProjectId]=useState<string|undefined>(undefined);
@@ -853,9 +856,9 @@ export default function HomePage() {
     if(id!=='workspace')cancelSkillSelection(); // retain draft and web options when changing panes
     if (id === 'execution') setExecutionVisited(true);
     if (id === 'agents') setAgentsVisited(true);
-    setTab(id); setSidebarOpen(false);
+    setTab(id); setSidebarOpen(false); setStudioOpen(false);
   }
-  useEffect(()=>{if(tab==='execution')setExecutionVisited(true);if(tab==='agents')setAgentsVisited(true);},[tab]);
+  useEffect(()=>{if(tab==='execution')setExecutionVisited(true);if(tab==='agents')setAgentsVisited(true);setStudioOpen(false);},[tab]);
   const toolShell=useMemo<WorkspaceToolShellValue>(()=>({active:true,account:account?{...account,keys:{openrouter:account.keys.openrouter,google:account.keys.google,tavily:Boolean(account.keys.tavily),cloudflare:Boolean(account.keys.cloudflare)}}:null,view:tab,onNavigate:selectTab,onDialog:dialog=>dialog==='signin'?openAccount():openKeys()}),[tab,account,modalOpen,setTab]);
   const navigateAnchor=(event:React.MouseEvent<HTMLAnchorElement>,view:WorkspaceView)=>{if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();selectTab(view);};
   const providerLabel = (m: AIModel) => m.provider === 'google' ? 'Google AI Studio' : 'OpenRouter';
@@ -872,17 +875,24 @@ export default function HomePage() {
           {([['workspace','Chat',MessageSquare],['compare','Compare models',Columns2],['models','Model library',Cpu],['knowledge','Knowledge',BookOpen],['projects','Projects',BookOpen],['execution','Artifacts',PanelsTopLeft],['skills','Skills',BookOpen],['agents','Agents',Workflow]] as const).map(([id,label,Icon]) => <button key={id} title={label} aria-label={label} onClick={() => selectTab(id)} className={tab===id?'active':''} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id && <span className="nav-dot"/>}</button>)}
         </nav>
         <nav className="studio-navigation" aria-label="Creative and reasoning tools">
-          <span className="section-label">INTELLIGENCE &amp; CREATE</span>
-          {([['reasoning','Deep reasoning',BrainCircuit],['intelligence','Intelligence Tools',Cpu],['deep-research','Deep research',Search],['connectors','Connected apps',KeyRound],['image','Image Studio',ImageIcon],['video','Video Studio',Film]] as const).map(([id,label,Icon])=><a key={id} title={label} aria-label={label} href={workspaceHref(id)} onClick={event=>navigateAnchor(event,id)} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id&&<span className="nav-dot"/>}</a>)}
+          <button type="button" ref={studioToggle} className="studio-group-toggle" aria-label="Intelligence & Create" title="Intelligence & Create" aria-expanded={studioOpen} aria-controls="studio-tool-list" onClick={()=>setStudioOpen(v=>!v)}>
+            <Sparkles size={17}/><span>Intelligence &amp; Create</span><ChevronDown className="studio-chevron" size={15}/>
+          </button>
+          <div id="studio-tool-list" className="studio-tool-list" hidden={!studioOpen}>
+            {([['reasoning','Deep reasoning',BrainCircuit],['intelligence','Intelligence Tools',Cpu],['deep-research','Deep research',Search],['connectors','Connected apps',KeyRound],['image','Image Studio',ImageIcon],['video','Video Studio',Film]] as const).map(([id,label,Icon])=><a key={id} title={label} aria-label={label} href={workspaceHref(id)} onClick={event=>{navigateAnchor(event,id);if(event.defaultPrevented){setStudioOpen(false);if(!mobile)studioToggle.current?.focus();}}} aria-current={tab===id?'page':undefined}><Icon size={17}/><span>{label}</span>{tab===id&&<span className="nav-dot"/>}</a>)}
+          </div>
         </nav>
         <button type="button" className="sidebar-rail-only rail-history" title="Show conversation history" aria-label="Show conversation history" onClick={()=>expandSidebarSection('.history')}><History size={18}/></button>
         <section className="history" aria-label="Recent conversations" tabIndex={-1}><div className="section-label history-label">RECENT CONVERSATIONS<span>{allTasks.length}</span></div>
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">{historyState.loading?'Loading saved conversations…':'Your conversations will appear here.'}</p>}
         </section>
         <div className="sidebar-footer" role="group" aria-label="Account and sync status" tabIndex={-1}>
-          <button type="button" className="sidebar-rail-only" title={historyState.unsaved.length?'Expand account — unsaved conversations':historyState.error?'Expand account — history sync needs attention':'Expand account and sync status'} aria-label="Expand account and sync status" onClick={()=>expandSidebarSection('.sidebar-footer')}><ShieldCheck size={18}/></button>
+          <button type="button" className="sidebar-rail-only" title={historyState.unsaved.length?'Expand account — unsaved conversations':historyState.error?'Expand account — history sync needs attention':'Expand account and sync status'} aria-label="Expand account and sync status" onClick={()=>{setAccountDetailsOpen(true);expandSidebarSection('.sidebar-footer')}}><ShieldCheck size={18}/></button>
+          <button type="button" className="account-status-toggle" aria-label="Account & sync" aria-expanded={accountDetailsOpen} aria-controls="account-status-list" title={historyState.error?'History sync needs attention':historyState.unsaved.length?'Unsaved chats — expand for details':historyState.pending?'Syncing conversations':'Account and conversation sync'} onClick={()=>setAccountDetailsOpen(v=>!v)}><ShieldCheck size={15}/><span>{historyState.error?'Sync needs attention':historyState.unsaved.length?'Unsaved chats':historyState.pending?'Syncing conversations':'Account & sync'}</span><span className={`status-dot ${historyState.error||historyState.unsaved.length?'':'connected'}`}/><ChevronDown size={13}/></button>
+          <div id="account-status-list" className="account-status-list" hidden={!accountDetailsOpen}>
           {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{if(historyState.unsaved.length&&!window.confirm('Some conversation drafts are not saved. Sign out and discard these local copies? Export or recover them first if needed.'))return;chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>openAccount()}>Sign in</button>}</div>}
           <div className="storage-status"><ShieldCheck size={17}/><div><strong>{historyClient?(historyState.pending?'Syncing conversations…':historyState.loading?'Loading history…':historyState.unsaved.length?'Unsaved local conversation':'Private cloud history'):serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{historyClient?(historyState.error?'History sync needs attention':historyState.pending?'Saving to your account':historyState.loading?'Reading account history':historyState.unsaved.length?'Keep this tab open or copy your text':'Synced to your account'):serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div>{historyClient&&historyState.error&&<button className="icon-button" title={historyState.error} aria-label="Refresh conversation history" onClick={()=>void historyClient.refresh()}><RefreshCw size={15}/></button>}</div>
+          </div>
           <button onClick={() => openKeys()} className="sidebar-settings" title="Connections" aria-label="Connections"><KeyRound size={16}/><span className="rail-label">Connections</span><span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" title="Privacy &amp; API keys" aria-label="Privacy & API keys" href={workspaceHref('privacy')} onClick={event=>navigateAnchor(event,'privacy')} aria-current={tab==='privacy'?'page':undefined}><ShieldCheck className="privacy-shield" size={17}/><span className="rail-label">Privacy &amp; API keys</span><ArrowRight className="privacy-arrow" size={13}/></a>
         </div>
       </aside>

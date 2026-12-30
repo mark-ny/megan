@@ -60,8 +60,12 @@ with sync_playwright() as p:
   item=nav.get_by_role('button',name=name,exact=True)
   assert item.is_visible() and item.get_attribute('title')==name
  tools=page.get_by_role('navigation',name='Creative and reasoning tools')
+ tool_toggle=tools.get_by_role('button',name='Intelligence & Create',exact=True)
+ assert tool_toggle.get_attribute('aria-expanded')=='false'
+ tool_toggle.click()
  for name in ['Deep reasoning','Intelligence Tools','Deep research','Connected apps','Image Studio','Video Studio']:
   assert tools.get_by_role('link',name=name,exact=True).count()+tools.get_by_role('button',name=name,exact=True).count()==1
+ tool_toggle.click()
  nav.get_by_role('button',name='Model library',exact=True).click()
  assert page.get_by_role('button',name='Expand sidebar',exact=True).is_visible()
  assert nav.get_by_role('button',name='Model library',exact=True).get_attribute('aria-current')=='page'
