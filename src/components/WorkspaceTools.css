@@ -1,0 +1,19 @@
+/* Tool pages share the existing shell; preserve their own controls and responsive design. */
+.megan-shell .studio-navigation a[aria-current=page]{background:#ffffff18;color:var(--text);box-shadow:inset 2px 0 white}
+.megan-shell .studio-navigation a .nav-dot{margin-left:auto;flex-shrink:0}
+.megan-shell .studio-navigation a svg:last-child{margin-left:0;opacity:1}
+.megan-shell .privacy-nav[aria-current=page]{color:var(--text);font-weight:500}
+.workspace-tool-host{min-width:0;min-height:0;flex:1;width:100%;overflow:auto;overscroll-behavior:contain;container-type:inline-size;background:var(--bg)}
+.workspace-tool-host[hidden],.workspace-chat-layout[hidden],.workspace-tool-host [data-tool-hidden]{display:none!important}
+.workspace-tool-host .document-nav,.workspace-tool-host .connector-page>header,.workspace-tool-host .workspace-standalone-nav{display:none!important}
+.workspace-tool-host>.megan-document,.workspace-tool-host>.connector-page,.workspace-tool-host>div{min-height:100%;min-width:0;max-width:100%;}
+.workspace-tool-host .document-footer{padding:18px 24px}
+.workspace-tool-host .document-footer a[href='/']{display:none}
+.workspace-tool-host .connector-page{padding:clamp(20px,4cqw,52px);background:var(--bg)}
+.workspace-tool-host .connector-intro{margin:20px 0 30px}
+.workspace-tool-host .connector-intro h1{font-size:clamp(36px,7cqw,72px)}
+.workspace-tool-host .document-content{padding:clamp(28px,5cqw,64px) 20px 48px}
+.workspace-tool-host .document-content h1{font-size:clamp(36px,7cqw,64px)}
+.workspace-tool-host .reasoning-main,.workspace-tool-host main{min-width:0;max-width:100%}
+@container (max-width:800px){.workspace-tool-host .connector-page{padding:24px 14px}.workspace-tool-host .connector-grid{grid-template-columns:1fr}}
+@container (max-width:900px){.workspace-tool-host [data-workspace-columns]{grid-template-columns:minmax(0,1fr)}.workspace-tool-host .reasoning-heading-note{display:none}}

@@ -1,6 +1,6 @@
 'use client';
+import {WorkspaceToolLink,useWorkspaceToolShell} from '@/components/WorkspaceToolShell';
 import {useEffect,useMemo,useRef,useState,memo} from 'react';
-import Link from 'next/link';
 import {ArrowUpRight,ArrowRight,BrainCircuit,Scale,Zap,RefreshCw,Square,Copy,Check,ShieldCheck,Clock3,Layers,AlertCircle} from 'lucide-react';
 import BrandIcon from './BrandIcon';
 import dynamic from 'next/dynamic';
@@ -24,9 +24,11 @@ const EXAMPLES=['Compare two architecture choices and give a recommendation','Fi
 const EMPTY:Catalog={openrouter:[],google:[],openrouterVerified:false};
 
 export default function ReasoningStudio(){
+  const shell=useWorkspaceToolShell();
   const [catalog,setCatalog]=useState<Catalog>(EMPTY),[catalogBusy,setCatalogBusy]=useState(true);
   const [provider,setProvider]=useState<Provider>('openrouter'),[mode,setMode]=useState<ReasoningMode>('balanced'),[model,setModel]=useState(FREE_ROUTER);
-  const [account,setAccount]=useState<Account>({user:null,keys:{openrouter:false,google:false}}),[ownerKeys,setOwnerKeys]=useState({openrouter:false,google:false});
+  const [localAccount,setAccount]=useState<Account>({user:null,keys:{openrouter:false,google:false}}),[ownerKeys,setOwnerKeys]=useState({openrouter:false,google:false});
+  const account=shell?.account??localAccount;
   const [temporaryKey,setTemporaryKey]=useState(''),[googleConsent,setGoogleConsent]=useState(false),[providerFallback,setProviderFallback]=useState(false);
   const [prompt,setPrompt]=useState(''),[answer,setAnswer]=useState(''),[status,setStatus]=useState<'idle'|'routing'|'working'|'complete'|'partial'|'error'|'stopped'>('idle');
   const [notice,setNotice]=useState(''),[actualModel,setActualModel]=useState(''),[actualControl,setActualControl]=useState(''),[elapsed,setElapsed]=useState(0),[lastJob,setLastJob]=useState<Job|null>(null),[copied,setCopied]=useState(false);
@@ -44,7 +46,7 @@ export default function ReasoningStudio(){
   }
   useEffect(()=>{
     const controller=new AbortController();void refresh(controller.signal);
-    void fetch('/api/account',{cache:'no-store',signal:controller.signal}).then(r=>r.ok?r.json():null).then(a=>{if(a)setAccount(a)}).catch(()=>{});
+    if(!shell)void fetch('/api/account',{cache:'no-store',signal:controller.signal}).then(r=>r.ok?r.json():null).then(a=>{if(a)setAccount(a)}).catch(()=>{});
     void fetch('/api/health',{cache:'no-store',signal:controller.signal}).then(r=>r.ok?r.json():null).then(h=>{if(h?.serverKeys)setOwnerKeys(h.serverKeys)}).catch(()=>{});
     return()=>{controller.abort();abort.current?.abort();};
   },[]);
@@ -115,11 +117,11 @@ export default function ReasoningStudio(){
   async function copy(){try{await navigator.clipboard.writeText(answer);setCopied(true);setTimeout(()=>setCopied(false),1400)}catch{setNotice('Clipboard permission unavailable. Select and copy the answer instead.');}}
   const phase=busy?(status==='routing'?'Resolving capability':'Generating answer'):status==='complete'?'Complete':status==='partial'?'Partial answer':status==='stopped'?'Stopped':status==='error'?'Request failed':'Ready';
   return <div className="megan-document reasoning-shell">
-    <header className="document-nav"><Link className="document-brand" href="/"><BrandIcon/> Megan.</Link><div className="reasoning-nav"><Link href="/workspace" className="document-cta">Workspace <ArrowUpRight size={16}/></Link></div></header>
+    <header className="document-nav"><WorkspaceToolLink className="document-brand" href="/"><BrandIcon/> Megan.</WorkspaceToolLink><div className="reasoning-nav"><WorkspaceToolLink href="/workspace" className="document-cta">Workspace <ArrowUpRight size={16}/></WorkspaceToolLink></div></header>
     <main className="reasoning-main">
       <div className="reasoning-kicker"><span><BrainCircuit size={15}/> INTELLIGENCE / REASONING STUDIO</span><span className="reasoning-badge"><span/> {catalog.openrouterVerified?'LIVE MODEL CATALOG':'CATALOG UNVERIFIED'}</span></div>
       <div className="reasoning-heading"><div><h1>Think beyond<br/>the first answer.</h1><p>Choose a supported reasoning depth and work through difficult questions with a clear answer, key assumptions and useful checks.</p></div><div className="reasoning-heading-note"><Layers size={24}/><span>03 MODES<br/>02 PROVIDERS</span></div></div>
-      <div className="reasoning-grid">
+      <div className="reasoning-grid" data-workspace-columns>
         <aside className="reasoning-panel reasoning-controls">
           <div className="reasoning-section-heading"><span>01 / Configure</span><button type="button" className="reasoning-icon" onClick={()=>void refresh()} disabled={catalogBusy||busy} aria-label="Refresh reasoning models"><RefreshCw size={15} className={catalogBusy?'spin':''}/></button></div>
           <fieldset disabled={busy}><legend>Provider</legend><div className="reasoning-provider"><button aria-pressed={provider==='openrouter'} onClick={()=>switchProvider('openrouter')}>OpenRouter <small>Zero-price models</small></button><button aria-pressed={provider==='google'} onClick={()=>switchProvider('google')}>Google AI Studio <small>Quota / billing applies</small></button></div></fieldset>
@@ -156,6 +158,6 @@ export default function ReasoningStudio(){
       </div>
       <div className="reasoning-footer-note"><ShieldCheck size={18}/><p>Provider capabilities and rate limits may change. The OpenRouter route verifies zero pricing on each request; it never switches to paid models. Google uses your project and may charge. Reasoning controls are preferences, not guarantees of accuracy, latency or exact token use. This studio does not connect external tools or perform background research.</p></div>
     </main>
-    <footer className="document-footer"><span>MEGAN / REASONING STUDIO</span><Link href="/privacy">Privacy <ArrowUpRight size={13}/></Link></footer>
+    <footer className="document-footer"><span>MEGAN / REASONING STUDIO</span><WorkspaceToolLink href="/privacy">Privacy <ArrowUpRight size={13}/></WorkspaceToolLink></footer>
   </div>;
 }

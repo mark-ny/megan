@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Code2, FileText, Download, Eye, ShieldCheck, Monitor, Smartphone, Terminal, ArrowUpRight } from 'lucide-react';
 import {
   ARTIFACT_KINDS, ARTIFACT_LIMIT_BYTES, ARTIFACT_TEMPLATES,
@@ -27,6 +27,7 @@ export type ExecutionPanelProps = {
 
 export default function ExecutionPanel({ initialArtifact, onUseInChat }: ExecutionPanelProps = {}) {
   const [artifact, setArtifact] = useState<Artifact>(() => initialArtifact || { ...ARTIFACT_TEMPLATES[0] });
+  const templateBaseline=useRef<Artifact>({...artifact});
   const [preview, setPreview] = useState<{ html: string; removed: number; artifact: Artifact } | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -38,6 +39,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
   const [versions,setVersions]=useState<{artifact:Artifact;createdAt:number}[]>([]);
   const [selectedVersion,setSelectedVersion]=useState('');
   const [diff,setDiff]=useState(false);
+  const [advanced,setAdvanced]=useState(false);
 
   function renderPreview(value: Artifact) {
     try {
@@ -54,6 +56,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
 
   useEffect(() => {
     const value = initialArtifact || { ...ARTIFACT_TEMPLATES[0] };
+    templateBaseline.current={...value};
     setArtifact(value);
     renderPreview(value);
   }, [initialArtifact]);
@@ -66,7 +69,11 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
   }
 
   function loadTemplate(template: Artifact) {
+    const baseline=templateBaseline.current;
+    const changed=artifact.source!==baseline.source||artifact.title!==baseline.title||artifact.kind!==baseline.kind;
+    if((changed||versions.length>0)&&!window.confirm('Replace this draft and clear its tab-only revisions? Download anything you want to keep before switching templates.'))return;
     const value = { ...template };
+    templateBaseline.current={...value};
     stopRun();setArtifact(value);setVersions([]);setSelectedVersion('');setDiff(false);
     setPlan(null);
     renderPreview(value);
@@ -131,13 +138,13 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
     <section className={styles.panel} aria-label="Execution studio">
       <header className={styles.header}>
         <div className={styles.heading}><span className={styles.headingIcon}><Code2 size={25}/></span><div><p className={styles.eyebrow}>Megan / Execution studio</p><h1>Build, preview, export.</h1></div></div>
-        <p className={styles.lede}>Turn an idea into an editable website, document or code artifact. Your drafts stay in this browser tab until you choose to export or send them.</p>
-        <div className={styles.guard}><ShieldCheck size={16}/> Static preview by default · Explicit limited JavaScript run</div>
+        <p className={styles.lede}>Edit, preview and export websites, documents and code. Drafts and revisions stay in this tab; download to keep a permanent copy.</p>
+        <div className={styles.guard}><ShieldCheck size={16}/> Isolated preview · Nothing runs automatically</div>
       </header>
 
-      <div className={styles.templates} aria-label="Artifact templates">
+      <details className={styles.disclosure} aria-label="Artifact templates"><summary>Start from a template</summary><div className={styles.templates}>
         {ARTIFACT_TEMPLATES.map(template => <button type="button" className={styles.template} key={template.title} onClick={() => loadTemplate(template)}><FileText size={15}/>{template.title}</button>)}
-      </div>
+      </div></details>
 
       <div className={styles.workspace}>
         <section className={styles.card} aria-label="Artifact editor">
@@ -151,10 +158,15 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
           <label className={styles.label} htmlFor="megan-artifact-source">Source</label>
           <textarea id="megan-artifact-source" className={styles.editor} spellCheck={false} aria-label="Artifact source" value={artifact.source}
             maxLength={ARTIFACT_LIMIT_BYTES} onChange={e => edit({ source: e.target.value })} />
-          <label className={styles.label}>Session revisions<select className={styles.field} value={selectedVersion} onChange={e=>{setSelectedVersion(e.target.value);setDiff(false)}}><option value="">Pick a saved revision</option>{versions.map((v,i)=><option value={i} key={i}>Version {i+1} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></label><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{const invalid=validateArtifact(artifact);if(invalid){setError(invalid);return;}setVersions(old=>[...old,{artifact:{...artifact},createdAt:Date.now()}].slice(-8));setNotice('Revision saved in this tab.');}}>Save revision</button><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>{setDiff(true)}}>Compare draft</button><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>{const v=versions[Number(selectedVersion)];if(v){stopRun();setArtifact({...v.artifact});renderPreview(v.artifact);setDiff(false);setNotice('Restored to draft. Save revision to retain it.');}}}>Restore revision</button></div>{diff&&selectedVersion!==''&&versions[Number(selectedVersion)]&&<div className={styles.diff} aria-label="Artifact revision diff"><button type="button" onClick={()=>setDiff(false)}>Close diff</button>{artifactDiff(versions[Number(selectedVersion)].artifact.source,artifact.source).lines.map((line,i)=><pre key={i} data-kind={line.kind}>{line.kind==='added'?'+ ':line.kind==='removed'?'- ':'  '}{line.text}</pre>)}</div>}<div className={styles.editorMeta}><span>{bytes.toLocaleString()} / {ARTIFACT_LIMIT_BYTES.toLocaleString()} bytes</span>{artifact.kind === 'json' && <button className={styles.textButton} type="button" onClick={formatJSON}>Format JSON</button>}</div>
+          <div className={styles.editorMeta}><span>{bytes.toLocaleString()} / {ARTIFACT_LIMIT_BYTES.toLocaleString()} bytes</span>{artifact.kind === 'json' && <button className={styles.textButton} type="button" onClick={formatJSON}>Format JSON</button>}</div>
           <div className={styles.actions}>
             <button className={styles.primary} type="button" onClick={() => {stopRun();renderPreview(artifact)}}><Eye size={16}/> Update preview</button>
             <button className={styles.button} type="button" onClick={() => download()}><Download size={16}/> {artifact.kind === 'html' ? 'Export safe HTML' : 'Download file'}</button>
+            <button type="button" className={styles.button} onClick={()=>{const invalid=validateArtifact(artifact);if(invalid){setError(invalid);return;}setVersions(old=>[...old,{artifact:{...artifact},createdAt:Date.now()}].slice(-8));setNotice('Revision saved in this tab.');}} title="Save a temporary revision in this browser tab">Save revision</button>
+          </div>
+          <details className={styles.disclosure}><summary>Versions and export options{versions.length>0?' · '+versions.length:''}</summary><div className={styles.disclosureBody}>
+            <p className={styles.small}>Revisions are tab-only. Switching templates clears them; download a copy to keep your work.</p>
+            <label className={styles.label}>Session revisions<select className={styles.field} value={selectedVersion} onChange={e=>{setSelectedVersion(e.target.value);setDiff(false)}}><option value="">Pick a saved revision</option>{versions.map((v,i)=><option value={i} key={i}>Version {i+1} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></label><div className={styles.actions}><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>setDiff(true)}>Compare draft</button><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>{const v=versions[Number(selectedVersion)];if(v){stopRun();setArtifact({...v.artifact});renderPreview(v.artifact);setDiff(false);setNotice('Restored to draft. Save revision to retain it.');}}}>Restore revision</button></div>{diff&&selectedVersion!==''&&versions[Number(selectedVersion)]&&<div className={styles.diff} aria-label="Artifact revision diff"><button type="button" onClick={()=>setDiff(false)}>Close diff</button>{artifactDiff(versions[Number(selectedVersion)].artifact.source,artifact.source).lines.map((line,i)=><pre key={i} data-kind={line.kind}>{line.kind==='added'?'+ ':line.kind==='removed'?'- ':'  '}{line.text}</pre>)}</div>}
             {artifact.kind === 'html' && <button className={styles.textButton} type="button" onClick={() => download(true)}>Download original source (.txt)</button>}
             {onUseInChat && <button className={styles.textButton} type="button" onClick={() => {
               const invalid = validateArtifact(artifact);
@@ -163,7 +175,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
               if (accepted === false) { setNotice('Source was not attached; your artifact is unchanged.'); return; }
               setNotice('Added to the chat draft for review. Nothing sent.');
             }}><ArrowUpRight size={14}/> Use as chat draft</button>}
-          </div>
+          </div></details>
           {error && <p className={styles.error} role="alert">{error}</p>}
           {notice && <p className={styles.notice} role="status">{notice}</p>}
         </section>
@@ -176,7 +188,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
             </div>
           </div>
           {stale && <p className={styles.notice} role="status">Source changed. Update the preview to see your edits.</p>}
-          <div className={styles.actions}>{run?<button type="button" className={styles.button} onClick={stopRun}>Stop run</button>:<button type="button" className={styles.button} disabled={!['html','javascript'].includes(artifact.kind)} onClick={()=>{setRun({...artifact});setError('');}}>Run limited JS</button>}</div><div className={styles.canvas}>
+          {['html','javascript'].includes(artifact.kind)&&<div className={styles.actions}>{run?<button type="button" className={styles.button} onClick={stopRun}>Stop run</button>:<button type="button" className={styles.button} disabled={!['html','javascript'].includes(artifact.kind)} onClick={()=>{setRun({...artifact});setError('');}}>Run limited JS</button>}</div>}<div className={styles.canvas}>
             {run?<ArtifactRunFrame artifact={run} className={viewport==='phone'?styles.phone:styles.frame} onStop={stopRun}/>:preview ? <iframe className={viewport === 'phone' ? styles.phone : styles.frame}
               title="Static artifact preview" sandbox="" referrerPolicy="no-referrer" srcDoc={preview.html}/>
               : <p className={styles.empty}>Update the preview to render your artifact.</p>}
@@ -186,14 +198,9 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
         </section>
       </div>
 
-      <div className={styles.secondary}>
-        <MacroSkillsPanel/>
-
-        <section className={styles.card} aria-label="Isolated runner">
-          <div className={styles.cardHeading}><div><span className={styles.kicker}>04 / Runner</span><h2><Terminal size={20}/> Isolated run plan</h2></div><span className={styles.badge}>Explicit run</span></div>
-          <p className={styles.small}>Full Node.js and Python may run only through a configured managed isolation provider. No automatic code execution.</p><ManagedSandboxRunner artifact={artifact}/>
+      {runnable&&<section className={styles.runnerCard} aria-label="Isolated runner"><div className={styles.cardHeading}><h2><Terminal size={19}/> Run code</h2><span className={styles.badge}>Approval required</span></div><ManagedSandboxRunner artifact={artifact}/><details className={styles.disclosure}><summary>Advanced execution plan</summary><div className={styles.disclosureBody}>
+          <p className={styles.small}>Inspect the fixed sandbox configuration. This is a dry run and never executes code.</p>
           <button type="button" className={styles.button} onClick={preparePlan} disabled={!runnable || planning}>{planning ? 'Preparing…' : 'Prepare dry-run plan'}</button>
-          {!runnable && <p className={styles.small}>Choose JavaScript or Python to inspect a possible execution plan. No code runs.</p>}
           {codePlan && <dl className={styles.plan}>
             <dt>Runtime</dt><dd>{codePlan.runtime}</dd>
             <dt>Fixed command</dt><dd><code>{codePlan.executable} {codePlan.args.join(' ')}</code></dd>
@@ -201,8 +208,8 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
             <dt>Resources</dt><dd>{SANDBOX_LIMITS.vcpus} vCPU, {SANDBOX_LIMITS.memoryMiB} MiB; {SANDBOX_LIMITS.commandMs / 1000}s command, {SANDBOX_LIMITS.lifetimeMs / 1000}s lifetime</dd>
             <dt>Plan digest</dt><dd><code className={styles.digest}>{codePlan.digest}</code></dd>
           </dl>}
-        </section>
-      </div>
+        </div></details></section>}
+      <details className={styles.advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>Advanced tools · Skill recommendations</summary>{advanced&&<div className={styles.disclosureBody}><MacroSkillsPanel/></div>}</details>
     </section>
   );
 }

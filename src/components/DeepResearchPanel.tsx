@@ -1,6 +1,6 @@
 'use client';
+import {WorkspaceToolLink,useWorkspaceToolShell} from '@/components/WorkspaceToolShell';
 import {useEffect,useRef,useState} from 'react';
-import Link from 'next/link';
 import {suggestQueries,validateResearchPlan,type DeepResearchEvent,type ResearchCoverage,type ResearchSource,type ResearchSynthesis} from '@/lib/tools/deep-research';
 import {textReportHtml} from '@/lib/tools/data';
 import styles from '@/app/intelligence-tools/tools.module.css';
@@ -43,7 +43,7 @@ export default function DeepResearchPanel({account}:Props){
   return ['# '+(reportQuestion||question),'',status,'',...(synthesis?['## '+(synthesis.modelId?'AI evidence synthesis':'Extractive evidence digest'),...synthesis.claims.map(s=>'- '+s.text+' '+s.sourceIds.map(n=>'[S'+n+']').join(' ')),'','## Limitations',...synthesis.limitations.map(s=>'- '+s)]:[]),'','## Sources',...sources.map(s=>'[S'+s.id+'] '+s.title+'\n'+s.url+'\nRetrieved '+s.checkedAt+'\n'+s.excerpt),'','## Steps',...log].join('\n\n');
  }
  return <section className={styles.panel}><h2>Deep research</h2><p>Start with a public question, approve a plan, collect independent evidence, check coverage, run one adaptive follow-up and build a cited report. Basic Tavily searches use one credit each. Your free plan and pay-as-you-go settings must be correct; no paid fallback is attempted.</p>
- {!account?.user||!account.keys.tavily?<p><Link href="/workspace?connections=1">Sign in and save a free-plan Tavily key in Connections.</Link></p>:null}
+ {!account?.user||!account.keys.tavily?<p><WorkspaceToolLink href="/workspace?connections=1">Sign in and save a free-plan Tavily key in Connections.</WorkspaceToolLink></p>:null}
  <label>Public research question<textarea rows={3} maxLength={500} disabled={busy} value={question} onChange={e=>{setQuestion(e.target.value);setQueries([]);resetConsent();}} placeholder="Compare verified capabilities of two frameworks"/></label><button disabled={busy||!question.trim()} onClick={plan}>Create research plan</button>
  {queries.length>0&&<><p>Edit the initial queries below. The follow-up uses only your approved question or query and a fixed independent-evidence or contrary-evidence suffix, never instructions from sources.</p>
  {queries.map((q,i)=><label key={i}>Initial search {i+1}<input value={q} maxLength={1000} disabled={busy} onChange={e=>{setQueries(old=>old.map((x,n)=>n===i?e.target.value:x));resetConsent();}}/></label>)}

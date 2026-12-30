@@ -65,21 +65,27 @@ with sync_playwright() as p:
         safe = Path(file.path()).read_text()
         assert '<script>' not in safe and 'onerror=' not in safe and 'href=' not in safe
         assert 'script-src' in safe and 'Safe title' in safe
+        page.get_by_text('Versions and export options',exact=True).click()
         with page.expect_download() as event:
             page.get_by_role('button',name='Download original source (.txt)').click()
         raw = event.value
         assert raw.suggested_filename.endswith('.html.txt') and Path(raw.path()).read_text()==attacks
+        page.get_by_text('Start from a template',exact=True).click()
+        page.once('dialog',lambda dialog: dialog.accept())
         page.get_by_role('button',name='Project brief',exact=True).click()
         frame.get_by_role('heading',name='Project brief').wait_for()
         editor.fill('# Test\n<img src=x onerror=alert(1)>')
         page.get_by_role('button',name='Update preview').click()
         frame.get_by_role('heading',name='Test').wait_for()
         assert frame.locator('img').count()==0
+        page.once('dialog',lambda dialog: dialog.accept())
         page.get_by_role('button',name='Data record',exact=True).click()
         editor.fill('{"x":1}')
         page.get_by_role('button',name='Format JSON').click()
         assert editor.input_value()=='{\n  "x": 1\n}\n'
+        page.once('dialog',lambda dialog: dialog.accept())
         page.get_by_role('button',name='JavaScript utility',exact=True).click()
+        page.get_by_text('Advanced execution plan',exact=True).click()
         page.get_by_role('button',name='Prepare dry-run plan').click()
         page.get_by_text('node main.mjs',exact=True).wait_for()
         assert page.get_by_text('Denied; no open ports',exact=True).count()==1

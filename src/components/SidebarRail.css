@@ -1,0 +1,50 @@
+/* Desktop-only compact navigation; no document scaling and no chat remount. */
+.megan-shell .sidebar-rail-only,.megan-shell .desktop-sidebar-toggle{display:none}
+@media(min-width:761px){
+ .megan-shell .desktop-sidebar-toggle{display:inline-flex;flex-shrink:0;width:38px;height:38px}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar{
+   width:68px;flex:0 0 68px;padding:18px 8px 12px;align-items:stretch;gap:11px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin
+ }
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .brand{
+   justify-content:center;padding:0;gap:0;flex-shrink:0
+ }
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .brand-emblem{width:42px;height:42px;flex-shrink:0}
+ /* Keep the navigation text available to assistive technology even in the icon rail. */
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .brand>div,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .new-task .rail-label,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav .section-label,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(button,a)>span:not(.nav-dot),
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-settings .rail-label,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .privacy-nav .rail-label{
+   position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0
+ }
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .new-task{width:42px;height:42px;align-self:center;justify-content:center;padding:0;flex-shrink:0;gap:0}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .megan-nav,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .studio-navigation{align-items:center;gap:4px;padding-left:0;padding-right:0}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(button,a),
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-settings,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .privacy-nav,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-rail-only{
+   width:42px;max-width:100%;height:40px;min-height:40px;padding:0;margin:0;display:inline-flex;align-items:center;justify-content:center;gap:0;position:relative;border-radius:10px;color:var(--muted);flex-shrink:0;text-decoration:none
+ }
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(button,a).active{
+   color:var(--text);background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent)
+ }
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(button,a):hover,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-settings:hover,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .privacy-nav:hover,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-rail-only:hover{background:var(--surface);color:var(--text)}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar :is(nav,.sidebar-footer) svg{flex-shrink:0;opacity:1;margin:0}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav .nav-dot,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(a,button) .studio-external-icon,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar nav :is(a,button)>svg:not(:first-child),
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .history,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .storage-status,
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .privacy-nav .privacy-arrow{display:none}
+ .megan-shell .megan-sidebar .privacy-nav .privacy-shield{display:none}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .privacy-nav .privacy-shield{display:block}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-footer{display:flex;align-items:center;flex-direction:column;gap:4px;margin-top:auto;padding-top:8px}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .rail-history{align-self:center;margin-bottom:0}
+ .megan-shell[data-sidebar-collapsed="true"] .megan-sidebar .sidebar-settings .status-dot{position:absolute;right:6px;top:6px;margin:0;box-shadow:0 0 0 2px var(--sidebar)}
+}
+@media(max-width:760px){.megan-shell .megan-sidebar .privacy-nav .privacy-shield{display:none}}

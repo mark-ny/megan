@@ -1,4 +1,5 @@
 'use client';
+import {WorkspaceToolLink,useWorkspaceToolShell} from '@/components/WorkspaceToolShell';
 import {useEffect,useRef,useState} from 'react';
 import {Link2} from 'lucide-react';
 import type {ChatContext} from '@/lib/intelligence/task-context';
@@ -29,5 +30,5 @@ export default function ConnectorChatTools({accountId,disabled,onStage}:Props){
  <button className="secondary-button" type="button" disabled={!status||busy||!approved||disabled||(mcp&&!query.trim())} onClick={()=>void run()}>{busy?'Reading…':'Run approved read'}</button>
  {result&&<><strong>Review result before sending to an AI model</strong><pre style={{whiteSpace:'pre-wrap',maxHeight:220,overflow:'auto',overflowWrap:'anywhere'}}>{result.text}</pre><button className="secondary-button" type="button" disabled={disabled} onClick={()=>{if(onStage(result)){setResult(null);setOpen(false)}}}>Attach reviewed result to this message</button></>}
  </>}
- {error&&<p role="alert">{error}</p>}<a href="/connectors" target="_blank" rel="noopener noreferrer">Manage connections and permissions ↗</a></div>}</div>
+ {error&&<p role="alert">{error}</p>}<WorkspaceToolLink href="/connectors">Manage connections and permissions</WorkspaceToolLink></div>}</div>
 }
