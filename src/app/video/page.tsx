@@ -162,7 +162,8 @@ export default function VideoStudio(){
           <div className={styles.credentials}>
             <div className={styles.heading}><span><KeyRound size={14}/> Your connection</span>{canUseVault&&<span className={styles.tag}>Vault available</span>}</div>
             {canUseVault&&<label className={styles.check}><input type="checkbox" checked={useVault} disabled={Boolean(busy)||unresolved} onChange={e=>setUseVault(e.target.checked)}/> Use my encrypted saved OpenRouter key</label>}
-            {(!canUseVault||!useVault)&&<><label htmlFor="vs-key">OpenRouter key (this tab only)</label><input id="vs-key" value={key} onChange={e=>setKey(e.target.value)} type="password" disabled={Boolean(busy)||unresolved} placeholder="sk-or-v1-…" autoComplete="off" maxLength={220}/><p className={styles.micro}>Never saved by Video Studio. <Link href="/workspace?signin=1">Sign in</Link> to use the encrypted vault.</p></>}
+            {(!canUseVault||!useVault)&&<><label htmlFor="vs-key">OpenRouter key (this tab only)</label><input id="vs-key" value={key} onChange={e=>setKey(e.target.value)} type="password" disabled={Boolean(busy)||unresolved} placeholder="sk-or-v1-…" autoComplete="off" maxLength={220}/><p className={styles.micro}>Never saved by Video Studio. <Link href="/workspace?connections=1">Connections</Link> can save one encrypted OpenRouter key across both media studios.</p></>}
+            <p className={styles.micro}><Link href="/workspace?connections=1">Manage saved API keys in Connections ↗</Link></p>
             <p className={styles.micro}>Your prompt and optional image are sent to OpenRouter/model provider only after confirmation. Generated clips request no sound.</p>
           </div>
           <button className={styles.primary} type="button" disabled={locked||!valid||!credentialReady} onClick={()=>void review()}><Sparkles size={17}/>{busy==='quote'?'Checking live price…':'Review generation cost'}<ArrowUpRight size={17}/></button>

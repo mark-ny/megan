@@ -4,7 +4,7 @@ import BrandIcon from '@/components/BrandIcon';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
 
-type Account={user:{id:string;email:string}|null;keys?:{openrouter?:boolean};vaultAvailable?:boolean};
+type Account={user:{id:string;email:string}|null;keys?:{openrouter?:boolean;cloudflare?:boolean};vaultAvailable?:boolean};
 async function json<T>(url:string,init?:RequestInit):Promise<T>{
  const res=await fetch(url,{...init,cache:'no-store'});
  const body=await res.json();
@@ -21,6 +21,7 @@ export default function ImageStudio(){
  const [key,setKey]=useState('');
  const [cfId,setCfId]=useState('');
  const [cfToken,setCfToken]=useState('');
+ const [cfSaved,setCfSaved]=useState(true);
  const [cfPlan,setCfPlan]=useState(false);
  const [cfQuota,setCfQuota]=useState(false);
  const [freeOnly,setFreeOnly]=useState(true);
@@ -48,7 +49,7 @@ export default function ImageStudio(){
  }
  useEffect(()=>{
   mounted.current=true;refresh();
-  void json<Account>('/api/account').then(a=>{if(mounted.current){setAccount(a);setSaved(Boolean(a.user&&a.keys?.openrouter))}}).catch(()=>{if(mounted.current)setSaved(false)});
+  void json<Account>('/api/account').then(a=>{if(mounted.current){setAccount(a);setSaved(Boolean(a.user&&a.keys?.openrouter));setCfSaved(Boolean(a.user&&a.keys?.cloudflare))}}).catch(()=>{if(mounted.current){setSaved(false);setCfSaved(false)}});
   return ()=>{mounted.current=false;catalogRequest.current?.abort();requestRef.current?.abort();if(objectRef.current)URL.revokeObjectURL(objectRef.current)};
  // Initial catalog lookup only; no generation side effect.
  // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,7 +58,7 @@ export default function ImageStudio(){
  const selected=models.find(m=>m.id===modelId);
  const spec:ImageSpec={modelId,ratio,prompt:prompt.trim(),freeOnly};
  const openrouterReady=!!(selected&&prompt.trim()&&(saved?account?.user&&account?.keys?.openrouter:key.trim()));
- const cloudflareReady=Boolean(prompt.trim()&&cfId.trim()&&cfToken.trim()&&cfPlan&&cfQuota);
+ const cloudflareReady=Boolean(prompt.trim()&&(cfSaved?account?.user&&account.keys?.cloudflare:cfId.trim()&&cfToken.trim())&&cfPlan&&cfQuota);
  async function getQuote(){
   if(locked.current||!openrouterReady)return;
   locked.current=true;setBusy('quote');clearQuote();
@@ -73,7 +74,7 @@ export default function ImageStudio(){
   locked.current=true;setBusy('generate');setError('');
   const controller=new AbortController();requestRef.current=controller;
   try{
-   const body=provider==='cloudflare'?{accountId:cfId.trim(),apiToken:cfToken.trim(),prompt:prompt.trim(),confirmFreePlan:cfPlan,confirmRemainingAllowance:cfQuota}
+   const body=provider==='cloudflare'?{...(cfSaved?{useSavedKey:true,accountId:account?.user?.id}:{useSavedKey:false,accountId:cfId.trim(),apiToken:cfToken.trim()}),prompt:prompt.trim(),confirmFreePlan:cfPlan,confirmRemainingAllowance:cfQuota}
     :{...spec,useSavedKey:saved,...(saved?{accountId:account?.user?.id}:{apiKey:key.trim()}),approval:{quoteId:quote!.quoteId,estimatedUsd:quote!.estimatedUsd,confirmed:true,paidConfirmed:approved}};
    const response=await fetch(provider==='cloudflare'?'/api/image/cloudflare':'/api/image',{...post(body),signal:controller.signal,cache:'no-store'});
    if(!response.ok){let msg='Generation failed. Check provider usage before retrying.';try{const data=await response.json();if(typeof data.error==='string')msg=data.error}catch{}throw new Error(msg);}
@@ -105,9 +106,11 @@ export default function ImageStudio(){
      <fieldset disabled={!!busy} className={styles.fieldset}>
       {provider==='cloudflare'?<>
        <div className={styles.info}><strong>FLUX.1-schnell</strong><p>10,000 free neurons daily on Workers Free, shared across your account. Free plan calls stop at the quota; a paid plan can charge overages. Megan cannot verify your plan or remaining quota.</p><a href="https://developers.cloudflare.com/workers-ai/get-started/rest-api/" target="_blank" rel="noreferrer">Set up Cloudflare API access ↗</a></div>
-       <label className={styles.field}>Cloudflare account ID<input value={cfId} onChange={e=>{setCfId(e.target.value);setCfPlan(false);setCfQuota(false)}} placeholder="32-character account ID" autoComplete="off" maxLength={32}/></label>
+       {account?.user&&account.keys?.cloudflare&&<label className={styles.check}><input type="checkbox" checked={cfSaved} onChange={e=>{setCfSaved(e.target.checked);setCfPlan(false);setCfQuota(false)}}/> Use my saved Cloudflare connection</label>}
+       {!cfSaved&&<><label className={styles.field}>Cloudflare account ID<input value={cfId} onChange={e=>{setCfId(e.target.value);setCfPlan(false);setCfQuota(false)}} placeholder="32-character account ID" autoComplete="off" maxLength={32}/></label>
        <label className={styles.field}>Workers AI API token<input type="password" value={cfToken} onChange={e=>{setCfToken(e.target.value);setCfPlan(false);setCfQuota(false)}} autoComplete="off" placeholder="Scoped Workers AI token" maxLength={200}/></label>
-       <div className={styles.hint}>Session only. Credentials are never stored here. Model-controlled image dimensions; 4 diffusion steps.</div>
+       </>}
+       <div className={styles.hint}>{cfSaved?'Saved credentials are decrypted only on the server when you generate.':'Session-only credentials are not stored here.'} <a href="/workspace?connections=1">Manage saved keys in Connections ↗</a>. Model-controlled image dimensions; 4 diffusion steps.</div>
       </>:<>
        <div className={styles.providerHead}><span>{catalog?catalog.freeCount+' free image variants listed':catalogMessage}</span><button type="button" onClick={refresh}>Refresh ↻</button></div>
        <div role="group" aria-label="Price filter" className={styles.switch}>
@@ -118,7 +121,7 @@ export default function ImageStudio(){
        <label className={styles.field}>Aspect ratio<select value={ratio} onChange={e=>{setRatio(e.target.value as ImageRatio);clearQuote()}} disabled={!selected}>{(selected?.ratios||['1:1']).map(r=><option key={r}>{r}</option>)}</select></label>
        {account?.user&&account.keys?.openrouter&&<label className={styles.check}><input type="checkbox" checked={saved} onChange={e=>setSaved(e.target.checked)}/> Use my saved OpenRouter key</label>}
        {!saved&&<label className={styles.field}>OpenRouter key (session only)<input type="password" value={key} onChange={e=>setKey(e.target.value)} maxLength={512} placeholder="sk-or-v1-…" autoComplete="off"/></label>}
-       <div className={styles.hint}>Google direct image APIs currently require paid access. OpenRouter quotes only verified fixed-price endpoints; unsupported models are excluded at quote time.</div>
+       <div className={styles.hint}>Manage your shared OpenRouter key in <a href="/workspace?connections=1">Connections ↗</a>. Google direct image APIs currently require paid access. OpenRouter quotes only verified fixed-price endpoints; unsupported models are excluded at quote time.</div>
       </>}
       <label className={styles.field}><span className={styles.label}>02 / DESCRIBE YOUR IMAGE</span><textarea placeholder="A cinematic architectural concept, glass and concrete, soft morning light…" value={prompt} onChange={e=>{setPrompt(e.target.value);clearQuote();setCfQuota(false)}} maxLength={IMAGE_PROMPT_MAX} rows={6}/><span className={styles.counter}>{prompt.length} / {IMAGE_PROMPT_MAX}</span></label>
       {provider==='cloudflare'?<>
