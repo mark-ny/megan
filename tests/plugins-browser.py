@@ -45,7 +45,7 @@ with sync_playwright() as p:
   expect(page.locator('.staged-context')).to_contain_text('Plugin: Calculator')
   assert not calls
   # Chat launcher lists only installed extensions and supports actual local formatting.
-  page.get_by_role('button',name='Plugins',exact=True).click()
+  page.get_by_role('button',name='Chat tools',exact=True).click();page.get_by_role('button',name='Plugins',exact=True).click()
   expect(page.get_by_role('button',name='JSON Toolkit',exact=True)).to_be_enabled()
   page.get_by_role('button',name='JSON Toolkit',exact=True).click()
   page.get_by_role('textbox',name='JSON input').fill('{"n":9007199254740999,"a": [1,2]}')

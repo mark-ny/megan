@@ -51,7 +51,7 @@ with sync_playwright() as p:
   assert not chats and prompt.input_value()=='Search the web for '+QUERY
   prompt.fill(PRIVATE)
   page.get_by_role('button',name='Search web',exact=True).click()
-  page.get_by_role('button',name='Edit public search query').click()
+  page.get_by_role('button',name='Chat tools',exact=True).click();page.get_by_role('button',name='Edit public search query').click()
   page.get_by_role('region',name='Public search query').get_by_label('Public search query').fill(QUERY)
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
   page.get_by_role('button',name='Send message').click()

@@ -45,9 +45,10 @@ with sync_playwright() as p:
  page.route('**/*',api)
  page.goto(BASE+'/workspace')
  page.get_by_text('fixture@example.invalid',exact=True).wait_for(state='attached')
- button=page.get_by_role('button',name='Connected apps & MCP')
+ def open_connector():
+  page.get_by_role('button',name='Chat tools',exact=True).click();page.get_by_role('button',name='Connected apps & MCP',exact=True).click()
  def open_tool(tool,query):
-  button.click()
+  open_connector()
   panel=page.locator('.connector-chat-tools')
   panel.get_by_label('Read-only tool').select_option(tool)
   panel.get_by_label('Query',exact=True).fill(query)
@@ -75,7 +76,7 @@ with sync_playwright() as p:
  run.click()
  page.wait_for_function("document.querySelector('.connector-chat-tools').innerText.includes('Reading')")
  # Closing aborts the fetch, or prevents an already-completed response reappearing.
- button.click()
+ page.get_by_role('button',name='Chat tools',exact=True).click()
  assert not panel.get_by_role('button',name='Attach reviewed result to this message').count()
  if held:
   try:held.pop().fulfill(json={'document':{'title':'late','text':LATE,'source':'https://developers.openai.com/mcp','truncated':False}})
@@ -90,7 +91,7 @@ with sync_playwright() as p:
  page.get_by_text('fixture@example.invalid',exact=True).wait_for(state='attached')
  assert PRIVATE not in page.locator('body').inner_text()
  assert not page.locator('.staged-context').count()
- button.click()
+ open_connector()
  panel=page.locator('.connector-chat-tools')
  panel.get_by_label('Read-only tool').wait_for()
  assert panel.locator('option[value=github]').count()==0

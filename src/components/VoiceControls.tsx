@@ -21,6 +21,7 @@ type Props={
   accountScope?:string;
   conversationScope?:string|null;
   navigationScope?:number;
+  panelOpen?:boolean;
 };
 type Pending={baseline:string|undefined;token:number;settled:boolean;scope:string|null};
 
@@ -84,6 +85,7 @@ export default function VoiceControls(props:Props){
    }
  },[props.accountScope,props.conversationScope,props.navigationScope,abortMic,cancelSpeech]);
 
+ useEffect(()=>{if(props.panelOpen===true){isOpen.current=true;setOpen(true)}else if(props.panelOpen===false&&isOpen.current)endVoice();},[props.panelOpen,endVoice]);
  useEffect(()=>{
    if(disabled){resetPending();resetContinuous();abortMic();cancelSpeech()}
    else if(busy&&active.current)abortMic();
@@ -185,12 +187,13 @@ export default function VoiceControls(props:Props){
  const localVoice=preferredLocalVoice(voices,voiceURI,lang);
  const readText=reply?.ready?reply.content:(!reply?props.textToRead:undefined);
  const languages=LANGUAGE_OPTIONS.some(([id])=>id===lang)?LANGUAGE_OPTIONS:[[lang,lang||'Browser language'],...LANGUAGE_OPTIONS];
- return <details className="voice-mode" open={open} onToggle={e=>{
+ return <details className="voice-mode" open={props.panelOpen??open} onToggle={e=>{
+   if(props.panelOpen!==undefined)return;
    const shown=e.currentTarget.open;if(shown===isOpen.current)return;
    if(shown){isOpen.current=true;setOpen(true)}
    else endVoice();
  }}>
-  <summary className="voice-summary"><AudioLines size={16} aria-hidden="true"/> Voice controls <span>Turn-based</span></summary>
+  <summary className="voice-summary" hidden={props.panelOpen!==undefined}><AudioLines size={16} aria-hidden="true"/> Voice controls <span>Turn-based</span></summary>
   <div className="voice-body">
    <p className="voice-help">{props.onSend?'Speak, review the editable message, then send. Megan uses your regular chat and selected model; this is not a live audio call.':'Dictate text into the editable draft, or read it with an on-device voice.'}</p>
    {available?<label className="voice-consent"><input type="checkbox" checked={consent} disabled={disabled} onChange={e=>{

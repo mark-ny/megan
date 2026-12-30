@@ -69,7 +69,7 @@ with sync_playwright() as p:
   assert len(remote)==2 and not unexpected
   tool.get_by_role('button',name='Attach reviewed result to chat').click()
   expect(page.locator('.staged-context')).to_contain_text('MCP: demo-docs/lookup')
-  page.get_by_role('button',name='Plugins',exact=True).click();page.get_by_role('button',name='Third-party',exact=True).click()
+  page.get_by_role('button',name='Chat tools',exact=True).click();page.get_by_role('button',name='Plugins',exact=True).click();page.get_by_role('button',name='Third-party',exact=True).click()
   chat=page.locator('.plugin-composer-popover').get_by_role('region',name='Third-party plugins')
   expect(chat.get_by_role('heading',name='Demo Docs')).to_be_visible()
   chat.get_by_role('button',name='Open',exact=True).click();chat.get_by_role('button',name='Review · Review skill').click()

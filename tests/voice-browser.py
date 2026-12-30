@@ -46,7 +46,7 @@ def fixture(page,calls):
 
 def play_test(page,mobile=False):
  calls=[];fixture(page,calls);page.goto(base+'/workspace')
- page.get_by_text('Voice controls',exact=False).first.click()
+ page.get_by_role('button',name='Voice controls',exact=True).click()
  mic=page.get_by_role('button',name='Start microphone')
  mic.wait_for()
  assert mic.is_disabled()
@@ -80,9 +80,9 @@ def play_test(page,mobile=False):
  page.evaluate('finishSpeech()')
  page.wait_for_function('window.voiceFixture.starts===2')
  assert len(calls)==1 # Automatic next mic, no automatic send.
- page.locator('.voice-summary').click() # Closing the disclosure revokes mic consent.
+ page.get_by_role('button',name='Voice controls',exact=True).click() # Closing the disclosure revokes mic consent.
  page.wait_for_function('window.voiceFixture.aborts>=1')
- page.locator('.voice-summary').click()
+ page.get_by_role('button',name='Voice controls',exact=True).click()
  assert page.get_by_role('button',name='Start microphone').is_disabled()
  assert not page.get_by_role('checkbox',name='Conversation mode',exact=False).is_checked()
  # Manual read aloud and interruption, don't restart microphone after stop.
@@ -103,7 +103,7 @@ def play_test(page,mobile=False):
  if page.locator('.voice-body').is_visible():
   assert page.get_by_role('button',name='Start microphone').is_disabled()
  else:
-  page.locator('.voice-summary').click()
+  page.get_by_role('button',name='Voice controls',exact=True).click()
   assert page.get_by_role('button',name='Start microphone').is_disabled()
 
 with sync_playwright() as p:
@@ -114,7 +114,7 @@ with sync_playwright() as p:
  page=browser.new_page(viewport={'width':320,'height':700},reduced_motion='reduce')
  calls=[];fixture(page,calls)
  page.add_init_script("Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:undefined});Object.defineProperty(window,'webkitSpeechRecognition',{configurable:true,value:undefined});Object.defineProperty(window,'speechSynthesis',{configurable:true,value:undefined});")
- page.goto(base+'/workspace');page.locator('.voice-summary').click()
+ page.goto(base+'/workspace');page.get_by_role('button',name='Voice controls',exact=True).click()
  page.get_by_text('Voice input is unavailable here.',exact=False).wait_for()
  assert page.get_by_role('textbox',name='Message Megan').is_visible()
  assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
