@@ -14,7 +14,7 @@ export default function WorkflowPanel({accountId,storedModelKey,onInspect}:{acco
   const data=await r.json();if(!r.ok)throw Error(typeof data.error==='string'?data.error:'Workflow workspace unavailable.');return data;
  },[endpoint]);
  const reload=useCallback(async(notify=true)=>{
-  try{const data=await req();if(mounted.current&&latest.current===accountId)setList(data);return data as List}
+  try{const data=await req();if(!data||!Array.isArray(data.workflows)||typeof data.schedulerReady!=='boolean'||data.workflows.some((w:Workflow)=>!w||typeof w.id!=='string'||!w.snapshot||!Array.isArray(w.snapshot.history)))throw Error('Workflow service returned an invalid response; saved agent runs are still available. Refresh workflows to retry.');if(mounted.current&&latest.current===accountId)setList(data);return data as List}
   catch(e){if(notify&&mounted.current&&latest.current===accountId)setError(e instanceof Error?e.message:'Workflow list unavailable.');return null}
  },[req,accountId]);
  useEffect(()=>{mounted.current=true;void reload();const timer=setInterval(()=>void reload(false),7000);return()=>{mounted.current=false;clearInterval(timer)}},[reload]);

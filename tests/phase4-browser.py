@@ -37,6 +37,7 @@ def add_routes(page,account):
     row['revision']+=1;return respond({'run':row})
    if body['action']=='delete':del bucket[id];return respond({'deleted':True})
    return respond({'error':'Unmocked action'},400)
+  if u.path=='/api/account/workflows':return respond({'conversations':[]} if account==A else {'workflows':[],'schedulerReady':False,'maxWorkflows':10,'maxOccurrences':14})
   if u.path=='/api/account/media':
    assert parse_qs(u.query)['accountId']==[account]
    if req.method=='GET':return respond({'receipts':media[account]})
@@ -61,7 +62,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/tmp/chromium'),headless=True,args=['--no-sandbox'])
  a=browser.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');add_routes(a,A);agents(a)
  a.get_by_label('Goal',exact=True).fill('Fixture research plan')
- a.get_by_text('Background scheduler is not configured',exact=False).wait_for()
+ a.get_by_text('Background scheduler is not configured for your account.',exact=False).wait_for()
  a.get_by_role('button',name='Create saved plan').click()
  a.get_by_role('button',name='Run / continue').click()
  a.get_by_text('completed · 2/8 steps',exact=False).wait_for(timeout=30000)
