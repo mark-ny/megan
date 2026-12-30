@@ -45,5 +45,14 @@ test('MCP registry uses only exact host, negotiated session, read-only list',asy
 });
 test('migration forced owner RLS and API never returns stored credential',()=>{
  const migration=readFileSync('migrations/008_account_connectors.sql','utf8');assert.match(migration,/FORCE ROW LEVEL SECURITY/);assert.match(migration,/account_id::text=current_setting\('megan.account_id',true\)/);
- const route=readFileSync('src/app/api/connectors/route.ts','utf8');assert.match(route,/sameOrigin\(req,true\)/);assert.match(route,/if\(!account\)/);assert.match(route,/return response\(\{items:await readItems/);
+ const route=readFileSync('src/app/api/connectors/route.ts','utf8');assert.match(route,/sameOrigin\(req,true\)/);assert.match(route,/if\(!account\)/);assert.match(route,/const items=await readItems/);
+});
+
+test('MCP approved call validates exact public query, schema, provider URL and text response',async()=>{
+ const {callDocsMcp,docsInput}=await import('../src/lib/connectors/mcp');
+ for(const url of ['http://developers.openai.com/path','https://developers.openai.com.evil.test/docs','https://developers.openai.com@169.254.169.254/docs','https://developers.openai.com:444/docs','https://developers.openai.com/docs?url=http://localhost','https://developers.openai.com/%2f%2fsecret'])assert.throws(()=>docsInput('fetch_openai_doc',url));
+ assert.throws(()=>docsInput('write_file','secret'));assert.throws(()=>docsInput('search_openai_docs','sk-or-v1-'+'x'.repeat(40)));
+ const calls:any[]=[];
+ const f=(async(u:any,i:any)=>{assert.equal(String(u),'https://developers.openai.com/mcp');assert.equal(i.redirect,'error');const b=JSON.parse(i.body);calls.push(b);if(b.method==='initialize')return response({jsonrpc:'2.0',id:1,result:{protocolVersion:'2025-03-26',capabilities:{tools:{}}}});if(b.method==='notifications/initialized')return new Response(null,{status:202});if(b.method==='tools/list')return response({jsonrpc:'2.0',id:2,result:{tools:[{name:'search_openai_docs',inputSchema:{type:'object',properties:{query:{type:'string'},limit:{type:'integer'}},required:['query']}}]}});assert.equal(b.method,'tools/call');assert.deepEqual(b.params,{name:'search_openai_docs',arguments:{query:'streaming',limit:3}});return response({jsonrpc:'2.0',id:3,result:{content:[{type:'text',text:'Documentation excerpt'},{type:'image',data:'discard'}]}})}) as typeof fetch;
+ const r=await callDocsMcp('openai-docs','search_openai_docs','streaming',f);assert.equal(r.text,'Documentation excerpt');assert.equal(calls.length,4);await assert.rejects(callDocsMcp('openai-docs','fetch_openai_doc','https://developers.openai.com/api/docs',f));assert.equal(calls.length,7);
 });

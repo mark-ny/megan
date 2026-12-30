@@ -11,8 +11,9 @@ export function useAccountHistory(accountId?:string){
   if(!client)return;client.open();
   // Refresh when returning to the browser to discover another device's chats.
   const refresh=()=>void client.refresh();
-  refresh();window.addEventListener('focus',refresh);
-  return()=>{window.removeEventListener('focus',refresh);client.close()}
+  const reconnect=()=>{client.retryUnsaved();refresh()};
+  refresh();window.addEventListener('focus',refresh);window.addEventListener('online',reconnect);
+  return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('online',reconnect);client.close()}
  },[client]);
  return {client,state};
 }

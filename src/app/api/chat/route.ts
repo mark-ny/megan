@@ -4,7 +4,8 @@ import { workspaceAuthorized, workspaceIsPrivate } from '@/lib/workspace-auth';
 import { DEFAULT_MODELS } from '@/lib/models';
 import { ensureSchema, getSql, hasDatabase } from '@/lib/db';
 import { getAccountProviderKey } from '@/lib/accounts/vault';
-import { resolveChatAccess } from '@/lib/intelligence/access';
+import {currentAccount} from '@/lib/accounts/auth';
+import { resolveChatAccess, assertAccountScope } from '@/lib/intelligence/access';
 import { ChatError, MAX_REQUEST_BYTES, MAX_DURATION_MS, CHAT_HEARTBEAT_MS, eventLine, readBounded, validateChat, type ChatRequest, type ChatEvent } from '@/lib/intelligence/protocol';
 import { runCompletion, type Completion } from '@/lib/intelligence/providers';
 
@@ -68,10 +69,11 @@ export async function POST(req: Request) {
     }
     request = validateChat(decoded, googleModels);
     if(request.accountId && !sameOrigin(req,true)) throw new ChatError(403,'Account requests require same-origin access.');
+    await assertAccountScope(request.accountId,currentAccount);
     access = resolveChatAccess({
-      owner, privateWorkspace, provider: request.provider, suppliedKey: request.apiKey?.trim() || (!owner && request.accountId ? await getAccountProviderKey(request.provider,request.accountId) : undefined),
+      owner:owner&&!request.accountId, privateWorkspace:privateWorkspace&&!request.accountId, provider: request.provider, suppliedKey: request.apiKey?.trim() || (request.accountId ? await getAccountProviderKey(request.provider,request.accountId) : undefined),
       ownerKey: request.provider === 'google' ? process.env.GOOGLE_AI_STUDIO_API_KEY : process.env.OPENROUTER_API_KEY,
-      databaseConfigured: hasDatabase(),
+      databaseConfigured: hasDatabase()&&!request.accountId,
     });
   } catch (error) {
     return errorResponse(error);

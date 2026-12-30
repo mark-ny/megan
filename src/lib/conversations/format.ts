@@ -14,8 +14,8 @@ export type SavedMessage={
  id:string;role:'user'|'assistant';content:string;provider?:'openrouter'|'google';
  modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[];
 };
-export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[]};
-export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string};
+export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[];projectId?:string;parentConversationId?:string};
+export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string;projectId?:string;parentConversationId?:string};
 export type SavedConversation={conversation:ConversationSummary;messages:SavedMessage[];systemPrompt:string};
 const probableSecret=/(?:tvly-[A-Za-z0-9_-]{15,250}|sk-or-v1-[A-Za-z0-9_-]{24,200}|AIza[A-Za-z0-9_-]{20,100}|AQ\.[A-Za-z0-9._~+/-]{16,509}={0,2})/;
 export const validConversationId=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x)&&!probableSecret.test(x);
@@ -26,10 +26,11 @@ const string=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=
 const bad=()=>new ChatError(400,'Invalid conversation snapshot. No history was overwritten.');
 const fields=(x:Record<string,unknown>,allowed:readonly string[])=>Object.keys(x).every(k=>allowed.includes(k));
 const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification','checkpoint','taskSystem','artifactVersions'] as const;
-const allowedSnapshot=['title','modelId','systemPrompt','messages'] as const;
+const allowedSnapshot=['title','modelId','systemPrompt','messages','projectId','parentConversationId'] as const;
 /** Reject transport credentials and arbitrary nested data; retain the exact user-visible conversation. */
 export function normalizeSnapshot(x:unknown):ConversationSnapshot{
  if(!object(x)||!fields(x,allowedSnapshot)||!string(x.title,200)||!x.title.trim()||!model(x.modelId)||!string(x.systemPrompt,50_000)||!Array.isArray(x.messages)||x.messages.length>MAX_MESSAGES)throw bad();
+ if(x.projectId!==undefined&&!validConversationId(x.projectId)||x.parentConversationId!==undefined&&!validConversationId(x.parentConversationId))throw bad();
  const ids=new Set<string>();
  const messages:SavedMessage[]=x.messages.map((m:unknown)=>{
   if(!object(m)||!fields(m,allowedMessage)||!validConversationId(m.id)||ids.has(m.id)||(m.role!=='user'&&m.role!=='assistant')||typeof m.content!=='string')throw bad();
@@ -62,7 +63,7 @@ export function normalizeSnapshot(x:unknown):ConversationSnapshot{
    ...(m.provider===undefined?{}:{provider:m.provider}),...(m.modelId===undefined?{}:{modelId:m.modelId}),...(m.modelName===undefined?{}:{modelName:m.modelName}),
    ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{}),...(checkpoint?{checkpoint}:{}),...(taskSystem!==undefined?{taskSystem}:{}),...(artifactVersions?{artifactVersions}:{})} as SavedMessage;
  });
- const snapshot={title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages};
+ const snapshot={title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages,...(x.projectId?{projectId:x.projectId as string}:{}),...(x.parentConversationId?{parentConversationId:x.parentConversationId as string}:{})};
  // Reject recognizable provider credentials pasted inadvertently, do not silently redact or truncate.
  if([snapshot.title,snapshot.modelId,snapshot.systemPrompt,...messages.flatMap(m=>[m.content,m.modelId??'',m.modelName??'',m.interruption??'',m.taskSystem??'',...(m.artifactVersions??[]).map(v=>v.source),...(m.context??[]).flatMap(c=>[c.title,c.text])])].some(s=>probableSecret.test(s)))throw new ChatError(400,'A possible provider key was found in this conversation. Remove the key before saving; existing cloud history was preserved.');
  if(snapshotBytes(snapshot)>MAX_CONVERSATION_BYTES)throw new ChatError(413,'Conversation exceeds the 1.5 MB cloud history limit. Export or start a new conversation; nothing was overwritten.');
@@ -71,7 +72,7 @@ export function normalizeSnapshot(x:unknown):ConversationSnapshot{
 export function snapshotBytes(snapshot:ConversationSnapshot){return new TextEncoder().encode(JSON.stringify(snapshot)).length}
 export function parseSave(x:unknown):{expectedRevision:number;snapshot:ConversationSnapshot}{
  if(!object(x)||!fields(x,[...allowedSnapshot,'expectedRevision'])||!validRevision(x.expectedRevision))throw bad();
- return {expectedRevision:x.expectedRevision,snapshot:normalizeSnapshot({title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages:x.messages})};
+ return {expectedRevision:x.expectedRevision,snapshot:normalizeSnapshot({title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages:x.messages,projectId:x.projectId,parentConversationId:x.parentConversationId})};
 }
 export function parseDelete(x:unknown){
  if(!object(x)||!fields(x,['expectedRevision'])||!validRevision(x.expectedRevision))throw bad();

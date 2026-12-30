@@ -5,12 +5,13 @@ import {ChatError} from '../intelligence/protocol';
 export const MAX_RUNS=30, MAX_DAILY_DRAFTS=24, LEASE_MS=40_000, SCHEDULE_WINDOW_MS=7*24*60*60*1000;
 export type Snapshot={job:Job;activeMs:number;dueAt:number|null};
 export type Run={id:string;revision:number;snapshot:Snapshot;leaseUntil:number|null;updatedAt:string};
+export type WorkflowGuard={id:string;revision:number;token:string};
 export type RunStore={
  list(account:string):Promise<Run[]>;
  read(account:string,id:string):Promise<Run|null>;
  create(account:string,snapshot:Snapshot):Promise<Run>;
  update(account:string,run:Run,snapshot:Snapshot):Promise<Run>;
- claim(account:string,run:Run,snapshot:Snapshot,token:string,leaseUntil:number,modelSteps:number):Promise<Run>;
+ claim(account:string,run:Run,snapshot:Snapshot,token:string,leaseUntil:number,modelSteps:number,workflow?:WorkflowGuard):Promise<Run>;
  finish(account:string,run:Run,snapshot:Snapshot,token:string):Promise<Run>;
  due(account:string,now:number):Promise<Run|null>;
  remove(account:string,run:Run):Promise<void>;
@@ -63,7 +64,7 @@ export const realDraft:DraftExecutor=async(task,job,apiKey,signal)=>{
  * Credentials never stored, sent back, or used on cron. Reserve quota before
  * external inference; if a lease expires, no automatic model replay.
  */
-export async function advance(store:RunStore,account:string,id:string,settings:{apiKey?:string;scheduled?:boolean;expectedRevision?:number;signal?:AbortSignal;now?:()=>number;draft?:DraftExecutor}={}):Promise<Run>{
+export async function advance(store:RunStore,account:string,id:string,settings:{apiKey?:string;scheduled?:boolean;expectedRevision?:number;signal?:AbortSignal;now?:()=>number;draft?:DraftExecutor;workflow?:WorkflowGuard}={}):Promise<Run>{
  let current=await store.read(account,id);if(!current)throw new ChatError(404,'Run not found.');
  if(settings.expectedRevision!==undefined&&current.revision!==settings.expectedRevision)throw new ChatError(409,'Run changed. Refresh before retrying.');
  const now=settings.now||Date.now;
@@ -89,7 +90,7 @@ export async function advance(store:RunStore,account:string,id:string,settings:{
  // Local approval tasks are only review records, even in model mode.
  const modelSteps=job.mode==='model'?next.tasks.filter(t=>!t.requiresApproval).length:0;
  const token=randomUUID();
- const running=await store.claim(account,current,{...snapshot,job},token,t0+LEASE_MS,modelSteps);
+ const running=await store.claim(account,current,{...snapshot,job},token,t0+LEASE_MS,modelSteps,settings.workflow);
  const remaining=Math.max(1,Math.min(25_000,job.budget.durationMs-snapshot.activeMs));
  const signal=AbortSignal.any([settings.signal||new AbortController().signal,AbortSignal.timeout(remaining)]);
  const outputs=await Promise.all(next.tasks.map(async task=>{

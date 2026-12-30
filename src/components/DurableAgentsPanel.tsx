@@ -4,6 +4,8 @@ import {Bot,Play,Pause,Calendar,Trash2,RefreshCw,Download} from 'lucide-react';
 import type {Run} from '@/lib/automation/runs';
 import {LIMITS} from '@/lib/agents/engine';
 import VoiceControls from './VoiceControls';
+import WorkflowPanel from './WorkflowPanel';
+import AgentCodeSandbox from './AgentCodeSandbox';
 type State={runs:Run[];schedulerEnabled:boolean;limits:{maxDailyModelSteps:number;maxRuns:number}};
 const button='rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm inline-flex gap-2 items-center disabled:opacity-50 disabled:cursor-not-allowed';
 const primary='rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] px-3 py-2 text-sm inline-flex gap-2 items-center disabled:opacity-50 disabled:cursor-not-allowed';
@@ -81,7 +83,8 @@ export default function DurableAgentsPanel({accountId,storedModelKey}:{accountId
  const waiting=active?.snapshot.job.tasks.filter(t=>t.status==='awaiting-approval')||[];
  const retry=active?.snapshot.job.tasks.some(t=>t.error?.startsWith('Interrupted before result'));
  return <section aria-labelledby="durable-agents-title" className="mx-auto w-full max-w-5xl space-y-4 px-3 py-5 sm:px-5">
-  <header><p className="text-xs uppercase text-[var(--accent)]">Account workspace / task runner</p><h2 id="durable-agents-title" className="text-xl font-bold mt-2">Persistent agent runs</h2><p className="text-sm text-[var(--muted)] mt-2">Saved across devices. Each step batch runs on demand; scheduled local plans only run when the scheduler is configured. Agents prepare drafts, not external actions.</p></header>
+  <header><p className="text-xs uppercase text-[var(--accent)]">Account workspace / task runner</p><h2 id="durable-agents-title" className="text-xl font-bold mt-2">Persistent agent runs</h2><p className="text-sm text-[var(--muted)] mt-2">Saved across devices. Run now or configure a recurring workflow. Agents prepare drafts, not external actions.</p></header>
+  <WorkflowPanel accountId={accountId} storedModelKey={storedModelKey} onInspect={runId=>{void reload(false).then(()=>setCurrentId(runId))}}/>
   <div className="border border-[var(--line)] rounded-2xl p-4 space-y-3">
     <label className="block text-sm">Goal<textarea className={input} rows={3} maxLength={LIMITS.maxGoal} value={goal} onChange={e=>{setGoal(e.target.value);requestId.current=''}} placeholder="What should the team prepare?"/></label>
     <VoiceControls disabled={!!busy} onTranscript={text=>{setGoal(g=>(g+" "+text).trim().slice(0,LIMITS.maxGoal));requestId.current=''}} textToRead={active?.snapshot.job.tasks.find(t=>t.role==='review')?.artifact?.text}/>
@@ -111,7 +114,7 @@ export default function DurableAgentsPanel({accountId,storedModelKey}:{accountId
     {(terminal(active)||active.snapshot.job.status==='ready')&&!hasLease&&<button type="button" className={button} onClick={()=>{if(confirm('Delete this saved run and its drafts?'))void apply(active,'delete')}}><Trash2 size={16}/> Delete</button>}
    </div>
    {waiting.map(t=><div key={t.id} className="rounded-xl border border-[var(--line)] p-3"><p className="text-sm">Review only: {t.title}. Approval records permission to prepare a draft; no send, publish, deploy or spending.</p><div className="flex gap-2 mt-2"><button className={button} onClick={()=>void apply(active,'approve',t.id)}>Approve preparation</button><button className={button} onClick={()=>void apply(active,'decline',t.id)}>Decline</button></div></div>)}
-   {active.snapshot.job.tasks.map(task=><details className="rounded-xl border border-[var(--line)] p-3" key={task.id}><summary className="text-sm cursor-pointer">{task.title} — {task.status}</summary><div className="text-xs mt-2 text-[var(--muted)]">{task.dependsOn.length?'After '+task.dependsOn.join(', '):'No prerequisites'}</div>{task.error&&<p className="text-sm mt-2">{task.error}</p>}{task.artifact&&<><pre className="text-sm whitespace-pre-wrap break-words mt-2">{task.artifact.text}</pre><ul className="text-xs text-[var(--muted)] mt-2">{task.artifact.evidence.map((e,i)=><li key={i}>{e.label}</li>)}</ul></>}</details>)}
+   {active.snapshot.job.tasks.map(task=><details className="rounded-xl border border-[var(--line)] p-3" key={task.id}><summary className="text-sm cursor-pointer">{task.title} — {task.status}</summary><div className="text-xs mt-2 text-[var(--muted)]">{task.dependsOn.length?'After '+task.dependsOn.join(', '):'No prerequisites'}</div>{task.error&&<p className="text-sm mt-2">{task.error}</p>}{task.artifact&&<><pre className="text-sm whitespace-pre-wrap break-words mt-2">{task.artifact.text}</pre><ul className="text-xs text-[var(--muted)] mt-2">{task.artifact.evidence.map((e,i)=><li key={i}>{e.label}</li>)}</ul>{task.role==='coding'&&<AgentCodeSandbox key={task.id+task.artifact.text} draft={task.artifact.text} completed={active.snapshot.job.status==='completed'&&task.status==='succeeded'&&task.artifact.kind==='model-draft'&&task.artifact.text.length<LIMITS.maxResult}/>}</>}</details>)}
   </div>}
   <p className="text-xs text-[var(--muted)]">Closing the tab stops launching new manual batches; server checkpoints remain available. A cancelled in-flight provider request may already have run; late results cannot replace the cancelled state. Free-model drafts remain unverified.</p>
  </section>;

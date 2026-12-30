@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Code2, FileText, Download, Eye, ShieldCheck, Monitor, Smartphone, Terminal, ArrowUpRight } from 'lucide-react';
 import {
   ARTIFACT_KINDS, ARTIFACT_LIMIT_BYTES, ARTIFACT_TEMPLATES,
@@ -10,6 +10,9 @@ import {
 import MacroSkillsPanel from './MacroSkillsPanel';
 import { prepareSandboxPlan, SANDBOX_LIMITS, type SandboxPlan } from '@/lib/execution/sandbox';
 import styles from './execution/ExecutionPanel.module.css';
+import ArtifactRunFrame from './ArtifactRunFrame';
+import {artifactDiff} from '@/lib/execution/revisions';
+import ManagedSandboxRunner from './ManagedSandboxRunner';
 
 const KIND_LABELS: Record<ArtifactKind, string> = {
   html: 'HTML page', markdown: 'Markdown document', text: 'Plain text',
@@ -30,6 +33,11 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
   const [viewport, setViewport] = useState<'desktop' | 'phone'>('desktop');
   const [plan, setPlan] = useState<SandboxPlan | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [run,setRun]=useState<Artifact|null>(null);
+  const stopRun=useCallback(()=>setRun(null),[]);
+  const [versions,setVersions]=useState<{artifact:Artifact;createdAt:number}[]>([]);
+  const [selectedVersion,setSelectedVersion]=useState('');
+  const [diff,setDiff]=useState(false);
 
   function renderPreview(value: Artifact) {
     try {
@@ -51,7 +59,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
   }, [initialArtifact]);
 
   function edit(patch: Partial<Artifact>) {
-    setArtifact(previous => ({ ...previous, ...patch }));
+    stopRun();setArtifact(previous => ({ ...previous, ...patch }));
     setPlan(null);
     setError('');
     setNotice('');
@@ -59,7 +67,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
 
   function loadTemplate(template: Artifact) {
     const value = { ...template };
-    setArtifact(value);
+    stopRun();setArtifact(value);setVersions([]);setSelectedVersion('');setDiff(false);
     setPlan(null);
     renderPreview(value);
   }
@@ -124,7 +132,7 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
       <header className={styles.header}>
         <div className={styles.heading}><span className={styles.headingIcon}><Code2 size={25}/></span><div><p className={styles.eyebrow}>Megan / Execution studio</p><h1>Build, preview, export.</h1></div></div>
         <p className={styles.lede}>Turn an idea into an editable website, document or code artifact. Your drafts stay in this browser tab until you choose to export or send them.</p>
-        <div className={styles.guard}><ShieldCheck size={16}/> Static, isolated previews · No automatic code execution</div>
+        <div className={styles.guard}><ShieldCheck size={16}/> Static preview by default · Explicit limited JavaScript run</div>
       </header>
 
       <div className={styles.templates} aria-label="Artifact templates">
@@ -143,9 +151,9 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
           <label className={styles.label} htmlFor="megan-artifact-source">Source</label>
           <textarea id="megan-artifact-source" className={styles.editor} spellCheck={false} aria-label="Artifact source" value={artifact.source}
             maxLength={ARTIFACT_LIMIT_BYTES} onChange={e => edit({ source: e.target.value })} />
-          <div className={styles.editorMeta}><span>{bytes.toLocaleString()} / {ARTIFACT_LIMIT_BYTES.toLocaleString()} bytes</span>{artifact.kind === 'json' && <button className={styles.textButton} type="button" onClick={formatJSON}>Format JSON</button>}</div>
+          <label className={styles.label}>Session revisions<select className={styles.field} value={selectedVersion} onChange={e=>{setSelectedVersion(e.target.value);setDiff(false)}}><option value="">Pick a saved revision</option>{versions.map((v,i)=><option value={i} key={i}>Version {i+1} · {new Date(v.createdAt).toLocaleString()}</option>)}</select></label><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{const invalid=validateArtifact(artifact);if(invalid){setError(invalid);return;}setVersions(old=>[...old,{artifact:{...artifact},createdAt:Date.now()}].slice(-8));setNotice('Revision saved in this tab.');}}>Save revision</button><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>{setDiff(true)}}>Compare draft</button><button type="button" className={styles.button} disabled={selectedVersion===''} onClick={()=>{const v=versions[Number(selectedVersion)];if(v){stopRun();setArtifact({...v.artifact});renderPreview(v.artifact);setDiff(false);setNotice('Restored to draft. Save revision to retain it.');}}}>Restore revision</button></div>{diff&&selectedVersion!==''&&versions[Number(selectedVersion)]&&<div className={styles.diff} aria-label="Artifact revision diff"><button type="button" onClick={()=>setDiff(false)}>Close diff</button>{artifactDiff(versions[Number(selectedVersion)].artifact.source,artifact.source).lines.map((line,i)=><pre key={i} data-kind={line.kind}>{line.kind==='added'?'+ ':line.kind==='removed'?'- ':'  '}{line.text}</pre>)}</div>}<div className={styles.editorMeta}><span>{bytes.toLocaleString()} / {ARTIFACT_LIMIT_BYTES.toLocaleString()} bytes</span>{artifact.kind === 'json' && <button className={styles.textButton} type="button" onClick={formatJSON}>Format JSON</button>}</div>
           <div className={styles.actions}>
-            <button className={styles.primary} type="button" onClick={() => renderPreview(artifact)}><Eye size={16}/> Update preview</button>
+            <button className={styles.primary} type="button" onClick={() => {stopRun();renderPreview(artifact)}}><Eye size={16}/> Update preview</button>
             <button className={styles.button} type="button" onClick={() => download()}><Download size={16}/> {artifact.kind === 'html' ? 'Export safe HTML' : 'Download file'}</button>
             {artifact.kind === 'html' && <button className={styles.textButton} type="button" onClick={() => download(true)}>Download original source (.txt)</button>}
             {onUseInChat && <button className={styles.textButton} type="button" onClick={() => {
@@ -168,12 +176,12 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
             </div>
           </div>
           {stale && <p className={styles.notice} role="status">Source changed. Update the preview to see your edits.</p>}
-          <div className={styles.canvas}>
-            {preview ? <iframe className={viewport === 'phone' ? styles.phone : styles.frame}
+          <div className={styles.actions}>{run?<button type="button" className={styles.button} onClick={stopRun}>Stop run</button>:<button type="button" className={styles.button} disabled={!['html','javascript'].includes(artifact.kind)} onClick={()=>{setRun({...artifact});setError('');}}>Run limited JS</button>}</div><div className={styles.canvas}>
+            {run?<ArtifactRunFrame artifact={run} className={viewport==='phone'?styles.phone:styles.frame} onStop={stopRun}/>:preview ? <iframe className={viewport === 'phone' ? styles.phone : styles.frame}
               title="Static artifact preview" sandbox="" referrerPolicy="no-referrer" srcDoc={preview.html}/>
               : <p className={styles.empty}>Update the preview to render your artifact.</p>}
           </div>
-          <p className={styles.small}>HTML and Markdown render in an opaque-origin sandbox. Scripts, external resources and navigation are disabled.</p>
+          <p className={styles.small}>{run?'Bounded JavaScript subset: click/input/change, arithmetic, text/value updates; no arbitrary JS, network, storage or navigation. Stop or auto-stop after 90 seconds.':'HTML and Markdown render in an opaque-origin sandbox. Scripts, external resources and navigation are disabled.'}</p>
           {preview && preview.removed > 0 && <p className={styles.notice} role="status">{preview.removed} unsupported elements or attributes omitted from the static preview.</p>}
         </section>
       </div>
@@ -182,8 +190,8 @@ export default function ExecutionPanel({ initialArtifact, onUseInChat }: Executi
         <MacroSkillsPanel/>
 
         <section className={styles.card} aria-label="Isolated runner">
-          <div className={styles.cardHeading}><div><span className={styles.kicker}>04 / Runner</span><h2><Terminal size={20}/> Isolated run plan</h2></div><span className={styles.badge}>Disabled</span></div>
-          <p className={styles.small}>Code execution needs an explicitly configured isolated provider and one-time approval for the exact code. It is not available in this release.</p>
+          <div className={styles.cardHeading}><div><span className={styles.kicker}>04 / Runner</span><h2><Terminal size={20}/> Isolated run plan</h2></div><span className={styles.badge}>Explicit run</span></div>
+          <p className={styles.small}>Full Node.js and Python may run only through a configured managed isolation provider. No automatic code execution.</p><ManagedSandboxRunner artifact={artifact}/>
           <button type="button" className={styles.button} onClick={preparePlan} disabled={!runnable || planning}>{planning ? 'Preparing…' : 'Prepare dry-run plan'}</button>
           {!runnable && <p className={styles.small}>Choose JavaScript or Python to inspect a possible execution plan. No code runs.</p>}
           {codePlan && <dl className={styles.plan}>

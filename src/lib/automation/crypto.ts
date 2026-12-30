@@ -1,5 +1,5 @@
 import {createCipheriv,createDecipheriv,createHmac,randomBytes} from 'node:crypto';
-type Domain='agent-run-v1'|'media-library-v1';
+type Domain='agent-run-v1'|'media-library-v1'|'agent-workflow-v1';
 function key(domain:Domain,secret:string){const raw=Buffer.from(secret,'base64');if(raw.length!==32)throw Error('Private storage unavailable.');return createHmac('sha256',raw).update('megan-'+domain).digest();}
 const aad=(domain:Domain,account:string,id:string,revision:number)=>Buffer.from(JSON.stringify(['megan',domain,account,id,revision]));
 export function sealPrivate(value:unknown,domain:Domain,account:string,id:string,revision:number,secret:string){

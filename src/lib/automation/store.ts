@@ -1,7 +1,7 @@
 import {ChatError} from '../intelligence/protocol';
 import {db,secret} from './db';
 import {openPrivate,sealPrivate} from './crypto';
-import {MAX_DAILY_DRAFTS,MAX_RUNS,type Run,type RunStore,type Snapshot} from './runs';
+import {MAX_DAILY_DRAFTS,MAX_RUNS,type Run,type RunStore,type Snapshot,type WorkflowGuard} from './runs';
 type Row=Record<string,unknown>;
 const conflict=()=>new ChatError(409,'Run changed or is active on another device. Refresh before retrying.');
 const domain='agent-run-v1' as const;
@@ -49,7 +49,7 @@ async function update(account:string,run:Run,snapshot:Snapshot){
  ]);
  if(!rows[0])throw conflict();return decode(account,rows[0]);
 }
-async function claim(account:string,run:Run,snapshot:Snapshot,token:string,leaseUntil:number,modelSteps:number){
+async function claim(account:string,run:Run,snapshot:Snapshot,token:string,leaseUntil:number,modelSteps:number,workflow?:WorkflowGuard){
  const sql=db(),revision=run.revision+1,cipher=sealPrivate(snapshot,domain,account,run.id,revision,secret());
  const [,,rows,usage]=await sql.transaction([
   sql`SELECT set_config('megan.account_id',${account},true)`,
@@ -58,6 +58,7 @@ async function claim(account:string,run:Run,snapshot:Snapshot,token:string,lease
     UPDATE megan_private.agent_runs SET revision=${revision},ciphertext=${cipher},status=${snapshot.job.status},due_at=${due(snapshot)}::timestamptz,
       lease_token=${token},lease_until=${new Date(leaseUntil).toISOString()}::timestamptz,updated_at=now()
     WHERE account_id=${account}::uuid AND id=${run.id} AND revision=${run.revision} AND lease_until IS NULL
+      AND (${workflow===undefined} OR EXISTS(SELECT 1 FROM megan_private.agent_workflows WHERE account_id=${account}::uuid AND id=${workflow?.id||''} AND revision=${workflow?.revision||0} AND lease_token=${workflow?.token||''} AND lease_until>now()))
       AND NOT EXISTS(SELECT 1 FROM megan_private.agent_runs WHERE account_id=${account}::uuid AND lease_until>now())
       AND (${modelSteps}=0 OR ${modelSteps}+(SELECT coalesce(max(model_steps),0) FROM megan_private.agent_daily_usage WHERE account_id=${account}::uuid AND usage_day=(now() AT TIME ZONE 'UTC')::date)<=${MAX_DAILY_DRAFTS})
     RETURNING *

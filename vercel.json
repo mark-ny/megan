@@ -2,5 +2,11 @@
   "framework": "nextjs",
   "regions": [
     "iad1"
+  ],
+  "crons": [
+    {
+      "path": "/api/agents/schedule",
+      "schedule": "0 5 * * *"
+    }
   ]
 }

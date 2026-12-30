@@ -1,0 +1,10 @@
+import {currentAccount} from '@/lib/accounts/auth';
+import {getAccountProviderKey} from '@/lib/accounts/vault';
+import {runStore} from '@/lib/automation/store';
+import {workflowStore} from '@/lib/automation/workflow-store';
+import {createWorkflowHandlers,schedulerReady} from '@/lib/automation/workflow-http';
+export const dynamic='force-dynamic';
+export const maxDuration=60;
+const api=createWorkflowHandlers({workflows:workflowStore,runs:runStore,currentAccount,getKey:a=>getAccountProviderKey('openrouter',a),schedulerReady});
+export const GET=api.list;
+export const POST=api.action;

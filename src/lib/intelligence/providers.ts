@@ -7,6 +7,7 @@ import { googleReasoningControl, googleReasoningParameters, routerReasoningParam
 
 import {fetchWithTransientRetry,retryDelay,waitForRetry} from './provider-retry';
 import {SKILL_CAPABILITY_BOUNDARY} from './task-context';
+import {sharedModelHealth,type ModelHealthTracker} from './model-health';
 import {ClarificationCapture,clarificationInstruction,parseRounds,type ClarificationQuestion} from './clarification';
 
 const RETRYABLE = new Set([408, 500, 502, 503, 504]);
@@ -14,7 +15,7 @@ export type Completion = { reply: string; provider: ChatRequest['provider']; mod
 
 export async function runCompletion(
   request: ChatRequest, key: string, signal: AbortSignal, onEvent: (event: ChatEvent) => void,
-  transport: typeof fetch = fetch
+  transport: typeof fetch = fetch, health:ModelHealthTracker|undefined=transport===fetch?sharedModelHealth:undefined
 ): Promise<Completion> {
   if(request.autoRotate&&(request.provider!=='openrouter'||request.routing!=='selected'||request.modelId===FREE_ROUTER||!isFreeModel(request.modelId)))throw new ChatError(400,'Automatic handoff requires an explicitly selected free OpenRouter text model.');
   let effective = request.modelId;
@@ -29,20 +30,20 @@ export async function runCompletion(
       const catalog=await readLiveFreeCatalog(AbortSignal.any([signal,AbortSignal.timeout(5000)]),transport);
       const estimate=(messages:ChatRequest['messages'])=>withContext({...request,messages}).reduce((sum,m)=>sum+m.content.length+24,system.length);
       const preferred=request.autoRotate?catalog.filter(m=>m.id===request.modelId):catalog;
-      smart=chooseSmartModel(preferred,task,estimate(routedMessages),request.rotation);
+      smart=chooseSmartModel(preferred,task,estimate(routedMessages),request.rotation,request.autoRotate?undefined:health);
       // Second pass: remove only complete older turns. Keep the exact current
       // user task and continuation tail/instruction, plus all attached context.
       const continuation=routedMessages.length>=3&&routedMessages.at(-1)?.role==='user'&&routedMessages.at(-1)?.content.startsWith('Continue exactly from the last character of the original answer.')&&routedMessages.at(-2)?.role==='assistant'&&routedMessages.at(-3)?.role==='user';
       const required=continuation?3:1;
       while(!smart&&routedMessages.length>required&&routedMessages[0].role==='user'&&routedMessages[1]?.role==='assistant'&&routedMessages.length-2>=required){
         routedMessages=routedMessages.slice(2);
-        smart=chooseSmartModel(preferred,task,estimate(routedMessages),request.rotation);
+        smart=chooseSmartModel(preferred,task,estimate(routedMessages),request.rotation,request.autoRotate?undefined:health);
       }
       // Manual selection is an initial preference, not permission to silently
       // substitute another model. A current live catalog mismatch/context
       // overflow is reported as a verified model exit for the browser handoff.
       if(!smart&&request.autoRotate)throw new ChatError(503,preferred.length?'The selected free model cannot fit this context.':'The selected model is not currently verified as a free text model.',false,{modelId:request.modelId,reason:preferred.length?'context-window':'provider-unavailable'});
-      if(!smart)throw new ChatError(503,'No other verified zero-price model fits this task and context. Your existing answer is preserved.');
+      if(!smart)throw new ChatError(503,'No other verified zero-price model fits this task and context or available models are cooling down. Your existing answer is preserved.');
       effective=smart.model.id;reasoning=smart.reasoning;
       if(reasoning)control=routerReasoningControl(smart.model.reasoningCapability,'balanced',smart.maxOutput);
     }catch(error){
@@ -116,6 +117,7 @@ export async function runCompletion(
         redirect: 'error',
       };
       let response:Response;
+      const providerStarted=Date.now();let firstTokenMs:number|undefined;
       if(smart){
         // Smart routing owns its model exits. Only a generic pre-output HTTP
         // 503 gets the bounded same-model retry policy; a typed error either
@@ -127,6 +129,7 @@ export async function runCompletion(
           let errorBody:unknown;
           try{const raw=await readBounded(response.body,64_000);errorBody=raw.trim()?JSON.parse(raw):undefined;}catch{errorBody=null;/* Malformed payload is not scope evidence. */}
           const reason=modelExitReason(response.status,errorBody,response.headers);
+          if(reason&&isSharedCapacitySignal(response.status,errorBody))health?.sharedFailure(effective,modelRetryDelay(response.headers,Date.now(),errorBody));
           if(reason)throw new ChatError(response.status,'Selected free model reached a model-specific limit.',false,{modelId:effective,reason,retryAfterMs:modelRetryDelay(response.headers,Date.now(),errorBody)});
           const generic=generic503(response.status,errorBody,response.headers);
           const delay=generic?retryDelay(response,retry):undefined;
@@ -152,6 +155,7 @@ export async function runCompletion(
       const emitAnswer = (text: string) => {
         if (!text) return;
         if (reply.length + text.length > MAX_REPLY_CHARS) throw new ChatError(502, 'Model response exceeded the output safety limit.');
+        if(firstTokenMs===undefined)firstTokenMs=Date.now()-providerStarted;
         reply += text;
         if (stream) onEvent({ type: 'delta', content: text });
       };
@@ -160,6 +164,7 @@ export async function runCompletion(
         if (!value || typeof value !== 'object' || value.error) {
           const code = Number(value?.error?.code);
           const reason=smart?modelExitReason(code,value,response.headers,effective):undefined;
+          if(reason&&isSharedCapacitySignal(code,value))health?.sharedFailure(effective,modelRetryDelay(response.headers,Date.now(),value));
           if(reason)throw new ChatError(code,'Selected free model reached a model-specific limit.',false,{modelId:effective,reason,retryAfterMs:modelRetryDelay(response.headers,Date.now(),value)});
           throw new ChatError(code===402||code===429?code:502, code===402||code===429?providerError(request.provider,code):'The provider reported a generation error.', RETRYABLE.has(code));
         }
@@ -213,6 +218,7 @@ export async function runCompletion(
       }
       if(smart&&truncated&&!reply.trim())throw new ChatError(502,'Selected free model exhausted its output budget without a visible answer.',false,{modelId:effective,reason:'output-limit'});
       if (!reply.trim()) throw new ChatError(502, truncated?'The model used its token limit without a visible answer. Try a lower reasoning depth or shorter prompt.':'No text returned by the model.');
+      if(smart&&firstTokenMs!==undefined)health?.success(effective,firstTokenMs);
       return { reply, provider: request.provider, modelId, truncated };
     } catch (error) {
       if (signal.aborted) throw new ChatError(504, 'Request timed out or was stopped.');
@@ -241,4 +247,12 @@ function providerError(provider: ChatRequest['provider'], status: number) {
   if (status === 503) return name + ' is temporarily unavailable (HTTP 503). Try again later; this does not establish that your quota is exhausted.';
   if (status === 404) return name + ' model is unavailable. Refresh the model library.';
   return name + ' returned HTTP ' + status + '.';
+}
+
+/** Only typed shared pool or provider availability envelopes qualify for process-wide cooldown. */
+function isSharedCapacitySignal(status:number,payload:unknown){
+ const meta=(payload as {error?:{metadata?:{limit_source?:string;error_type?:string}}}|undefined)?.error?.metadata;
+ return status===429&&meta?.limit_source==='upstream_provider_shared_pool'||
+  status===503&&meta?.error_type==='provider_overloaded'||
+  status===502&&meta?.error_type==='provider_unavailable';
 }

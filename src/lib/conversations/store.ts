@@ -7,11 +7,11 @@ function secret(){const s=process.env.MEGAN_KEY_ENCRYPTION_KEY;if(!s)throw Error
 type Row=Record<string,unknown>;
 const conflict=()=>new ChatError(409,'Conversation changed or was deleted on another device. Refresh before saving; existing cloud history was preserved.');
 const quota=()=>new ChatError(507,'Your cloud history storage limit has been reached. Export or delete conversations before saving new history.');
-const summaryData=(snapshot:ConversationSnapshot)=>({title:snapshot.title,modelId:snapshot.modelId,messageCount:snapshot.messages.length});
+const summaryData=(snapshot:ConversationSnapshot)=>({title:snapshot.title,modelId:snapshot.modelId,messageCount:snapshot.messages.length,projectId:snapshot.projectId,parentConversationId:snapshot.parentConversationId});
 function summarize(account:string,row:Row):ConversationSummary{
  const id=String(row.id),revision=Number(row.revision);
  const metadata=JSON.parse(openConversation(String(row.summary_ciphertext),account,id,revision,'summary',secret()));
- return {id,revision,updatedAt:new Date(String(row.updated_at)).toISOString(),title:metadata.title,modelId:metadata.modelId,messageCount:metadata.messageCount};
+ return {id,revision,updatedAt:new Date(String(row.updated_at)).toISOString(),title:metadata.title,modelId:metadata.modelId,messageCount:metadata.messageCount,...(metadata.projectId?{projectId:metadata.projectId}:{}),...(metadata.parentConversationId?{parentConversationId:metadata.parentConversationId}:{})};
 }
 export async function listConversations(account:string):Promise<ConversationSummary[]>{
  const sql=db();

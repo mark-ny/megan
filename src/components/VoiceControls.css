@@ -1,0 +1,20 @@
+.voice-mode{border-bottom:1px solid var(--line,#333);padding:0 0 8px;margin-bottom:6px;min-width:0}
+.voice-summary{display:flex;align-items:center;gap:8px;color:var(--muted,#b1b1b1);font-size:12px;cursor:pointer;padding:5px 0;min-height:30px;list-style:none}
+.voice-summary::-webkit-details-marker{display:none}
+.voice-summary span{margin-left:auto;font-size:10px;text-transform:uppercase;letter-spacing:.05em;opacity:.8}
+.voice-mode[open] .voice-summary{color:#fff}
+.voice-body{padding:10px 0 2px;max-height:min(42vh,330px);overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:9px;min-width:0}
+.voice-help,.voice-consent,.voice-notice{font-size:11px;line-height:1.55;color:var(--muted,#b4b4b4);overflow-wrap:anywhere;margin:0}
+.voice-consent{display:flex;align-items:flex-start;gap:8px}
+.voice-consent input{accent-color:#fff;margin-top:3px;flex:none}
+.voice-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+.voice-settings label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted,#bbb);min-width:0}
+.voice-settings select{background:#141414;color:#fff;border:1px solid var(--line,#333);padding:6px;border-radius:6px;max-width:100%;min-width:0;font:inherit}
+.voice-settings input[type=range]{accent-color:#fff;width:100%}
+.voice-actions{display:flex;flex-wrap:wrap;gap:6px}
+.voice-actions button{font:inherit;font-size:11px;display:inline-flex;align-items:center;gap:6px;padding:7px 10px;min-height:36px;max-width:100%;white-space:normal}
+.voice-actions .voice-recording{border:1px solid #f89999;color:#f89999;background:#261517;border-radius:9px}
+.voice-transcript{font-size:12px;overflow-wrap:anywhere;border-left:2px solid #777;padding:8px 10px;margin:0;background:#151515;color:#f0f0f0}
+.voice-notice{color:#ddd}
+.voice-mode button:focus-visible,.voice-summary:focus-visible,.voice-mode input:focus-visible,.voice-mode select:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media(max-width:600px){.voice-body{max-height:min(35vh,260px)}.voice-actions button{min-height:42px}.voice-summary{min-height:40px}}

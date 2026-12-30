@@ -1,5 +1,6 @@
 import type {FreeCatalogModel} from './catalog';
 import type {TaskKind,RotationState,ModelExit} from './protocol';
+import type {ModelHealthTracker} from './model-health';
 
 export const TASK_KINDS=['coding','reasoning','writing','general','conversation','media'] as const;
 /** Classify the requested deliverable first; attached skill names are secondary
@@ -37,12 +38,12 @@ export function classifyTask(prompt:string,skillTitles:readonly string[]=[]):Tas
 }
 
 export type SmartChoice={model:FreeCatalogModel;maxOutput:number;reasoning:boolean;contextEstimate:number};
-export function chooseSmartModel(models:FreeCatalogModel[],task:TaskKind,inputChars:number,rotation?:RotationState):SmartChoice|undefined{
+export function chooseSmartModel(models:FreeCatalogModel[],task:TaskKind,inputChars:number,rotation?:RotationState,health?:ModelHealthTracker):SmartChoice|undefined{
  if(!Number.isSafeInteger(inputChars)||inputChars<0)return;
  const blocked=new Set(rotation?.blocked??[]);
  const used=new Set(rotation?.used??[]);
  const candidates=models.flatMap(model=>{
-  if(blocked.has(model.id))return [];
+  if(blocked.has(model.id)||health&&!health.available(model.id))return [];
   const room=model.contextLength-inputChars-1024;
   if(room<1024)return [];
   const reasoning=(task==='reasoning'||task==='coding')&&model.reasoning;
@@ -60,7 +61,7 @@ export function chooseSmartModel(models:FreeCatalogModel[],task:TaskKind,inputCh
   else if(task==='media')score=(f?.multimodal||model.vision?6:0)+(f?.perception?5:0)+(f?.instructionTuned?2:0)-(f?.codingAgent?4:0);
   else if(task==='writing')score=(model.writing?10:0)+(f?.instructionTuned?6:0)+(direct?3:0)-(f?.codingAgent?4:0)-(f?.agentSpecialist?2:0);
   else score=(f?.instructionTuned?7:0)+(direct?5:0)+(task==='conversation'&&f?.highThroughput?1:0)-(f?.codingAgent?5:0)-(f?.agentSpecialist?3:0)-(f?.deepReasoning?2:0);
-  return [{model,maxOutput,reasoning,contextEstimate:inputChars,score:score-(maxOutput<Math.min(4096,outputTarget)?(task==='coding'||task==='reasoning'?8:3):0)}];
+  return [{model,maxOutput,reasoning,contextEstimate:inputChars,score:score-(health?.penalty(model.id)??0)-(maxOutput<Math.min(4096,outputTarget)?(task==='coding'||task==='reasoning'?8:3):0)}];
  }).sort((a,b)=>b.score-a.score||b.maxOutput-a.maxOutput||
    ((task==='coding'||task==='reasoning')&&inputChars>64000?b.model.contextLength-a.model.contextLength:0)||
    a.model.id.localeCompare(b.model.id));

@@ -1,22 +1,26 @@
 import {currentAccount} from '@/lib/accounts/auth';
+import {readBounded,ChatError} from '@/lib/intelligence/protocol';
 import {sameOrigin} from '@/lib/accounts/origin';
 import {ConnectorError,googleConfigured,isConnector,isGoogle,privateHeaders,queryValue,validPAT} from '@/lib/connectors/protocol';
 import {status,save,remove,read} from '@/lib/connectors/store';
 import {accessToken,cookieName,startGoogle,tokenValue} from '@/lib/connectors/oauth';
 import {readItems} from '@/lib/connectors/adapters';
-import {discoverMcp,MCP_SERVERS} from '@/lib/connectors/mcp';
+import {discoverMcp,callDocsMcp,MCP_SERVERS} from '@/lib/connectors/mcp';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const response=(value:unknown,code=200,extra:HeadersInit={})=>Response.json(value,{status:code,headers:{...privateHeaders,...extra}});
-function error(e:unknown){return e instanceof ConnectorError?response({error:e.message},e.status):response({error:'Connector operation unavailable. Check configuration or try again.'},503)}
+function error(e:unknown){return (e instanceof ConnectorError||e instanceof ChatError)?response({error:e.message},e.status):response({error:'Connector operation unavailable. Check configuration or try again.'},503)}
 export async function GET(){const account=await currentAccount();try{return response({signedIn:!!account,accountId:account?.id??null,googleConfigured:googleConfigured(),connected:account?await status(account.id):[],servers:MCP_SERVERS})}catch(e){return error(e)}}
 export async function POST(req:Request){
  if(!sameOrigin(req,true))return response({error:'Invalid origin.'},403);
  const account=await currentAccount();if(!account)return response({error:'Sign in to use connected apps.'},401);
  try{
-  const raw=await req.text();if(raw.length>4096)throw new ConnectorError(400,'Connector request too large.');const b=JSON.parse(raw);
+  if(Number(req.headers.get('content-length')||0)>4096)throw new ConnectorError(413,'Connector request too large.');
+  const raw=await readBounded(req.body,4096);let b;try{b=JSON.parse(raw)}catch{throw new ConnectorError(400,'Invalid connector request.')};
+  if(!b||typeof b!=='object'||Array.isArray(b))throw new ConnectorError(400,'Invalid connector request.');
   if(b.expectedAccountId!==account.id)throw new ConnectorError(401,'Your account changed. Refresh Connected apps and sign in again.');
   if(b.action==='mcp-discover')return response({tools:await discoverMcp(b.server)});
+  if(b.action==='mcp-call'){if(b.approved!==true)throw new ConnectorError(403,'Review and approve this public read first.');return response({document:await callDocsMcp(b.server,b.tool,b.query)});}
   if(!isConnector(b.connector))throw new ConnectorError(400,'Unknown connector.');
   if(b.action==='connect-google'&&isGoogle(b.connector)){
    const result=startGoogle(account.id,b.connector);
@@ -27,13 +31,14 @@ export async function POST(req:Request){
    await save(account.id,b.connector,{token:b.token});return response({saved:true});
   }
   if(b.action==='disconnect'){await remove(account.id,b.connector);return response({disconnected:true});}
-  if(b.action==='read'){
-   const q=queryValue(b.query),value=await read(account.id,b.connector);
+  if(b.action==='read'||b.action==='tool-read'||b.action==='test'){
+   if(b.action==='tool-read'&&b.approved!==true)throw new ConnectorError(403,'Review and approve this connector read first.');
+   const q=queryValue(b.action==='test'?'':b.query),value=await read(account.id,b.connector);
    if(!value)throw new ConnectorError(409,'Connect this app first.');
    let token:string;
    if(b.connector==='github'){const t=(value as {token?:unknown}).token;if(!validPAT(t))throw Error();token=t}
    else {if(!tokenValue(value))throw Error();token=await accessToken(value,b.connector)}
-   return response({items:await readItems(b.connector,token,q)});
+   const items=await readItems(b.connector,token,q);return response(b.action==='test'?{tested:true}:({items}));
   }
   throw new ConnectorError(400,'Unknown connector operation.');
  }catch(e){return error(e)}

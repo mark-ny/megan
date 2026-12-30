@@ -27,6 +27,8 @@ import {useChatArtifact} from '@/components/useChatArtifact';
 import {useFocusBoundary,useMobileDrawer} from '@/components/useFocusBoundary';
 import {useAccountHistory} from '@/components/useAccountHistory';
 import type {ArtifactVersion,RecoveryCheckpoint} from '@/lib/conversations/format';
+import ConversationActions from '@/components/ConversationActions';
+import type {HistoryDetail} from '@/lib/accounts/history-client';
 import {HistoryRequestError} from '@/lib/accounts/history-client';
 import {sanitizeGuestHistory,GUEST_HISTORY_KEY,GUEST_CONTEXT_UNAVAILABLE} from '@/lib/accounts/guest-history';
 
@@ -39,6 +41,7 @@ const MacroSkillMatches=dynamic(()=>import('@/components/MacroSkillsPanel').then
 const ChatArtifactPanel=dynamic(()=>import('@/components/ChatArtifactPanel'),{ssr:false,loading:PanelLoading});
 const ProjectsPanel=dynamic(()=>import('@/components/ProjectsPanel'),{ssr:false,loading:PanelLoading});
 const VoiceControls=dynamic(()=>import('@/components/VoiceControls'),{ssr:false});
+const ConnectorChatTools=dynamic(()=>import('@/components/ConnectorChatTools'),{ssr:false});
 const SkillsPanel=dynamic(()=>import('@/components/SkillsPanel'),{ssr:false,loading:PanelLoading});
 const AccountDialog=dynamic(()=>import('@/components/AccountDialog'),{ssr:false,loading:()=> <div className="modal-backdrop"><div className="key-modal panel-loading" role="status">Loading account…</div></div>});
 
@@ -64,6 +67,7 @@ interface ConversationSummary {
   title: string;
   modelId: string;
   messageCount?: number;
+  revision?:number;projectId?:string;parentConversationId?:string;
 }
 
 // Historical answers keep their React tree (and Markdown AST) while the active answer streams.
@@ -93,6 +97,7 @@ export default function HomePage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [activeProjectId,setActiveProjectId]=useState<string|undefined>(undefined);
   const [messages, setMessages] = useState<Message[]>([]);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [showSystem, setShowSystem] = useState(false);
@@ -216,13 +221,21 @@ export default function HomePage() {
   }, []);
 
   useEffect(()=>{
+    let active=true,sequence=0;
+    const check=()=>{const seq=++sequence;void fetch('/api/account',{cache:'no-store'}).then(async r=>{if(!r.ok)return;const d=await r.json();if(active&&seq===sequence&&typeof d?.configured==='boolean')setAccount(d)}).catch(()=>{})};
+    const visibility=()=>{if(document.visibilityState==='visible')check()};
+    window.addEventListener('focus',check);document.addEventListener('visibilitychange',visibility);
+    return()=>{active=false;window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',visibility)};
+  },[]);
+  useEffect(()=>{
     if(!account)return;
     const scope=account.user?.id??null;
     if(confirmedScope.current!==undefined&&confirmedScope.current!==scope){
       chatAbort.current?.abort();navigationRequest.current++;guestHistoryHydrated.current=false;
       setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);setWebKey('');setWebConfirmed(false);setDraftWebKey('');setDraftWebConfirmed(false);setDraftCfId('');setDraftCfToken('');
       try{sessionStorage.removeItem(GUEST_HISTORY_KEY);}catch{/* storage unavailable */}
-      setCurrentId(null);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
+      setCurrentId(null);setActiveProjectId(undefined);setMessages([]);setLocalTasks({});setStagedContext([]);setInput('');setSystemPrompt('');
+      setOrKey('');setGoogleKey('');setDraftOrKey('');setDraftGoogleKey('');setAllowGoogle(false);
     }
     confirmedScope.current=scope;
   },[account?.user?.id,account?.configured]);
@@ -317,13 +330,13 @@ export default function HomePage() {
     setTimeout(() => setCopiedId(null), 1500);
   }, []);
 
-  function startNewChat(tplSystem = '', tplPrompt = '') {
+  function startNewChat(tplSystem = '', tplPrompt = '', projectId?:string) {
     if (loading) return;
     navigationRequest.current++;
     cancelSkillSelection();setWebPreference('auto');setWebQuery('');setWebQueryOpen(false);
     followLatest.current=true;
     setSidebarOpen(false);
-    setCurrentId(null);
+    setCurrentId(null);setActiveProjectId(projectId);
     setStagedContext([]);
     setMessages([]);
     setSystemPrompt(tplSystem);
@@ -343,7 +356,7 @@ export default function HomePage() {
     const local = localTasks[id];
     const openLocal=()=>{
       if(!local||navigation!==navigationRequest.current)return false;
-      setCurrentId(id);setMessages(local.messages);setSystemPrompt(local.system);setInput('');
+      setCurrentId(id);setActiveProjectId(local.summary.projectId);setMessages(local.messages);setSystemPrompt(local.system);setInput('');
       setActiveModelId(local.summary.modelId);setTab('workspace');return true;
     };
     if(historyClient){
@@ -352,7 +365,7 @@ export default function HomePage() {
         const data=await historyClient.read(id);
         if(navigation!==navigationRequest.current)return;
         if(!data){openLocal();return}
-        setCurrentId(id);setMessages(data.messages);setSystemPrompt(data.systemPrompt);setInput('');
+        setCurrentId(id);setActiveProjectId(data.conversation.projectId);setMessages(data.messages);setSystemPrompt(data.systemPrompt);setInput('');
         setActiveModelId(data.conversation.modelId);setTab('workspace');
         setLocalTasks(prev=>({...prev,[id]:{summary:data.conversation,messages:data.messages,system:data.systemPrompt}}));
       }catch(e){
@@ -369,7 +382,7 @@ export default function HomePage() {
       if (!res.ok||navigation!==navigationRequest.current) return;
       const data = await res.json();
       if(navigation!==navigationRequest.current)return;
-      setCurrentId(id);
+      setCurrentId(id);setActiveProjectId(undefined);
       setMessages(data.messages || []);setInput('');
       setSystemPrompt(data.conversation?.systemPrompt || '');
       if (data.conversation?.modelId) setActiveModelId(data.conversation.modelId);
@@ -392,11 +405,30 @@ export default function HomePage() {
   }
   function saveCloud(summary:ConversationSummary,history:Message[],system:string){
     if(!historyClient)return;
-    void historyClient.save({id:summary.id,title:summary.title,modelId:summary.modelId,systemPrompt:system,messages:history}).catch(e=>{
+    void historyClient.save({id:summary.id,title:summary.title,modelId:summary.modelId,systemPrompt:system,messages:history,projectId:summary.projectId,parentConversationId:summary.parentConversationId}).then(saved=>{
+      if(currentSkillScope.current!==historyClient.accountId)return;
+      setLocalTasks(prev=>prev[summary.id]?({...prev,[summary.id]:{...prev[summary.id],summary:{...prev[summary.id].summary,revision:saved.revision}}}):prev);
+    }).catch(e=>{if(currentSkillScope.current!==historyClient.accountId)return;
       setNotice('Cloud history could not be saved. Your conversation is still visible in this tab. '+(e instanceof Error?e.message:''));
     });
   }
 
+  function replaceWithRemote(data:HistoryDetail){
+    if(!historyClient||currentSkillScope.current!==historyClient.accountId)return;
+    const id=data.conversation.id;setCurrentId(id);setActiveProjectId(data.conversation.projectId);setMessages(data.messages);setSystemPrompt(data.systemPrompt);setInput('');setStagedContext([]);setActiveModelId(data.conversation.modelId);
+    setLocalTasks(prev=>({...prev,[id]:{summary:data.conversation,messages:data.messages,system:data.systemPrompt}}));
+  }
+  async function moveConversation(id:string,projectId?:string){
+    if(!historyClient||loading)return;
+    if(historyClient.isUnsaved(id)||historyClient.isPending(id)){setNotice('Resolve pending conversation saves before moving this chat.');return;}
+    try{
+      const remote=await historyClient.read(id);if(!remote||currentSkillScope.current!==historyClient.accountId)return;
+      const saved=await historyClient.save({id,title:remote.conversation.title,modelId:remote.conversation.modelId,systemPrompt:remote.systemPrompt,messages:remote.messages,projectId,parentConversationId:remote.conversation.parentConversationId});
+      if(currentSkillScope.current!==historyClient.accountId)return;
+      setLocalTasks(prev=>prev[id]?({...prev,[id]:{...prev[id],summary:saved}}):prev);if(currentId===id)setActiveProjectId(projectId);
+      setNotice('Conversation moved. All messages are preserved.');
+    }catch(e){setNotice(e instanceof Error?e.message:'Could not move conversation.')}
+  }
   function saveArtifactVersion(id:string,source:string){
     if(loading||!currentId||new TextEncoder().encode(source).length>100000)return;
     const history=messages.map(m=>m.id===id?{...m,artifactVersions:[...(m.artifactVersions??[]),{source,createdAt:Date.now()}].slice(-8)}:m);
@@ -497,7 +529,7 @@ export default function HomePage() {
       : [...messages.filter(m => !m.error), userMsg];
     followLatest.current=true;
     setMessages([...nextHistory, { id: answerId, role:'assistant', content:partial, provider:model.provider, modelId:actualModelId, modelName:models.find(m=>m.id===actualModelId)?.name||actualModelId,...(rounds.length?{clarification:rounds}:{}) }]);
-    const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id };
+    const summary = { id: convId, title: localTasks[convId]?.summary.title || historyState.items.find(c=>c.id===convId)?.title || conversations.find(c => c.id === convId)?.title || prompt.slice(0, 60), modelId: model.id,projectId:activeProjectId,parentConversationId:localTasks[convId]?.summary.parentConversationId||historyState.items.find(c=>c.id===convId)?.parentConversationId };
     setLocalTasks(prev => ({...prev, [convId]: {summary, messages: recovery==='continue'?messages:nextHistory, system: systemPrompt}}));
 
     if(recovery==='clarify'){
@@ -795,8 +827,9 @@ export default function HomePage() {
   const hasAnyKey = Boolean(orKey || googleKey || serverStatus.or || serverStatus.google || storedOr || storedGoogle || webReady || storedCf);
   const allTasks = useMemo(()=>{
     const remote=historyClient?historyState.items:conversations;
+    if(historyClient){const local=Object.values(localTasks).filter(t=>historyClient.isPending(t.summary.id)||historyClient.isUnsaved(t.summary.id)).map(t=>t.summary).reverse();return [...local,...remote.filter(c=>!local.some(t=>t.id===c.id))]}
     return [...Object.values(localTasks).map(t=>t.summary).reverse(),...remote.filter(c=>!localTasks[c.id])]
-  },[localTasks,conversations,historyClient,historyState.items]);
+  },[localTasks,conversations,historyClient,historyState.items,historyState.pending,historyState.unsaved]);
   const selected = getModel(activeModelId);
   const templateIcons = [Code2, Bug, PenLine, Mail, ListChecks, Route];
   const templateDetails = ['Build or improve code','Find the root cause','Find the right words','Write a clear message','Turn notes into insights','Break down a big goal'];
@@ -822,13 +855,13 @@ export default function HomePage() {
         </nav>
         <nav className="studio-navigation" aria-label="Creative and reasoning tools">
           <span className="section-label">INTELLIGENCE &amp; CREATE</span>
-          {([['/reasoning','Deep reasoning',BrainCircuit],['/intelligence-tools','Intelligence Tools',Cpu],['/connectors','Connected apps',KeyRound],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
+          {([['/reasoning','Deep reasoning',BrainCircuit],['/intelligence-tools','Intelligence Tools',Cpu],['/intelligence-tools?mode=deep','Deep research',Search],['/connectors','Connected apps',KeyRound],['/image','Image Studio',ImageIcon],['/video','Video Studio',Film]] as const).map(([href,label,Icon])=><a key={href} href={href} target="_blank" rel="noopener noreferrer" title={`Open ${label} in a new tab to keep your chat open`}><Icon size={17}/><span>{label}</span><ArrowUpRight size={13}/></a>)}
         </nav>
         <section className="history"><div className="section-label history-label">RECENT CONVERSATIONS<span>{allTasks.length}</span></div>
         {allTasks.length ? allTasks.map(c => <div className={`history-row ${currentId===c.id?'selected':''}`} key={c.id}><button onClick={() => openConversation(c.id)} disabled={loading}><MessageSquare size={15}/><span>{c.title}</span></button><button disabled={loading} className="history-delete" title="Delete conversation" aria-label={`Delete ${c.title}`} onClick={() => deleteConversation(c.id)}><Trash2 size={14}/></button></div>) : <p className="history-empty">{historyState.loading?'Loading saved conversations…':'Your conversations will appear here.'}</p>}
         </section>
         <div className="sidebar-footer">
-          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>openAccount()}>Sign in</button>}</div>}
+          {account?.configured&&<div className="storage-status"><ShieldCheck size={17}/><div><strong>{account.user?'Signed in':'Your account'}</strong><span>{account.user?.email||'Sync API keys across devices'}</span></div>{account.user?<button className="secondary-button" disabled={loading||historyState.pending>0} title={loading?'Stop the active answer first':historyState.pending?'Wait for chat history to save':''} onClick={()=>{if(historyState.unsaved.length&&!window.confirm('Some conversation drafts are not saved. Sign out and discard these local copies? Export or recover them first if needed.'))return;chatAbort.current?.abort();void import('@/components/AccountDialog').then(m=>m.signOutAccount()).catch(()=>setNotice('Unable to sign out. Try again.'))}}>Sign out</button>:<button className="secondary-button" onClick={()=>openAccount()}>Sign in</button>}</div>}
           <div className="storage-status"><ShieldCheck size={17}/><div><strong>{historyClient?(historyState.pending?'Syncing conversations…':historyState.loading?'Loading history…':historyState.unsaved.length?'Unsaved local conversation':'Private cloud history'):serverStatus.db?'Private cloud history':workspaceMode==='owner'?'Private session history':'Session-only history'}</strong><span>{historyClient?(historyState.error?'History sync needs attention':historyState.pending?'Saving to your account':historyState.loading?'Reading account history':historyState.unsaved.length?'Keep this tab open or copy your text':'Synced to your account'):serverStatus.db?'Neon connected':workspaceMode==='owner'?'Owner memory only':'Stored in this browser tab'}</span></div>{historyClient&&historyState.error&&<button className="icon-button" title={historyState.error} aria-label="Refresh conversation history" onClick={()=>void historyClient.refresh()}><RefreshCw size={15}/></button>}</div>
           <button onClick={() => openKeys()} className="sidebar-settings"><KeyRound size={16}/>Connections <span className={`status-dot ${hasAnyKey?'connected':''}`}/></button><a className="privacy-nav" href="/privacy">Privacy &amp; API keys <ArrowRight size={13}/></a>
         </div>
@@ -842,6 +875,8 @@ export default function HomePage() {
         {tab === 'workspace' && <div className={`workspace-chat-layout ${chatArtifact.open?'workspace-with-artifact':''}`}><div className="workspace-chat-pane">
           <div className="chat-toolbar"><div className="model-dropdown"><span className="model-icon"><Cpu size={19}/></span><div><label htmlFor="active-model">MODEL</label><select id="active-model" disabled={loading} value={activeModelId} onChange={e=>setActiveModelId(e.target.value)}>{modelOptions}</select></div><ChevronDown className="select-chevron" size={15}/></div><button className={`secondary-button system-button ${showSystem?'pressed':''}`} aria-expanded={showSystem} onClick={()=>setShowSystem(v=>!v)}><SlidersHorizontal size={16}/><span>Instructions</span></button></div>
           {showSystem && <div className="instruction-panel"><label htmlFor="system-prompt">Custom instructions</label><textarea id="system-prompt" value={systemPrompt} onChange={e=>setSystemPrompt(e.target.value)} rows={2} placeholder="Tell the model how to respond…" disabled={loading}/></div>}
+          {activeProjectId&&<p className="composer-note">Project conversation · instructions saved with this thread</p>}
+          {currentId&&<ConversationActions client={historyClient} id={currentId} disabled={loading||Boolean(historyClient?.isPending(currentId))} unsaved={!loading&&!historyClient?.isPending(currentId)&&historyState.unsaved.includes(currentId)} conflict={Boolean(historyState.conflicts?.includes(currentId))} openedRevision={localTasks[currentId]?.summary.revision} remoteRevision={historyState.items.find(c=>c.id===currentId)?.revision} snapshot={{id:currentId,title:localTasks[currentId]?.summary.title||historyState.items.find(c=>c.id===currentId)?.title||messages[0]?.content.slice(0,60)||'Conversation',modelId:localTasks[currentId]?.summary.modelId||activeModelId,systemPrompt,messages,projectId:activeProjectId,parentConversationId:localTasks[currentId]?.summary.parentConversationId}} onOpen={(id,discardLocalId)=>{if(discardLocalId)setLocalTasks(prev=>{const next={...prev};delete next[discardLocalId];return next});void openConversation(id)}} onRemote={replaceWithRemote} onNotice={setNotice}/>}
           <main className="chat-feed" ref={feedRef} onScroll={e=>{const el=e.currentTarget;followLatest.current=el.scrollHeight-el.clientHeight-el.scrollTop<96;}}>
             {!messages.length ? <div className="welcome">
               <div className="motion-hero">
@@ -864,7 +899,8 @@ export default function HomePage() {
                 <p>Review these attachments. They are sent to {providerLabel(selected)} when you send, and to every verified free model in an Auto Router handoff. They stay attached to this task for Retry or Continue, not new messages. Signed-in history keeps the private attachment snapshot for recovery.</p>
               </div>}
               {webQueryOpen&&webWanted&&<section className="web-search-panel" aria-label="Public search query"><label>Public search query<input value={webQuery} maxLength={300} disabled={loading} onChange={e=>setWebQuery(e.target.value)} placeholder="Short public topic only"/></label><p>Only this query goes to Tavily. Your chat, attachments and skills are not sent.</p><button type="button" className="secondary-button" onClick={()=>{setWebQueryOpen(false);setWebQuery('')}}>Use message topic</button></section>}
-              <details className="mb-1 text-xs"><summary className="cursor-pointer text-white/60">Voice controls</summary><VoiceControls disabled={loading||skillSelecting||webSearching} onTranscript={text=>setInput(old=>(old+(old.trim()?' ':'')+text).slice(0,30000))} textToRead={messages.filter(m=>m.role==='assistant'&&!m.error).at(-1)?.content}/></details>
+              <ConnectorChatTools key={skillAccountId??'guest'} accountId={skillAccountId??null} disabled={loading||awaitingClarification||skillSelecting||webSearching} onStage={context=>{try{setStagedContext(contextForTask([...stagedContext.filter(c=>c.title!==context.title),context],false)??[]);return true}catch(e){setNotice(e instanceof Error?e.message:'Attachment limit reached');return false}}}/>
+              <VoiceControls disabled={skillSelecting||modalOpen||(mobile&&sidebarOpen)} busy={loading||webSearching} canSend={!loading&&!skillSelecting&&!awaitingClarification} draft={input} onSend={()=>handleSend()} onStopResponse={()=>chatAbort.current?.abort()} accountScope={account?.user?.id??'guest'} conversationScope={currentId} navigationScope={navigationRequest.current} onTranscript={text=>{setInput(old=>(old+(old.trim()?' ':'')+text).slice(0,30000));setSlashDismissed(false)}} reply={messages.at(-1)?.role==='assistant'?{id:messages.at(-1)!.id,content:messages.at(-1)!.content,ready:!loading&&!messages.at(-1)!.error&&!messages.at(-1)!.interruption&&!messages.at(-1)!.truncated&&!awaitingClarification}:undefined}/>
               <textarea ref={inputRef} aria-label="Message Megan" readOnly={skillSelecting||webSearching} value={input} onChange={e=>{setInput(e.target.value);setSlashDismissed(false)}} onKeyDown={handleComposerKey} rows={2} placeholder="Ask Megan anything… Type / for skills" maxLength={30000}/>{slashOpen&&!loading&&<div className="skill-slash" aria-label="Skill commands"><small>{!skillAccountId?'Sign in to access your saved skills':skillSelecting?'Attaching skill…':skillListStatus==='loading'?'Loading skills…':skillListStatus==='error'?'Could not load your skills. Try again.':'Select a skill · ↑ ↓ Enter · Esc to close'}</small>{skillAccountId&&slashMatches.map((s,i)=><button key={s.slug} type="button" disabled={skillSelecting} className={i===slashIndex?'active':''} onMouseEnter={()=>setSlashIndex(i)} onClick={()=>void selectSlashSkill(s.slug)}><BookOpen size={16}/><strong>{s.name}</strong><span>/{s.slug}</span></button>)}{!skillAccountId?<button type="button" onClick={()=>openAccount()}>Sign in</button>:skillListStatus==='ready'&&!slashMatches.length?<button type="button" onClick={()=>selectTab('skills')}>No matching skill · Manage skills <ArrowRight size={15}/></button>:null}</div>}{workspaceMode==='owner'&&<MacroSkillMatches task={input} enabled/>}<div className="composer-actions"><span><span className="tiny-dot"/> {providerLabel(selected)} <span className="composer-context">· {selected.context} context</span></span><button type="button" className="web-search-toggle" aria-label="Search web" aria-pressed={webWanted} title={webPreference==='auto'?'Automatic web search for fresh public information':'Web search for this message'} disabled={loading||skillSelecting||awaitingClarification} onClick={()=>{setWebPreference(webWanted?'off':'on');if(webWanted){setWebQueryOpen(false);setWebQuery('')}}}><Globe size={14}/> Web search{webWanted?' on':webPreference==='off'?' off':' auto'}</button>{webWanted&&<button type="button" className="web-search-toggle web-query-button" aria-label="Edit public search query" disabled={loading} onClick={()=>setWebQueryOpen(v=>!v)}>Query</button>}{loading?<button className="send-button" onClick={()=>chatAbort.current?.abort()} aria-label="Stop response"><Square size={17}/></button>:<button className="send-button" disabled={!input.trim()||skillSelecting||awaitingClarification} onClick={()=>void handleSend()} aria-label="Send message"><ArrowUp size={22}/></button>}</div></div><p className="composer-note">AI can make mistakes. Verify important answers. Auto Router chooses a verified free model, or runs your selected free model first. Unfinished replies hand off to eligible free models. Account quotas still apply. Stop at any time.</p></div>
         </div>{chatArtifact.open&&<div className="workspace-artifact-pane"><ChatArtifactPanel key={chatArtifact.open.id} value={chatArtifact.open.value} versions={messages.find(m=>m.id===chatArtifact.open?.id)?.artifactVersions} onSaveVersion={source=>saveArtifactVersion(chatArtifact.open!.id,source)} onClose={()=>{chatArtifact.close();requestAnimationFrame(()=>inputRef.current?.focus())}}/></div>}</div>}
         {tab === 'compare' && <main className="section-view">
@@ -872,7 +908,7 @@ export default function HomePage() {
           <div className="compare-grid">{[{label:'Model A',id:compareA,set:setCompareA,out:cmpOutA},{label:'Model B',id:compareB,set:setCompareB,out:cmpOutB}].map(pane=><section key={pane.label} className="compare-panel"><div className="compare-select"><label>{pane.label}</label><select aria-label={pane.label} value={pane.id} disabled={cmpLoading} onChange={e=>pane.set(e.target.value)}>{modelOptions}</select></div><div className="compare-output"><div className="model-meta"><span>{providerLabel(getModel(pane.id))}</span>{pane.out.latency!==undefined&&<span>{pane.out.latency}s</span>}</div>{pane.out.error?<p className="error-text">{pane.out.text}</p>:<ChatMarkdown content={pane.out.text||'The response will appear here.'}/>}{pane.out.text&&!pane.out.error&&!cmpLoading&&<button className="copy-button" onClick={()=>copy(pane.out.text,pane.label)}>{copiedId===pane.label?<Check size={14}/>:<Copy size={14}/>} Copy</button>}</div></section>)}</div>
           <div className="compare-composer"><textarea aria-label="Comparison prompt" placeholder="Enter a prompt to run on both models…" rows={3} value={cmpInput} onChange={e=>setCmpInput(e.target.value)} maxLength={30000}/><button className="primary-button" disabled={cmpLoading||!cmpInput.trim()} onClick={handleCompare}>{cmpLoading?<RefreshCw className="spin" size={17}/>:<Columns2 size={17}/>} {cmpLoading?'Running both…':'Run both'}</button></div>
         </main>}
-        {tab === 'projects' && <ProjectsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} onStage={refs=>{if(loading||chatAbort.current)return false;try{const next=contextForTask([...stagedContext.filter(c=>!refs.some(r=>r.title===c.title)),...refs],false);setStagedContext(next??[]);setTab('workspace');setSidebarOpen(false);setNotice('Project context staged. Review before sending.');return true}catch(e){setNotice(e instanceof Error?e.message:'Too many attachments.');return false}}}/> }
+        {tab === 'projects' && <ProjectsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} conversations={allTasks} onOpenConversation={id=>void openConversation(id)} onStartProject={(id,refs)=>{if(!loading)startNewChat(refs.find(c=>c.kind==='skill')?.text||'','',id)}} onMoveConversation={(id,projectId)=>void moveConversation(id,projectId)} onStage={(refs,projectId)=>{if(loading||chatAbort.current)return false;if(projectId&&currentId&&activeProjectId!==projectId){setNotice('Open or start a conversation in this project before staging its private context.');return false;}try{const next=contextForTask([...stagedContext.filter(c=>!refs.some(r=>r.title===c.title)),...refs],false);setStagedContext(next??[]);if(projectId&&!currentId)setActiveProjectId(projectId);setTab('workspace');setSidebarOpen(false);setNotice('Project context staged. Review before sending.');return true}catch(e){setNotice(e instanceof Error?e.message:'Too many attachments.');return false}}}/> }
         {tab === 'skills' && <SkillsPanel key={skillAccountId??'guest'} accountId={skillAccountId} onSignIn={()=>openAccount()} onUse={useSkill} onChanged={()=>setSkillVersion(v=>v+1)}/>}
         {tab === 'knowledge' && <KnowledgePanel onUseContext={text => stageContext('Knowledge excerpts',text)}/>}
         {executionVisited && <main className="section-view phase-panel" hidden={tab !== 'execution'}><ExecutionPanel onUseInChat={text=>stageContext('Artifact excerpt',text)}/></main>}

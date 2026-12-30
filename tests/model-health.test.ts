@@ -1,0 +1,30 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {ModelHealthTracker} from '../src/lib/intelligence/model-health';
+import {chooseSmartModel} from '../src/lib/intelligence/smart-router';
+import {runCompletion} from '../src/lib/intelligence/providers';
+import {parseFreeCatalog} from '../src/lib/intelligence/catalog';
+const raw=['a','b'].map(id=>({id:'fixture/'+id+':free',name:id,description:'Coding programming',context_length:64000,architecture:{input_modalities:['text'],output_modalities:['text']},pricing:{prompt:'0',completion:'0',request:'0'}}));
+const models=parseFreeCatalog({data:raw});
+test('bounded measured latency tiebreak and typed capacity cooldown',()=>{
+ let now=100_000;const health=new ModelHealthTracker(()=>now,2),a=models[0].id,b=models[1].id;
+ health.success(a,30000);health.success(a,30000);health.success(b,1000);health.success(b,1000);
+ assert.equal(chooseSmartModel(models,'coding',1000,undefined,health)?.model.id,b);
+ health.sharedFailure(b,10000);assert.equal(chooseSmartModel(models,'coding',1000,undefined,health)?.model.id,a);
+ now+=10001;assert.equal(health.available(b),true);
+ health.sharedFailure(b);assert.equal(health.available(b),false);
+ health.success('third',100);assert.equal(health.snapshot(a),undefined);
+ now+=16*60_000;assert.equal(health.snapshot(b),undefined);
+});
+test('shared typed 429 cools model across requests, account quota does not',async()=>{
+ let now=100_000;const health=new ModelHealthTracker(()=>now);let calls:string[]=[];
+ const req={provider:'openrouter' as const,modelId:'openrouter/free',routing:'auto' as const,messages:[{role:'user' as const,content:'Build HTML'}],stream:false};
+ let limit_source='openrouter_key_limit';
+ const transport=(async(url:string,init?:RequestInit)=>{if(url.endsWith('/models'))return Response.json({data:raw});calls.push(JSON.parse(String(init?.body)).model);
+ if(calls.length<=2)return Response.json({error:{code:429,metadata:{provider_name:'fixture',limit_source,retry_after_seconds:3}}},{status:429});
+ return Response.json({choices:[{message:{content:'done'},finish_reason:'stop'}]});}) as typeof fetch;
+ await assert.rejects(runCompletion(req,'key1',new AbortController().signal,()=>{},transport,health));assert.equal(health.snapshot(models[0].id),undefined);
+ limit_source='upstream_provider_shared_pool';
+ await assert.rejects(runCompletion(req,'key1',new AbortController().signal,()=>{},transport,health));assert.equal(health.available(models[0].id),false);
+ await runCompletion(req,'key2',new AbortController().signal,()=>{},transport,health);
+ assert.deepEqual(calls,[models[0].id,models[0].id,models[1].id]);
+});

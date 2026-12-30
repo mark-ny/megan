@@ -46,6 +46,16 @@ const SAFE_ATTRIBUTES = new Set(['id', 'class', 'title', 'style', 'role', 'dir',
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const MAX_NODES = 1400;
 const MAX_DEPTH = 45;
+/** Strip CSS resource-bearing tokens; CSP adds an independent denial layer.
+ * Escaped CSS and image-set string URLs are intentionally omitted rather than reconstructed.
+ */
+function safeCSS(css:string):string|null{
+  if(/\\|(?:image-set|src)\s*\(/i.test(css))return null;
+  const cleaned=css.replace(/@import\s+[^;]+;?/gi,'').replace(/url\s*\((?:[^"'\)]|"[^"\n]*"|'[^'\n]*')*\)/gi,'none');
+  if(/\burl\b|@import|image-set|@namespace/i.test(cleaned))return null;
+  return cleaned;
+}
+
 
 export type SanitizedMarkup = { body: string; removed: number };
 /**
@@ -77,7 +87,7 @@ export function sanitizeHTML(source: string, doc: Document, options:{interactive
       const css = element.textContent || '';
       if (css.length > 32_000 || /<\s*\/\s*style/i.test(css)) { removed++; return ''; }
       // Meta CSP blocks external resources. Strip import rules even in offline files.
-      return '<style>' + css.replace(/@import\s+[^;]+;?/gi, '') + '</style>';
+      const clean=safeCSS(css);if(clean===null){removed++;return '';}if(clean!==css)removed++;return '<style>' + clean + '</style>';
     }
 
     const outputTag = tag === 'form' ? 'div' : tag;
@@ -95,6 +105,7 @@ export function sanitizeHTML(source: string, doc: Document, options:{interactive
       }
       if (name === 'type' && tag === 'input' && !/^(text|email|number|search|password|checkbox|radio|range|color|tel|url|date|time)$/i.test(attr.value)) { removed++; continue; }
       if (name === 'type' && tag === 'button') continue;
+      if(name==='style'){const clean=safeCSS(attr.value);if(clean===null){removed++;continue;}if(clean!==attr.value)removed++;attributes += ' style="'+escapeHTML(clean)+'"';continue;}
       attributes += ' ' + name + '="' + escapeHTML(attr.value) + '"';
     }
     // Interactive controls only opt in to native browser state, not scripts, navigation or forms.
@@ -205,5 +216,6 @@ p{color:#bed0c9;font-size:1.05rem}
 <main><section><small>YOUR NEXT PROJECT</small><h1>Make the first impression count.</h1><p>A simple, focused static landing page. Add your own product, story and style.</p><span class="cta">Discover more</span></section></main>` },
   { title: 'Project brief', kind: 'markdown', source: '# Project brief\n\n## Goal\nDescribe the outcome and target audience.\n\n## Scope\n- Define deliverables\n- Identify constraints\n- Set review milestones\n\n## Next step\nWrite one measurable action.' },
   { title: 'Data record', kind: 'json', source: '{\n  "project": "Megan",\n  "status": "draft",\n  "tasks": []\n}' },
-  { title: 'JavaScript utility', kind: 'javascript', source: 'function formatTitle(text) {\n  return text.trim().replace(/\\s+/g, " ");\n}\n\n// Edit and export this example. It does not run inside Megan.\n' },
+  { title: 'JavaScript utility', kind: 'javascript', source: 'let quantity = 3;\nlet unitPrice = 14;\nconsole.log("Total:", quantity * unitPrice);\n' },
+  { title: 'Interactive counter', kind: 'html', source: `<main style="padding:2rem"><h1>Interactive counter</h1><button id="counter">Increment</button><p id="output">0</p></main><script>let n=0; document.getElementById('counter').addEventListener('click',()=>{n++; document.getElementById('output').textContent=String(n);});</script>` },
 ];
