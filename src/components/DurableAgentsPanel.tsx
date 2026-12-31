@@ -6,12 +6,13 @@ import {LIMITS} from '@/lib/agents/engine';
 import VoiceControls from './VoiceControls';
 import WorkflowPanel from './WorkflowPanel';
 import AgentCodeSandbox from './AgentCodeSandbox';
+import {useVisiblePolling} from './useVisiblePolling';
 type State={runs:Run[];schedulerEnabled:boolean;limits:{maxDailyModelSteps:number;maxRuns:number}};
 const button='rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm inline-flex gap-2 items-center disabled:opacity-50 disabled:cursor-not-allowed';
 const primary='rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] px-3 py-2 text-sm inline-flex gap-2 items-center disabled:opacity-50 disabled:cursor-not-allowed';
 const input='w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm mt-1';
 const terminal=(run:Run)=>['completed','failed','cancelled'].includes(run.snapshot.job.status);
-export default function DurableAgentsPanel({accountId,storedModelKey}:{accountId:string;storedModelKey?:boolean}){
+export default function DurableAgentsPanel({accountId,storedModelKey,active:panelActive=true}:{accountId:string;storedModelKey?:boolean;active?:boolean}){
  const [state,setState]=useState<State|null>(null),[goal,setGoal]=useState(''),[context,setContext]=useState(''),[mode,setMode]=useState<'local'|'model'>('local'),[consent,setConsent]=useState(false),[review,setReview]=useState(false),[schedule,setSchedule]=useState(''),[currentId,setCurrentId]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState('');
  const mounted=useRef(true),running=useRef(''),requestId=useRef(''),currentAccount=useRef(accountId);
  currentAccount.current=accountId;
@@ -29,10 +30,10 @@ export default function DurableAgentsPanel({accountId,storedModelKey}:{accountId
   }catch(e){if(mounted.current&&showError&&currentAccount.current===accountId)setError(e instanceof Error?e.message:'Cloud runs unavailable.');return null;}
  },[request,accountId]);
  useEffect(()=>{
-  mounted.current=true;setState(null);setGoal('');setContext('');setMode('local');setConsent(false);setReview(false);setSchedule('');setCurrentId('');setBusy('');setError('');running.current='';requestId.current='';void reload();
-  const timer=setInterval(()=>void reload(false),5000);
-  return()=>{mounted.current=false;running.current='';clearInterval(timer)};
+  mounted.current=true;setState(null);setGoal('');setContext('');setMode('local');setConsent(false);setReview(false);setSchedule('');setCurrentId('');setBusy('');setError('');running.current='';requestId.current='';
+  return()=>{mounted.current=false;running.current='';};
  },[reload]);
+ useVisiblePolling(panelActive,5000,reload);
  function replace(run:Run){if(!mounted.current||currentAccount.current!==accountId)return;setState(s=>s?{...s,runs:[run,...s.runs.filter(x=>x.id!==run.id)]}:s);setCurrentId(run.id);}
  async function create(){
   if(!goal.trim()||busy||!state)return;
@@ -84,7 +85,7 @@ export default function DurableAgentsPanel({accountId,storedModelKey}:{accountId
  const retry=active?.snapshot.job.tasks.some(t=>t.error?.startsWith('Interrupted before result'));
  return <section aria-labelledby="durable-agents-title" className="mx-auto w-full max-w-5xl space-y-4 px-3 py-5 sm:px-5">
   <header><p className="text-xs uppercase text-[var(--accent)]">Account workspace / task runner</p><h2 id="durable-agents-title" className="text-xl font-bold mt-2">Persistent agent runs</h2><p className="text-sm text-[var(--muted)] mt-2">Saved across devices. Run now or configure a recurring workflow. Agents prepare drafts, not external actions.</p></header>
-  <WorkflowPanel accountId={accountId} storedModelKey={storedModelKey} onInspect={runId=>{void reload(false).then(()=>setCurrentId(runId))}}/>
+  <WorkflowPanel accountId={accountId} storedModelKey={storedModelKey} active={panelActive} onInspect={runId=>{void reload(false).then(()=>setCurrentId(runId))}}/>
   <div className="border border-[var(--line)] rounded-2xl p-4 space-y-3">
     <label className="block text-sm">Goal<textarea className={input} rows={3} maxLength={LIMITS.maxGoal} value={goal} onChange={e=>{setGoal(e.target.value);requestId.current=''}} placeholder="What should the team prepare?"/></label>
     <VoiceControls disabled={!!busy} onTranscript={text=>{setGoal(g=>(g+" "+text).trim().slice(0,LIMITS.maxGoal));requestId.current=''}} textToRead={active?.snapshot.job.tasks.find(t=>t.role==='review')?.artifact?.text}/>

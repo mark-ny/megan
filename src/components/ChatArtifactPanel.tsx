@@ -5,9 +5,10 @@ import { ARTIFACT_LIMIT_BYTES, buildArtifactPreview, createArtifactDownload, typ
 import { completeCSS, CSS_SAMPLE, type ChatArtifact } from '@/lib/execution/chat-artifact';
 import styles from './ChatArtifactPanel.module.css';
 import ArtifactRunFrame from './ArtifactRunFrame';
+import SaveToDrive from './SaveToDrive';
 import {artifactDiff} from '@/lib/execution/revisions';
 
-export default function ChatArtifactPanel({ value, onClose,versions=[],onSaveVersion }: {value:ChatArtifact;onClose:()=>void;versions?:{source:string;createdAt:number}[];onSaveVersion?:(source:string)=>void}){
+export default function ChatArtifactPanel({ value, onClose,versions=[],onSaveVersion,accountId }: {accountId?:string|null;value:ChatArtifact;onClose:()=>void;versions?:{source:string;createdAt:number}[];onSaveVersion?:(source:string)=>void}){
   const [source,setSource]=useState(versions.at(-1)?.source??value.artifact.source);
   const [renderedSource,setRenderedSource]=useState(versions.at(-1)?.source??value.artifact.source);
   const [mode,setMode]=useState<'preview'|'code'>('preview');
@@ -88,6 +89,7 @@ export default function ChatArtifactPanel({ value, onClose,versions=[],onSaveVer
       <label htmlFor="chat-artifact-source"><PenLine size={14}/> Edit artifact source</label>
       <textarea id="chat-artifact-source" aria-label="Generated artifact source" spellCheck={false} maxLength={ARTIFACT_LIMIT_BYTES} value={source} onChange={e=>{setSource(e.target.value);setError('');setNotice('')}}/>
       <div className={styles.codeActions}>{onSaveVersion&&<button type="button" onClick={()=>{if(!source.trim()||new TextEncoder().encode(source).byteLength>ARTIFACT_LIMIT_BYTES){setError('Enter source up to 100 KB.');return;}if(source===(versions.at(-1)?.source??value.artifact.source)){setNotice('Already the latest version.');return;}onSaveVersion(source);setRevision('latest');setNotice('Version retained; check conversation sync status.');}}>Save version</button>}<span>{new TextEncoder().encode(source).byteLength.toLocaleString()} / 100 KB</span><button type="button" onClick={()=>{makePreview(source);setMode('preview')}}><Eye size={15}/> Update preview</button></div>
+      <SaveToDrive filename={value.cssOnly?'Megan-stylesheet.txt':'Megan-artifact-source.txt'} mimeType="text/plain" content={source} accountId={accountId} disabled={!source.trim()}/>
       {!value.cssOnly&&<button type="button" className={styles.original} onClick={()=>download(true)}><Download size={14}/> Download original HTML as text</button>}
     </div>}
     <div className={styles.footer}>

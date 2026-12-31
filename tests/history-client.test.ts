@@ -46,3 +46,42 @@ test('deleting a new unsynced conversation sends revision-zero tombstone',async(
  }) as typeof fetch);
  await client.remove(id);assert.equal(deleted,true);await assert.rejects(client.save(s));
 });
+
+test('simultaneous refreshes share one account-scoped live read, never cached results',async()=>{
+ let calls=0;const pending:((r:Response)=>void)[]=[];
+ const client=new AccountHistoryClient('a',(async (url:string,opts?:RequestInit)=>{
+  assert.match(url,/accountId=a/);assert.equal(opts?.cache,'no-store');calls++;
+  return new Promise<Response>(resolve=>pending.push(resolve));
+ }) as typeof fetch);
+ const initial=client.refresh(),focus=client.refresh(),online=client.refresh();
+ assert.equal(initial,focus);assert.equal(focus,online);assert.equal(calls,1);
+ assert.equal(client.snapshot().loading,true);
+ pending.shift()!(json({conversations:[summary(1,1)]}));await initial;
+ assert.equal(client.snapshot().loading,false);assert.equal(client.snapshot().items[0].revision,1);
+ const later=client.refresh();assert.equal(calls,2);pending.shift()!(json({conversations:[summary(2,2)]}));await later;
+ assert.equal(client.snapshot().items[0].revision,2);
+});
+
+test('mutation invalidates in-flight summary deduplication and stale errors',async()=>{
+ const pending:((r:Response)=>void)[]=[];
+ const client=new AccountHistoryClient('a',(async (_url:string,opts?:RequestInit)=>{
+  if(opts?.method==='PUT')return json({conversation:summary(1,1)});
+  return new Promise<Response>(resolve=>pending.push(resolve));
+ }) as typeof fetch);
+ const stale=client.refresh();await client.save(s);
+ const fresh=client.refresh();assert.notEqual(stale,fresh);assert.equal(pending.length,2);
+ pending[1](json({conversations:[summary(1,1)]}));await fresh;
+ pending[0](json({error:'Old request'},500));await stale;
+ assert.equal(client.snapshot().items[0].revision,1);assert.equal(client.snapshot().error,'');
+});
+
+test('close and reopen cannot let an old in-flight refresh overwrite a newer account read',async()=>{
+ const pending:((r:Response)=>void)[]=[];
+ const client=new AccountHistoryClient('a',(async ()=>new Promise<Response>(resolve=>pending.push(resolve))) as typeof fetch);
+ const old=client.refresh();
+ client.close();client.open();
+ const fresh=client.refresh();assert.notEqual(old,fresh);assert.equal(pending.length,2);
+ pending[1](json({conversations:[summary(2,2)]}));await fresh;
+ pending[0](json({conversations:[summary(1,1)]}));await old;
+ assert.equal(client.snapshot().items[0].revision,2);
+});

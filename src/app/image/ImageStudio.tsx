@@ -3,9 +3,13 @@ import {WorkspaceToolLink,useWorkspaceToolShell} from '@/components/WorkspaceToo
 import {useEffect,useRef,useState,useMemo} from 'react';
 import BrandIcon from '@/components/BrandIcon';
 import MediaLibrary from '@/components/MediaLibrary';
+import GeneratedImageLibrary,{saveGeneratedImage} from '@/components/GeneratedImageLibrary';
+import type {SavedImage} from '@/lib/image-studio/saved-image-types';
+import SaveToDrive from '@/components/SaveToDrive';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
 
+type ImageDraft={id:string;owner:string|null;model:string;description:string;blob:Blob};
 type Account={user:{id:string;email:string}|null;keys?:{openrouter?:boolean;cloudflare?:boolean};vaultAvailable?:boolean};
 async function json<T>(url:string,init?:RequestInit):Promise<T>{
  const res=await fetch(url,{...init,cache:'no-store'});
@@ -39,12 +43,55 @@ export default function ImageStudio(){
  const [url,setUrl]=useState('');
  const [extension,setExtension]=useState('png');
  const [receipt,setReceipt]=useState('');
- const [receiptMetadata,setReceiptMetadata]=useState<{id:string;model:string;description:string}|undefined>(undefined);
+ const [draft,setDraft]=useState<ImageDraft|null>(null);
+ const [saveState,setSaveState]=useState<'session'|'saving'|'saved'|'failed'>('session');
+ const [saveNotice,setSaveNotice]=useState('');
+ const [libraryGeneration,setLibraryGeneration]=useState(0);
+ const owner=account?.user?.id??null;
+ const latestOwner=useRef(owner);latestOwner.current=owner;
+ const currentImage=useRef<string|null>(null);
+ const previousOwner=useRef(owner);
  const requestRef=useRef<AbortController|null>(null);
  const objectRef=useRef('');
  const locked=useRef(false);
  const catalogRequest=useRef<AbortController|null>(null);
  const mounted=useRef(false);
+ const visibleDraft=draft?.owner===owner?draft:null;
+ const visibleUrl=visibleDraft?url:'';
+ useEffect(()=>{
+  if(previousOwner.current===owner)return;
+  previousOwner.current=owner;
+  requestRef.current?.abort();
+  currentImage.current=null;
+  if(objectRef.current){URL.revokeObjectURL(objectRef.current);objectRef.current='';}
+  setUrl('');setDraft(null);setReceipt('');setSaveState('session');setSaveNotice('');
+ },[owner]);
+ function previewImage(image:ImageDraft){
+  if(!mounted.current||latestOwner.current!==image.owner)return;
+  if(objectRef.current)URL.revokeObjectURL(objectRef.current);
+  objectRef.current=URL.createObjectURL(image.blob);currentImage.current=image.id;
+  setDraft(image);setUrl(objectRef.current);
+  setExtension(image.blob.type.split('/')[1]==='jpeg'?'jpg':image.blob.type.split('/')[1]);
+  setReceipt(image.description);
+ }
+ async function persist(image:ImageDraft){
+  if(!image.owner||latestOwner.current!==image.owner||currentImage.current!==image.id)return;
+  setSaveState('saving');setSaveNotice('');
+  try{
+   await saveGeneratedImage(image.owner,image);
+   if(mounted.current&&latestOwner.current===image.owner&&currentImage.current===image.id){setSaveState('saved');setLibraryGeneration(v=>v+1);}
+  }catch(e){
+   if(mounted.current&&latestOwner.current===image.owner&&currentImage.current===image.id){setSaveState('failed');setSaveNotice((e instanceof Error?e.message:'Image could not be saved.')+' Your preview remains available. Retry saving or download; no model call is needed.');}
+  }
+ }
+ function restoreImage(record:SavedImage,blob:Blob){
+  if(!owner)return;
+  previewImage({id:record.id,owner,model:record.model,description:record.description,blob});
+  setSaveState('saved');setSaveNotice('');
+ }
+ function deleteImage(id:string){
+  if(currentImage.current===id){setSaveState('session');setSaveNotice('Deleted from your account library. Download the current preview if needed.');}
+ }
  function clearQuote(){setQuote(null);setApproved(false);setError('');}
  function refresh(){
   setCatalog(null);setCatalogMessage('Checking available image models…');clearQuote();setModelId('');
@@ -79,6 +126,7 @@ export default function ImageStudio(){
   if(provider==='cloudflare'&&!cloudflareReady)return;
   locked.current=true;setBusy('generate');setError('');
   const controller=new AbortController();requestRef.current=controller;
+  const generatingOwner=owner;
   try{
    const body=provider==='cloudflare'?{...(cfSaved?{useSavedKey:true,accountId:account?.user?.id}:{useSavedKey:false,accountId:cfId.trim(),apiToken:cfToken.trim()}),prompt:prompt.trim(),confirmFreePlan:cfPlan,confirmRemainingAllowance:cfQuota}
     :{...spec,useSavedKey:saved,...(saved?{accountId:account?.user?.id}:{apiKey:key.trim()}),approval:{quoteId:quote!.quoteId,estimatedUsd:quote!.estimatedUsd,confirmed:true,paidConfirmed:approved}};
@@ -88,13 +136,13 @@ export default function ImageStudio(){
    if(!['image/png','image/jpeg','image/webp'].includes(mime))throw new Error('The provider returned an unexpected file type.');
    const blob=await response.blob();
    if(!blob.size||blob.size>4_000_000)throw new Error('Image size is out of range; the provider may have charged.');
-   if(!mounted.current||controller.signal.aborted)return;
-   if(objectRef.current)URL.revokeObjectURL(objectRef.current);
-   objectRef.current=URL.createObjectURL(blob);setUrl(objectRef.current);
-   setExtension(mime.split('/')[1]==='jpeg'?'jpg':mime.split('/')[1]);
+   if(!mounted.current||controller.signal.aborted||latestOwner.current!==generatingOwner)return;
    const actual=response.headers.get('X-Megan-Actual-Cost-USD');
    const description=provider==='cloudflare'?'Cloudflare • FLUX.1-schnell · Check your daily allowance':actual!==null?'Provider-reported cost: $'+actual:'Quoted estimate: $'+quote!.estimatedUsd.toFixed(4)+' · Check provider activity';
-   setReceipt(description);setReceiptMetadata({id:'img-'+crypto.randomUUID(),model:provider==='cloudflare'?'Cloudflare / FLUX.1-schnell':modelId,description});
+   const image:ImageDraft={id:'img-'+crypto.randomUUID(),owner:generatingOwner,blob,model:provider==='cloudflare'?'Cloudflare / FLUX.1-schnell':modelId,description};
+   previewImage(image);setSaveNotice('');
+   if(generatingOwner)await persist(image);
+   else setSaveState('session');
   }catch(e){if(mounted.current)setError(e instanceof Error?e.message+' No automatic retry.':'Generation unavailable. Check provider activity.')}
   finally{locked.current=false;requestRef.current=null;if(mounted.current){setBusy(null);setApproved(false);setQuote(null);setCfQuota(false)}}
  }
@@ -102,7 +150,7 @@ export default function ImageStudio(){
   <nav className={`${styles.nav} workspace-standalone-nav`}><a className={styles.brand} href="/"><span><BrandIcon/></span>Megan<span className={styles.dot}>.</span><small>AI WORKSPACE</small></a><WorkspaceToolLink className={styles.back} href="/workspace">← Workspace</WorkspaceToolLink></nav>
   <main className={styles.main}>
    <div className={styles.eyebrow}><span className={styles.signal}/> CREATIVE STUDIO / 01</div>
-   <header className={styles.hero}><div><h1>Image<br/><em>Studio.</em></h1><p>Give an idea a visual form. Create original images with your own model access.</p></div><div className={styles.number}>01<span> / GENERATE</span></div></header>
+   <header className={styles.hero}><div><h1>Image<br/><em>Studio.</em></h1><p>Give an idea a visual form. Create original images with your own model access; signed-in images are automatically saved privately to your account.</p></div><div className={styles.number}>01<span> / GENERATE</span></div></header>
    <div className={styles.columns} data-workspace-columns>
     <section className={styles.panel} aria-label="Image creation controls">
      <div className={styles.label}>01 / PROVIDER</div>
@@ -146,10 +194,17 @@ export default function ImageStudio(){
     <section className={styles.preview} aria-label="Generated image preview">
      <div className={styles.previewHead}><span>OUTPUT / LIVE CANVAS</span><span className={styles.signal}/></div>
      <div className={styles.canvas}>
-      {url?<>{/* Object URLs are local session previews, not remote uploads. */}<img src={url} decoding="async" alt="Generated image preview"/></>:<div className={styles.placeholder}><svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" width="94" height="94" rx="4" fill="none" stroke="currentColor"/><circle cx="69" cy="28" r="10" fill="none" stroke="currentColor"/><path d="M4 78 34 38 54 65 75 48 96 75" stroke="currentColor" fill="none"/></svg><p>{busy==='generate'?'Your image is rendering…':'A blank canvas. An open possibility.'}</p><span>{busy==='generate'?'Do not resubmit while the request runs.':'Your generated image will appear here.'}</span></div>}
+      {visibleUrl?<>{/* Object URLs are generated or opened from private saved bytes. */}<img src={visibleUrl} decoding="async" alt="Generated image preview"/></>:<div className={styles.placeholder}><svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" width="94" height="94" rx="4" fill="none" stroke="currentColor"/><circle cx="69" cy="28" r="10" fill="none" stroke="currentColor"/><path d="M4 78 34 38 54 65 75 48 96 75" stroke="currentColor" fill="none"/></svg><p>{busy==='generate'?'Your image is rendering…':'A blank canvas. An open possibility.'}</p><span>{busy==='generate'?'Do not resubmit while the request runs.':'Your generated image will appear here.'}</span></div>}
      </div>
-     <div className={styles.previewFoot}>{url?<><span>{receipt}</span><a download={'megan-image.'+extension} href={url}>Download ↓</a></>:<span>Private session · PNG/JPEG/WebP · Up to 4 MB</span>}</div>
-     {account?.user&&<MediaLibrary key={account.user.id} accountId={account.user.id} kind="image" image={url?receiptMetadata:undefined} disabled={Boolean(busy)}/>}
+     <div className={styles.previewFoot}>{visibleUrl?<><span>{receipt}</span><a download={'megan-image.'+extension} href={visibleUrl}>Download ↓</a></>:<span>Private {owner?'account':'session'} · PNG/JPEG/WebP · Up to 4 MB</span>}</div>
+     {visibleDraft&&<div className="mt-3 flex flex-wrap items-center gap-2">
+      <span role="status" className="text-xs text-[var(--muted)]">{saveState==='saving'?'Saving image privately…':saveState==='saved'?'Saved privately to your account.':saveState==='failed'?'Image not saved to your account.':owner?'Preview only · not in saved images.':'Guest preview only. Download before leaving.'}</span>
+      {saveState==='failed'&&<button type="button" className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs" disabled={Boolean(busy)} onClick={()=>void persist(visibleDraft)}>Retry image save</button>}
+      {owner&&<SaveToDrive filename={'megan-image.'+extension} mimeType={visibleDraft.blob.type} content={visibleDraft.blob} accountId={owner}/>}
+      {saveNotice&&<p role="alert" className="w-full text-xs text-[var(--muted)]">{saveNotice}</p>}
+     </div>}
+     {owner&&<GeneratedImageLibrary key={owner} accountId={owner} generation={libraryGeneration} disabled={Boolean(busy)||saveState==='saving'} onRestore={restoreImage} onDelete={deleteImage}/>}
+     {owner&&<details className="mt-3 text-xs text-[var(--muted)]"><summary>Older image metadata receipts</summary><MediaLibrary key={owner} accountId={owner} kind="image" disabled={Boolean(busy)}/></details>}
     </section>
    </div>
    <footer className={styles.footer}>MEGAN. / IMAGE STUDIO <span>CREATE WITH INTENT.</span></footer>

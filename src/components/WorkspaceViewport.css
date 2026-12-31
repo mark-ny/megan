@@ -1,0 +1,27 @@
+/* Every workspace view belongs to one flex viewport, never to the shell's header flow. */
+.megan-main>.workspace-viewport{flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;isolation:isolate}
+.workspace-viewport>.workspace-page{min-width:0;min-height:0;max-width:100%;width:100%;flex:1;overflow:hidden;display:flex;flex-direction:column}
+.workspace-viewport>.workspace-page[hidden]{display:none!important}
+.workspace-viewport>.workspace-chat-layout{flex-direction:row}
+.workspace-viewport>.workspace-tool-host{display:block;overflow:auto;overscroll-behavior:contain}
+.workspace-viewport>.workspace-page>.section-view{flex:1;min-height:0;overflow:auto}
+.workspace-viewport>.workspace-page>.panel-loading{flex:1;min-height:0}
+
+/* The owner also gates every page by view identity: a deferred/lazy previous view cannot
+   flash even if its subtree has not committed its own hidden attribute yet. */
+.workspace-viewport[data-active-view="workspace"]>[data-workspace-page]:not([data-workspace-page="workspace"]),
+.workspace-viewport[data-active-view="compare"]>[data-workspace-page]:not([data-workspace-page="compare"]),
+.workspace-viewport[data-active-view="models"]>[data-workspace-page]:not([data-workspace-page="models"]),
+.workspace-viewport[data-active-view="knowledge"]>[data-workspace-page]:not([data-workspace-page="knowledge"]),
+.workspace-viewport[data-active-view="execution"]>[data-workspace-page]:not([data-workspace-page="execution"]),
+.workspace-viewport[data-active-view="agents"]>[data-workspace-page]:not([data-workspace-page="agents"]),
+.workspace-viewport[data-active-view="skills"]>[data-workspace-page]:not([data-workspace-page="skills"]),
+.workspace-viewport[data-active-view="plugins"]>[data-workspace-page]:not([data-workspace-page="plugins"]),
+.workspace-viewport[data-active-view="projects"]>[data-workspace-page]:not([data-workspace-page="projects"]),
+.workspace-viewport[data-active-view="reasoning"]>[data-workspace-page]:not([data-workspace-page="reasoning"]),
+.workspace-viewport[data-active-view="intelligence"]>[data-workspace-page]:not([data-workspace-page="intelligence"]),
+.workspace-viewport[data-active-view="deep-research"]>[data-workspace-page]:not([data-workspace-page="deep-research"]),
+.workspace-viewport[data-active-view="connectors"]>[data-workspace-page]:not([data-workspace-page="connectors"]),
+.workspace-viewport[data-active-view="image"]>[data-workspace-page]:not([data-workspace-page="image"]),
+.workspace-viewport[data-active-view="video"]>[data-workspace-page]:not([data-workspace-page="video"]),
+.workspace-viewport[data-active-view="privacy"]>[data-workspace-page]:not([data-workspace-page="privacy"]){display:none!important}

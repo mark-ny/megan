@@ -1,11 +1,12 @@
 'use client';
 import {useEffect,useRef,useState,useCallback} from 'react';
+import {useVisiblePolling} from './useVisiblePolling';
 import {CalendarClock,Play,Pause,Trash2,RefreshCw,CheckCircle2} from 'lucide-react';
 import type {Workflow,Cadence} from '@/lib/automation/workflows';
 const btn='inline-flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed';
 const input='w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 text-sm mt-1';
 type List={workflows:Workflow[];schedulerReady:boolean;maxWorkflows:number;maxOccurrences:number};
-export default function WorkflowPanel({accountId,storedModelKey,onInspect}:{accountId:string;storedModelKey?:boolean;onInspect?:(runId:string)=>void}){
+export default function WorkflowPanel({accountId,storedModelKey,onInspect,active:panelActive=true}:{accountId:string;storedModelKey?:boolean;onInspect?:(runId:string)=>void;active?:boolean}){
  const [list,setList]=useState<List|null>(null),[goal,setGoal]=useState(''),[context,setContext]=useState(''),[mode,setMode]=useState<'local'|'model'>('local'),[cadence,setCadence]=useState<Cadence>('daily'),[start,setStart]=useState(''),[maxRuns,setMaxRuns]=useState(7),[enabled,setEnabled]=useState(true),[consent,setConsent]=useState(false),[approval,setApproval]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState('');
  const mounted=useRef(false),requestId=useRef(''),latest=useRef(accountId);latest.current=accountId;
  const endpoint='/api/account/workflows?accountId='+encodeURIComponent(accountId);
@@ -17,7 +18,8 @@ export default function WorkflowPanel({accountId,storedModelKey,onInspect}:{acco
   try{const data=await req();if(!data||!Array.isArray(data.workflows)||typeof data.schedulerReady!=='boolean'||data.workflows.some((w:Workflow)=>!w||typeof w.id!=='string'||!w.snapshot||!Array.isArray(w.snapshot.history)))throw Error('Workflow service returned an invalid response; saved agent runs are still available. Refresh workflows to retry.');if(mounted.current&&latest.current===accountId)setList(data);return data as List}
   catch(e){if(notify&&mounted.current&&latest.current===accountId)setError(e instanceof Error?e.message:'Workflow list unavailable.');return null}
  },[req,accountId]);
- useEffect(()=>{mounted.current=true;void reload();const timer=setInterval(()=>void reload(false),7000);return()=>{mounted.current=false;clearInterval(timer)}},[reload]);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[reload]);
+ useVisiblePolling(panelActive,7000,reload);
  function change(){requestId.current=''}
  async function create(){
   if(busy||!list||!goal.trim())return;

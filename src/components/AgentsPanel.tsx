@@ -50,8 +50,8 @@ function TaskCard({task,job,onDecision}:{task:AgentTask;job:Job;onDecision:(id:s
   );
 }
 
-export default function AgentsPanel(props:{sessionPersistence?:boolean;accountId?:string;storedModelKey?:boolean}={}){
- return props.accountId?<DurableAgentsPanel key={props.accountId} accountId={props.accountId} storedModelKey={props.storedModelKey}/>:<SessionAgentsPanel {...props}/>;
+export default function AgentsPanel(props:{sessionPersistence?:boolean;accountId?:string;storedModelKey?:boolean;active?:boolean}={}){
+ return props.accountId?<DurableAgentsPanel key={props.accountId} accountId={props.accountId} storedModelKey={props.storedModelKey} active={props.active}/>:<SessionAgentsPanel {...props}/>;
 }
 function SessionAgentsPanel({sessionPersistence=true,accountId}:{sessionPersistence?:boolean;accountId?:string}={}){
   const [goal,setGoal]=useState(''),[context,setContext]=useState(''),[mode,setMode]=useState<RunMode>('local');

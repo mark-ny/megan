@@ -44,7 +44,7 @@ with sync_playwright() as p:
   assert len(records)==2
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
   # New device or tab fetches same persisted account-backed mock library.
-  page.reload();page.get_by_text('test@example.invalid').wait_for(state='attached');nav('Chat') if width>=768 else None
+  page.reload();page.get_by_text('test@example.invalid').wait_for(state='attached');nav('Chat')
   box=page.get_by_role('textbox',name='Message Megan')
   box.fill('/vis')
   page.get_by_role('button',name='visual-audit /visual-audit',exact=False).wait_for()

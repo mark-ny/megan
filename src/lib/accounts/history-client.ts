@@ -33,22 +33,34 @@ export class AccountHistoryClient{
  private disposed=false;
  private sequence=0;
  private refreshId=0;
+ private refreshTask?:{sequence:number;promise:Promise<void>};
  private listeners=new Set<()=>void>();
  constructor(readonly accountId:string,private fetcher:typeof fetch=(...args)=>globalThis.fetch(...args)){}
  subscribe=(listen:()=>void)=>{this.listeners.add(listen);return()=>this.listeners.delete(listen)};
  snapshot=()=>this.state;
  open(){this.disposed=false}
- close(){this.disposed=true;this.listeners.clear();this.pendingSnapshots.clear();this.ambiguous.clear();this.retryable.clear();this.dirty.clear();this.conflicts.clear();this.revisions.clear()}
+ close(){this.disposed=true;this.refreshId++;this.refreshTask=undefined;this.listeners.clear();this.pendingSnapshots.clear();this.ambiguous.clear();this.retryable.clear();this.dirty.clear();this.conflicts.clear();this.revisions.clear()}
  private emit(p:Partial<HistoryState>){if(this.disposed)return;this.state={...this.state,...p,unsaved:[...this.dirty],conflicts:[...this.conflicts]};for(const fn of this.listeners)fn()}
  private url(id?:string){return '/api/account/conversations'+(id?'/'+encodeURIComponent(id):'')+'?accountId='+encodeURIComponent(this.accountId)}
  private setItem(s:HistorySummary){this.sequence++;this.emit({items:sort([...this.state.items.filter(x=>x.id!==s.id),s])})}
  private async request<T>(id?:string,method='GET',body?:unknown){if(this.disposed)throw new HistoryRequestError('Your account changed.',401);const r=await this.fetcher(this.url(id),{method,cache:'no-store',signal:AbortSignal.timeout(25000),...(body!==undefined?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});if(this.disposed)throw new HistoryRequestError('Your account changed.',401);return response<T>(r)}
- async refresh(){
-  if(this.disposed)return;
-  const seq=this.sequence,refreshId=++this.refreshId;this.emit({loading:true});
-  try{const d=await this.request<{conversations:HistorySummary[]}>();if(!Array.isArray(d?.conversations))throw Error('Invalid history response.');if(seq===this.sequence&&refreshId===this.refreshId)this.emit({items:sort(d.conversations),error:''});}
-  catch(e){this.emit({error:e instanceof Error?e.message:'Could not load saved chats.'})}
-  finally{if(refreshId===this.refreshId)this.emit({loading:false})}
+ refresh():Promise<void>{
+  if(this.disposed)return Promise.resolve();
+  const seq=this.sequence;
+  // Focus, reconnect and manual refresh may fire together. Share only an
+  // in-flight read for the unchanged account state, never cached history
+  // or a read that started before a successful mutation.
+  if(this.refreshTask?.sequence===seq)return this.refreshTask.promise;
+  const refreshId=++this.refreshId;
+  const current=()=>seq===this.sequence&&refreshId===this.refreshId;
+  const promise=(async()=>{
+   try{const d=await this.request<{conversations:HistorySummary[]}>();if(!Array.isArray(d?.conversations))throw Error('Invalid history response.');if(current())this.emit({items:sort(d.conversations),error:''});}
+   catch(e){if(current())this.emit({error:e instanceof Error?e.message:'Could not load saved chats.'})}
+   finally{if(refreshId===this.refreshId){this.refreshTask=undefined;this.emit({loading:false})}}
+  })();
+  this.refreshTask={sequence:seq,promise};
+  this.emit({loading:true});
+  return promise;
  }
  isUnsaved(id:string){return this.dirty.has(id)}
  isPending(id:string){return this.queues.has(id)}

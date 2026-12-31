@@ -10,7 +10,7 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const response=(value:unknown,code=200,extra:HeadersInit={})=>Response.json(value,{status:code,headers:{...privateHeaders,...extra}});
 function error(e:unknown){return (e instanceof ConnectorError||e instanceof ChatError)?response({error:e.message},e.status):response({error:'Connector operation unavailable. Check configuration or try again.'},503)}
-export async function GET(){const account=await currentAccount();try{return response({signedIn:!!account,accountId:account?.id??null,googleConfigured:googleConfigured(),connected:account?await status(account.id):[],servers:MCP_SERVERS})}catch(e){return error(e)}}
+export async function GET(){const account=await currentAccount();try{const connections=account?await status(account.id):[];return response({signedIn:!!account,accountId:account?.id??null,googleConfigured:googleConfigured(),connected:connections.filter(c=>c!=='google-drive-save'),driveSaveConnected:connections.includes('google-drive-save'),servers:MCP_SERVERS})}catch(e){return error(e)}}
 export async function POST(req:Request){
  if(!sameOrigin(req,true))return response({error:'Invalid origin.'},403);
  const account=await currentAccount();if(!account)return response({error:'Sign in to use connected apps.'},401);
@@ -32,6 +32,7 @@ export async function POST(req:Request){
   }
   if(b.action==='disconnect'){await remove(account.id,b.connector);return response({disconnected:true});}
   if(b.action==='read'||b.action==='tool-read'||b.action==='test'){
+   if(b.connector==='google-drive-save')throw new ConnectorError(400,'Drive save authorization is not a read tool.');
    if(b.action==='tool-read'&&b.approved!==true)throw new ConnectorError(403,'Review and approve this connector read first.');
    const q=queryValue(b.action==='test'?'':b.query),value=await read(account.id,b.connector);
    if(!value)throw new ConnectorError(409,'Connect this app first.');

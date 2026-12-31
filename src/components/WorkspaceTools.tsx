@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import {WorkspaceToolShellContext,type WorkspaceToolShellValue} from './WorkspaceToolShell';
 import type {WorkspaceView} from '@/lib/workspace-navigation';
 import './WorkspaceTools.css';
+import {WorkspacePane} from './WorkspacePane';
 const Loading=()=> <div className="panel-loading" role="status">Loading tool…</div>;
 const Reasoning=dynamic(()=>import('./ReasoningStudio'),{ssr:false,loading:Loading});
 const Intelligence=dynamic(()=>import('@/app/intelligence-tools/IntelligenceTools'),{ssr:false,loading:Loading});
@@ -17,9 +18,9 @@ function groupOf(view:WorkspaceView):Group|null{return view==='deep-research'?'i
 /** Visited tools stay mounted only inside the current verified account scope. Inactive panes are hidden/inert. */
 function WorkspaceTools({shell}:{shell:WorkspaceToolShellValue}){
  const current=shell.account?groupOf(shell.view):null;const [visited,setVisited]=useState<Set<Group>>(()=>new Set());
- useEffect(()=>{if(current)setVisited(old=>old.has(current)?old:new Set([...old,current]));},[current]);
- if(!shell.account&&groupOf(shell.view))return <Loading/>;
- return <>{(Object.keys(groups) as Group[]).filter(group=>group===current||visited.has(group)).map(group=>{const Component=groups[group];const active=group===current;return <div key={group} className={'workspace-tool-host workspace-tool-'+group} hidden={!active} inert={!active} aria-hidden={!active||undefined} tabIndex={-1}><WorkspaceToolShellContext.Provider value={{...shell,active}}><Component/></WorkspaceToolShellContext.Provider></div>;})}</>;
+ useEffect(()=>{if(current&&current!=='privacy'&&current!=='connectors')setVisited(old=>old.has(current)?old:new Set([...old,current]));},[current]);
+ if(!shell.account&&groupOf(shell.view))return <WorkspacePane view={shell.view} active><Loading/></WorkspacePane>;
+ return <>{(Object.keys(groups) as Group[]).filter(group=>group===current||visited.has(group)).map(group=>{const Component=groups[group];const active=group===current;return <WorkspacePane key={group} view={active?shell.view:group} active={active} className={'workspace-tool-host workspace-tool-'+group} tabIndex={-1}><WorkspaceToolShellContext.Provider value={{...shell,active}}><Component/></WorkspaceToolShellContext.Provider></WorkspacePane>;})}</>;
 }
 
 export default memo(WorkspaceTools);

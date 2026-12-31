@@ -1,7 +1,8 @@
 'use client';
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import Link from 'next/link';
 import './MeganTemplateLanding.css';
 import BrandIcon from './BrandIcon';
 
@@ -19,7 +20,7 @@ const sources:Record<Scene,string>={
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+~|}{[]:;?><';
 
 /** Silent original procedural visualization; not a stock or copied movie. */
-function Visual({scene, paused, scrub, onScrub}: {scene: Scene; paused:boolean; scrub: React.MutableRefObject<number>; onScrub?: React.MutableRefObject<(() => void) | null>}) {
+function Visual({scene, paused, scrub, onScrub, motionRequested=true}: {scene: Scene; paused:boolean; scrub: React.MutableRefObject<number>; onScrub?: React.MutableRefObject<(() => void) | null>; motionRequested?:boolean}) {
   const container = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const poster = useRef<HTMLImageElement>(null);
@@ -46,7 +47,10 @@ function Visual({scene, paused, scrub, onScrub}: {scene: Scene; paused:boolean; 
     const image=poster.current;
     if(image?.complete&&!image.naturalWidth)setPosterFailed(true);
   },[loaded]);
-  useEffect(()=>{if(active)setStarted(true)},[active]);
+  // The hero is a paused pointer-scrub scene, not an autoplaying video.
+  // Its matching first-frame poster is the initial visual; warm the decoder
+  // only after the user actually interacts (other scenes still autoplay on entry).
+  useEffect(()=>{if(active&&motionRequested)setStarted(true)},[active,motionRequested]);
   useEffect(()=>{
     const v=video.current;if(!v)return;
     if(!active||scene==='hero') v.pause();
@@ -86,6 +90,9 @@ export default function MeganTemplateLanding(){
   const root=useRef<HTMLDivElement>(null),scrub=useRef(0),onScrub=useRef<(() => void) | null>(null);
   const [deskOpen,setDeskOpen]=useState(false),[mobileOpen,setMobileOpen]=useState(false);
   const [paused,setPaused]=useState(false);
+  const [heroRequested,setHeroRequested]=useState(false);
+  const heroRequestOnce=useRef(false);
+  const requestHero=useCallback(()=>{if(!heroRequestOnce.current){heroRequestOnce.current=true;setHeroRequested(true)}},[]);
   useEffect(()=>{
     const query=window.matchMedia('(prefers-reduced-motion: reduce)');
     const sync=()=>setPaused(query.matches);
@@ -125,14 +132,17 @@ export default function MeganTemplateLanding(){
     const io=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.25});
     el.querySelectorAll('.rv,.layers').forEach(n=>io.observe(n));
     let lastX:number|null=null;
-    const move=(x:number)=>{
+    const move=(x:number,target:EventTarget|null)=>{
+      // Hovering navigation (or scrolling another section) must not start
+      // an otherwise unused hero download when leaving the landing page.
+      if(!heroRequestOnce.current&&target instanceof Element&&target.closest('#hero')&&!target.closest('a,button'))requestHero();
       if(lastX!==null){
         const next=Math.max(0,Math.min(12,scrub.current+(x-lastX)/window.innerWidth*9.6));
         if(next!==scrub.current){scrub.current=next;onScrub.current?.()}
       }
       lastX=x
     };
-    const mouse=(e:MouseEvent)=>move(e.clientX),touch=(e:TouchEvent)=>{if(e.touches[0])move(e.touches[0].clientX)},end=()=>{lastX=null};
+    const mouse=(e:MouseEvent)=>move(e.clientX,e.target),touch=(e:TouchEvent)=>{if(e.touches[0])move(e.touches[0].clientX,e.target)},end=()=>{lastX=null};
     window.addEventListener('mousemove',mouse);window.addEventListener('touchmove',touch,{passive:true});window.addEventListener('touchend',end);
     let af=0,cur=0,vel=0,target=0,cineVisible=false,needsMeasure=false,lastFrame=0;
     function progress(){if(!cine)return 0;const r=cine.getBoundingClientRect(),h=window.innerHeight;return Math.min(1,Math.max(0,(h-r.top)/(h+r.height)))}
@@ -171,7 +181,7 @@ export default function MeganTemplateLanding(){
     window.addEventListener('resize',invalidate,{passive:true});
     document.addEventListener('visibilitychange',animateCine);
     return()=>{timers.forEach(clearTimeout);intervals.forEach(clearInterval);cleanups.forEach(fn=>fn());io.disconnect();cineObserver.disconnect();document.removeEventListener('visibilitychange',animateCine);cancelAnimationFrame(af);window.removeEventListener('scroll',invalidate);window.removeEventListener('resize',invalidate);window.removeEventListener('mousemove',mouse);window.removeEventListener('touchmove',touch);window.removeEventListener('touchend',end)};
-  },[paused]);
+  },[paused,requestHero]);
   const jump=(id:string,close:()=>void)=>{root.current?.querySelector(id)?.scrollIntoView({behavior:paused?'auto':'smooth'});close()};
   const menu=(mobile:boolean,open:boolean,setOpen:(v:boolean)=>void)=> <>
     <a className={`pill logo-pill ${mobile&&open?'hide':''}`} style={!mobile&&open?{display:undefined}:undefined} href="#hero" aria-label="Megan home"><BrandIcon/>Megan</a>
@@ -183,17 +193,17 @@ export default function MeganTemplateLanding(){
   return <div className="megan-template" ref={root} data-motion={paused?'paused':'active'}>
     <nav className="on" aria-label="Main navigation">
       <div className="grp desk" style={{display:'flex',flex:'none'}}>{menu(false,deskOpen,setDeskOpen)}</div>
-      <a className="dl desk" href="/workspace" data-t="Workspace" aria-label="Open Workspace"><ArrowUpRight size={17}/><span>Workspace</span></a>
+      <Link prefetch={false} className="dl desk" href="/workspace" data-t="Workspace" aria-label="Open Workspace"><ArrowUpRight size={17}/><span>Workspace</span></Link>
       <div className={`mnav mob ${mobileOpen?'menu-open':''}`}>
         <div className="grp">{menu(true,mobileOpen,setMobileOpen)}</div>
-        <a className="dl" href="/workspace" aria-label="Open Workspace"><ArrowUpRight size={14}/><span>Workspace</span></a>
+        <Link prefetch={false} className="dl" href="/workspace" aria-label="Open Workspace"><ArrowUpRight size={14}/><span>Workspace</span></Link>
       </div>
     </nav>
     <main>
       <section id="hero" className="screen">
-        <Visual scene="hero" paused={paused} scrub={scrub} onScrub={onScrub}/>
+        <Visual scene="hero" paused={paused} scrub={scrub} onScrub={onScrub} motionRequested={heroRequested}/>
         <div className="dots"/><div className="mark" aria-hidden="true">INTELLIGENCE</div>
-        <button className="motion-control" onClick={()=>setPaused(p=>!p)} aria-pressed={paused}>{paused?'Resume motion':'Pause motion'}</button>
+        <button className="motion-control" onClick={()=>{if(paused)requestHero();setPaused(p=>!p)}} aria-pressed={paused}>{paused?'Resume motion':'Pause motion'}</button>
         <div className="hero-content on"><div className="spacer"/><div className="bottom">
           <div className="col"><h1 className="big"><span className="scramble" data-sc="200">Think</span><br/><span className="scramble" data-sc="500">And Build</span></h1>
           <p className="hero-p">Built at the intersection of human curiosity and artificial intelligence. Megan brings conversations, model choices, knowledge, and creative workflows into a single adaptable workspace.</p></div>
@@ -234,6 +244,6 @@ export default function MeganTemplateLanding(){
         </div>
       </section>
     </main>
-    <footer><div className="fv"><Visual scene="footer" paused={paused} scrub={scrub}/></div><div className="fr"><div><div className="fb"><BrandIcon/>Megan</div><p className="fp">A flexible workspace for human ideas and AI-powered work. Built for curious minds, independent creators, and people who want to build better.</p></div><p className="cp">© 2026 Megan. All rights reserved. <a className="sign-in-link" href="/workspace?signin=1">Sign in</a> · <a className="sign-in-link" href="/privacy">Privacy</a></p></div></footer>
+    <footer><div className="fv"><Visual scene="footer" paused={paused} scrub={scrub}/></div><div className="fr"><div><div className="fb"><BrandIcon/>Megan</div><p className="fp">A flexible workspace for human ideas and AI-powered work. Built for curious minds, independent creators, and people who want to build better.</p></div><p className="cp">© 2026 Megan. All rights reserved. <Link prefetch={false} className="sign-in-link" href="/workspace?signin=1">Sign in</Link> · <Link prefetch={false} className="sign-in-link" href="/privacy">Privacy</Link></p></div></footer>
   </div>;
 }
