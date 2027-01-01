@@ -3,11 +3,13 @@ import {WorkspaceToolLink,useWorkspaceToolShell} from '@/components/WorkspaceToo
 import {useEffect,useRef,useState,useMemo} from 'react';
 import BrandIcon from '@/components/BrandIcon';
 import MediaLibrary from '@/components/MediaLibrary';
+import dynamic from 'next/dynamic';
 import GeneratedImageLibrary,{saveGeneratedImage} from '@/components/GeneratedImageLibrary';
 import type {SavedImage} from '@/lib/image-studio/saved-image-types';
 import SaveToDrive from '@/components/SaveToDrive';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
+const OpenverseAssetFinder=dynamic(()=>import('@/components/OpenverseAssetFinder'),{loading:()=> <p role="status">Loading asset finder…</p>});
 
 type ImageDraft={id:string;owner:string|null;model:string;description:string;blob:Blob};
 type Account={user:{id:string;email:string}|null;keys?:{openrouter?:boolean;cloudflare?:boolean};vaultAvailable?:boolean};
@@ -47,6 +49,7 @@ export default function ImageStudio(){
  const [saveState,setSaveState]=useState<'session'|'saving'|'saved'|'failed'>('session');
  const [saveNotice,setSaveNotice]=useState('');
  const [libraryGeneration,setLibraryGeneration]=useState(0);
+ const [assetFinderOpen,setAssetFinderOpen]=useState(false);
  const owner=account?.user?.id??null;
  const latestOwner=useRef(owner);latestOwner.current=owner;
  const currentImage=useRef<string|null>(null);
@@ -151,6 +154,8 @@ export default function ImageStudio(){
   <main className={styles.main}>
    <div className={styles.eyebrow}><span className={styles.signal}/> CREATIVE STUDIO / 01</div>
    <header className={styles.hero}><div><h1>Image<br/><em>Studio.</em></h1><p>Give an idea a visual form. Create original images with your own model access; signed-in images are automatically saved privately to your account.</p></div><div className={styles.number}>01<span> / GENERATE</span></div></header>
+   <button type="button" className={styles.assetToggle} aria-expanded={assetFinderOpen} onClick={()=>setAssetFinderOpen(v=>!v)}>{assetFinderOpen?'Hide Openverse assets':'Find free images & sound effects'}</button>
+   {assetFinderOpen&&<OpenverseAssetFinder key={owner||'guest'} accountId={owner} initialKind="image" active={shell?.active!==false}/>}
    <div className={styles.columns} data-workspace-columns>
     <section className={styles.panel} aria-label="Image creation controls">
      <div className={styles.label}>01 / PROVIDER</div>

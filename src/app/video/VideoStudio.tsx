@@ -10,6 +10,7 @@ import type {PublicStatus} from '@/lib/video/service';
 import {validProviderKey} from '@/lib/accounts/key-format';
 import styles from './studio.module.css';
 import dynamic from 'next/dynamic';
+const OpenverseAssetFinder=dynamic(()=>import('@/components/OpenverseAssetFinder'),{loading:()=> <p role="status">Loading asset finder…</p>});
 const ReferenceEditor=dynamic(()=>import('./ReferenceEditor'),{loading:()=> <p role="status">Loading reference editor…</p>});
 
 type AccountState={user:{id:string;email:string}|null;keys:{openrouter:boolean};configured:boolean};
@@ -30,8 +31,9 @@ async function request<T>(action:string,body:object):Promise<T>{
 const stages:Record<string,string>={pending:'Queued',submitting:'Sending to provider',queued_at_provider:'Queued at provider',generating:'Rendering frames',in_progress:'Processing video',finalizing:'Finalizing video',completed:'Ready',failed:'Failed',cancelled:'Cancelled',expired:'Expired'};
 export default function VideoStudio(){
   const shell=useWorkspaceToolShell();
-  const [studioMode,setStudioMode]=useState<'generate'|'edit'>('generate');
+  const [studioMode,setStudioMode]=useState<'generate'|'edit'|'assets'>('generate');
   const [editOpened,setEditOpened]=useState(false);
+  const [assetsOpened,setAssetsOpened]=useState(false);
   const [localAccount,setAccount]=useState<AccountState|null>(null),[models,setModels]=useState<VideoModel[]>([]),[modelId,setModelId]=useState(''),[prompt,setPrompt]=useState(''),[duration,setDuration]=useState(4),[resolution,setResolution]=useState('720p'),[ratio,setRatio]=useState('9:16'),[frame,setFrame]=useState(''),[frameName,setFrameName]=useState('');
   const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
   const [quote,setQuote]=useState<Quote|null>(null),[ack,setAck]=useState(false),[job,setJob]=useState<Job|null>(null),[status,setStatus]=useState<PublicStatus|null>(null),[url,setUrl]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[unresolved,setUnresolved]=useState(false),[restoredUnknown,setRestoredUnknown]=useState(false);
@@ -146,8 +148,9 @@ export default function VideoStudio(){
   return <div className={'megan-document '+styles.studio}>
     <header className="document-nav"><WorkspaceToolLink className="document-brand" href="/"><BrandIcon/> Megan.</WorkspaceToolLink><WorkspaceToolLink className="document-cta" href="/workspace"><ArrowLeft size={14}/> Workspace</WorkspaceToolLink></header>
     <main className={styles.wrapper}>
-      <div className={styles.modeSelector} role="group" aria-label="Video Studio mode"><button type="button" aria-pressed={studioMode==='generate'} onClick={()=>setStudioMode('generate')}>Generate video</button><button type="button" aria-pressed={studioMode==='edit'} onClick={()=>{setEditOpened(true);setStudioMode('edit');}}>Edit with references</button></div>
+      <div className={styles.modeSelector} role="group" aria-label="Video Studio mode"><button type="button" aria-pressed={studioMode==='generate'} onClick={()=>setStudioMode('generate')}>Generate video</button><button type="button" aria-pressed={studioMode==='edit'} onClick={()=>{setEditOpened(true);setStudioMode('edit');}}>Edit with references</button><button type="button" aria-pressed={studioMode==='assets'} onClick={()=>{setAssetsOpened(true);setStudioMode('assets')}}>Find assets / SFX</button></div>
       <div hidden={studioMode!=='edit'}>{editOpened&&<ReferenceEditor key={account?.user?.id||'guest'} accountId={account?.user?.id||null} keyAvailable={canUseVault} active={studioMode==='edit'&&shell?.active!==false}/>}</div>
+      <div hidden={studioMode!=='assets'}>{assetsOpened&&<OpenverseAssetFinder key={account?.user?.id||'guest'} accountId={account?.user?.id||null} initialKind="audio" active={studioMode==='assets'&&shell?.active!==false}/>}</div>
       <div hidden={studioMode!=='generate'}><div className={styles.hero}>
         <div><div className={styles.kicker}><span/> CREATIVE WORKSPACE / MOTION</div><h1>Video<br className={styles.break}/> Studio<span>.</span></h1><p>Turn an idea or still image into a moving scene. Real model output, real-time provider status, and your own credits.</p></div>
         <div className={styles.heroBadge}><Clapperboard size={25}/><div><strong>OpenRouter Video</strong><small>LIVE MODEL PRICING · SILENT CLIPS</small></div></div>
