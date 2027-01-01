@@ -1,0 +1,25 @@
+// Illustrative new Railway IaC (railway/iac), NOT an active .railway/railway.ts
+// file. Current Railway docs deprecated railway.json/toml for new services.
+// Owner reviews a plan and chooses available Free region, never auto-apply.
+// Add private secret/origin and exact Free resource limits in service settings.
+import { defineRailway, github, preserve, project, service, volume } from "railway/iac";
+export default defineRailway(() => {
+  // Replace this example with actual selected Free region before planning.
+  const region = "eu-west4";
+  const data = volume("megan-edit-data", { region, sizeMB: 500 });
+  const edit = service("megan-video-edit", {
+    source: github("mark-ny/megan", { branch: "main", rootDirectory: "worker/video-edit" }),
+    build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
+    replicas: 1,
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
+    volumeMounts: { "/data": data },
+    env: {
+      MEGAN_VIDEO_EDIT_PROFILE: "railway-free",
+      MEGAN_VIDEO_EDIT_WORKER_SECRET: preserve(),
+      MEGAN_VIDEO_EDIT_ORIGIN: preserve(),
+      RAILWAY_RUN_UID: "0", // bootstrap only; entrypoint immediately drops privileges
+    },
+  });
+  return project("megan-video-edit-free", { resources: [edit, data] });
+});

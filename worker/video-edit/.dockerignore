@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!server.py
+!profiles.py
+!media_exec.py
+!integrations.py
+!hosting/
+!hosting/cloud-entrypoint.sh

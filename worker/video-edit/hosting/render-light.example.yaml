@@ -1,0 +1,17 @@
+# Reviewed example ONLY. Do not apply until verified free-only/no payment
+# overage, and explicit host approval. Existing production app is separate.
+services:
+  - type: web
+    name: megan-video-edit-light
+    runtime: docker
+    plan: free
+    rootDir: worker/video-edit
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: MEGAN_VIDEO_EDIT_PROFILE
+        value: render-free-light
+      - key: MEGAN_VIDEO_EDIT_ORIGIN
+        sync: false
+      - key: MEGAN_VIDEO_EDIT_WORKER_SECRET
+        sync: false

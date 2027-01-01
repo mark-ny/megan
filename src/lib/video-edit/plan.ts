@@ -1,4 +1,5 @@
 /** Server-side, free-only reference-led video decisions. Nothing from the model is executable. */
+import {fitsDimensions,type WorkerProfile} from "./profiles";
 export const FREE_TEXT_MODEL = 'z-ai/glm-5.3:free';
 export const FREE_VISION_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 export type Aspect = '9:16' | '16:9' | '1:1';
@@ -72,11 +73,11 @@ export function validateAssetObservation(value:unknown):AssetObservation {
     width:int(v.width,1,4096),height:int(v.height,1,4096),fps:v.fps,hasAudio:v.hasAudio,
     shotsMs:times(v.shotsMs,durationMs),beatsMs:times(v.beatsMs,durationMs)};
 }
-export function validateEditPlan(input:unknown, source:AssetObservation, aspect:Aspect):EditPlan {
+export function validateEditPlan(input:unknown, source:AssetObservation, aspect:Aspect, profile?:WorkerProfile):EditPlan {
   const v=record(input,['version','sourceId','aspect','segments','rationale']);
   if(v.version!==1 || source.role!=='source' || v.sourceId!==source.id || v.aspect!==aspect)
     return fail('Plan must use the selected source and aspect.');
-  if(!Array.isArray(v.segments) || v.segments.length<1 || v.segments.length>12) return fail('Invalid segment count.');
+  if(!Array.isArray(v.segments) || v.segments.length<1 || v.segments.length>(profile?.limits.maxSegments??12)) return fail('Invalid segment count.');
   let duration=0;
   const segments=v.segments.map(value=>{
     const s=record(value,['startMs','endMs','speed','grade','transition']);
@@ -86,7 +87,7 @@ export function validateEditPlan(input:unknown, source:AssetObservation, aspect:
     duration+=(endMs-startMs)/speed;
     return {startMs,endMs,speed,grade:member(s.grade,grades),transition:member(s.transition,transitions)};
   });
-  if(duration>30000) return fail('Edited duration exceeds 30 seconds.');
+  if(duration>(profile?.limits.maxOutputMs??30000)) return fail('Edited duration exceeds selected worker limit.');
   return {version:1,sourceId:source.id,aspect,segments,rationale:text(v.rationale,1,1800)};
 }
 function jpeg(value:unknown):string {
@@ -99,7 +100,7 @@ function jpeg(value:unknown):string {
     return fail('Invalid JPEG contact sheet.');
   return value;
 }
-export function validateEditDecisionInput(input:unknown):EditDecisionInput {
+export function validateEditDecisionInput(input:unknown,profile?:WorkerProfile):EditDecisionInput {
   const v=record(input,['accountId','mode','brief','aspect','assets','providerConsent','visualConsent','frames','previousPlan','preview'],
     ['mode','brief','aspect','assets','providerConsent']);
   if(v.providerConsent!==true) return fail('Explicit permission to send edit metadata to the free model is required.');
@@ -107,13 +108,15 @@ export function validateEditDecisionInput(input:unknown):EditDecisionInput {
   const mode=member(v.mode,['plan','review']), aspect=member(v.aspect,aspects);
   if(!Array.isArray(v.assets)||v.assets.length<2||v.assets.length>4) return fail('Provide one source and one to three references.');
   const assets=v.assets.map(validateAssetObservation);
+  if(profile&&(assets.filter(a=>a.role==='reference').length>profile.limits.maxReferences||assets.some(a=>a.durationMs>profile.limits.maxDurationMs||a.fps>profile.limits.maxFps||!fitsDimensions(profile,a.width,a.height))))return fail('Asset observations exceed selected worker capacity.');
   const source=assets.find(a=>a.role==='source');
   if(!source||assets.filter(a=>a.role==='source').length!==1 || assets.some(a=>a.role==='preview') ||
      new Set(assets.map(a=>a.id)).size!==assets.length) return fail('Invalid source and reference selection.');
   let previousPlan:EditPlan|undefined, preview:AssetObservation|undefined;
   if(mode==='review'){
-    previousPlan=validateEditPlan(v.previousPlan,source,aspect);
+    previousPlan=validateEditPlan(v.previousPlan,source,aspect,profile);
     preview=validateAssetObservation(v.preview);
+    if(profile&&(preview.durationMs>profile.limits.maxOutputMs+500||preview.fps>24||preview.width>640||preview.height>640))return fail('Preview observation exceeds selected worker capacity.');
     if(preview.role!=='preview'||assets.some(a=>a.id===preview!.id)) return fail('Review requires a distinct rendered preview.');
   }else if(v.previousPlan!==undefined||v.preview!==undefined) return fail('Unexpected review data.');
   let frames:EditDecisionInput['frames'];
@@ -131,10 +134,10 @@ export function validateEditDecisionInput(input:unknown):EditDecisionInput {
     ...(previousPlan?{previousPlan,preview}: {})};
 }
 
-export function validateEditDecision(value:unknown,input:EditDecisionInput):EditDecision {
+export function validateEditDecision(value:unknown,input:EditDecisionInput,profile?:WorkerProfile):EditDecision {
   const v=record(value,['plan','model','review'],input.mode==='review'?['plan','model','review']:['plan','model']);
   const model=member(v.model,[input.frames?.length?FREE_VISION_MODEL:FREE_TEXT_MODEL]);
-  const plan=validateEditPlan(v.plan,input.assets.find(a=>a.role==='source')!,input.aspect);
+  const plan=validateEditPlan(v.plan,input.assets.find(a=>a.role==='source')!,input.aspect,profile);
   if(input.mode==='plan'){
     if(v.review!==undefined) return fail('Unexpected review.');
     return {plan,model};
@@ -151,7 +154,7 @@ export function validateEditDecision(value:unknown,input:EditDecisionInput):Edit
   return {plan,model,review:{verdict,issues}};
 }
 
-type FetchOptions = {fetcher?:typeof fetch; signal?:AbortSignal};
+type FetchOptions = {fetcher?:typeof fetch; signal?:AbortSignal; profile?:WorkerProfile};
 const api='https://openrouter.ai/api/v1';
 async function responseJson(res:Response,maxBytes:number):Promise<unknown> {
   if (!res.body) throw new EditDecisionError(502,'Free model returned no response.');
@@ -217,7 +220,7 @@ const systemPrompt = [
   'Return only the required structured JSON.'
 ].join('\n');
 export async function createEditDecision(input:unknown,apiKey:string,options?:FetchOptions):Promise<EditDecision> {
-  const verified=validateEditDecisionInput(input);
+  const verified=validateEditDecisionInput(input,options?.profile);
   if(typeof apiKey!=='string'||!apiKey.trim()||apiKey.length>4000) throw new EditDecisionError(401,'Connect an OpenRouter key first.');
   const vision=!!verified.frames?.length, model=vision?FREE_VISION_MODEL:FREE_TEXT_MODEL;
   const fetcher=options?.fetcher??fetch;
@@ -226,6 +229,7 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
     await verifyFree(model,vision,fetcher,signal);
     const metadata={mode:verified.mode,brief:verified.brief,aspect:verified.aspect,assets:verified.assets,
       previousPlan:verified.previousPlan,preview:verified.preview,
+      workerLimits:options?.profile?{maxSegments:options.profile.limits.maxSegments,maxOutputMs:options.profile.limits.maxOutputMs,maxResolution:options.profile.limits.maxResolution}:undefined,
       visualEvidence:vision?'Only sampled labeled contact sheets; not full video.':'Metadata only.'};
     const content=vision?[{type:'text',text:JSON.stringify(metadata)},...verified.frames!.flatMap(f=>[
       {type:'text',text:'Contact sheet for asset '+f.id},
@@ -238,7 +242,7 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
       body:JSON.stringify({model,
         provider:{allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0,image:0,request:0}},
         stream:false,max_tokens:2600,temperature:0.2,
-        messages:[{role:'system',content:systemPrompt},{role:'user',content}],
+        messages:[{role:'system',content:systemPrompt+(options?.profile?'\nThe server-selected workerLimits are hard limits; do not exceed maximum segment count or resulting duration, even if the brief asks for longer.':'')},{role:'user',content}],
         response_format:{type:'json_schema',json_schema:{name:'edit_decision',strict:true,schema}}})});
     if(!res.ok) httpError(res);
     const result=object(await responseJson(res,1024*1024));
@@ -249,7 +253,7 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
       throw new EditDecisionError(502,'Free model did not complete a verified editing decision.');
     try{
       const json=record(JSON.parse(message.content),['plan','review'],verified.mode==='review'?['plan','review']:['plan']);
-      return validateEditDecision({...json,model},verified);
+      return validateEditDecision({...json,model},verified,options?.profile);
     }catch{
       throw new EditDecisionError(502,'Free model produced an invalid or incomplete edit decision. No edit was rendered.');
     }

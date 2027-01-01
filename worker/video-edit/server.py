@@ -27,10 +27,11 @@ from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from integrations import configured_concat, concat_assemble, make_otio
+from profiles import PROFILE, MIB
 
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = PROFILE.max_asset_bytes
 MAX_JSON = 32 * 1024
-MAX_DURATION = 120000
+MAX_DURATION = PROFILE.max_duration_ms
 MAX_RESULTS = 80
 ENGINE = "ffmpeg-cpu"
 ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -49,6 +50,7 @@ ACTIVE = {"queued", "running"}
 FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
 PRLIMIT = shutil.which("prlimit")
+OPERATION = threading.local()
 
 
 class PublicError(Exception):
@@ -118,9 +120,11 @@ def run_media(argv, timeout=90, cancel=None, output_limit=16 * 1024 * 1024):
     # address space, CPU, and file output; process group handles cancellation.
     if cancel and cancel.is_set():
         raise PublicError("Job cancelled.")
+    if PROFILE.constrained and hasattr(OPERATION, "deadline"):
+        timeout = min(timeout, max(0.01, OPERATION.deadline - time.monotonic()))
     if PRLIMIT:
-        argv = [PRLIMIT, "--as=3221225472", "--fsize=268435456",
-                "--cpu=" + str(timeout + 10), "--", *argv]
+        argv = [PRLIMIT, "--as="+str(PROFILE.child_as), "--fsize="+str(PROFILE.child_file),
+                "--cpu=" + str(math.ceil(timeout + 10)), "--", *argv]
     argv = [sys.executable, str(Path(__file__).with_name("media_exec.py")), str(os.getpid()), *argv]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
@@ -157,7 +161,7 @@ def ffmpeg(*args, **kwargs):
 
 def input_args(path, fmt):
     args = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm",
-            "-f", fmt, "-threads", "2"]
+            "-f", fmt, "-threads", str(PROFILE.media_threads)]
     if fmt == "mov":
         # Never follow QuickTime data references into filesystem/network.
         args += ["-enable_drefs", "0", "-use_absolute_path", "0"]
@@ -193,15 +197,23 @@ def probe(path, fmt, cancel=None):
             "h264", "hevc", "vp8", "vp9", "av1", "mpeg4", "prores", "mjpeg"
         }:
             raise ValueError()
+        if PROFILE.constrained and v["codec_name"] not in {"h264","vp8","vp9"}:
+            raise ValueError()
         duration = float(obj["format"]["duration"])
         if not math.isfinite(duration) or not 0.3 <= duration <= MAX_DURATION/1000:
             raise ValueError()
-        if not 1 <= v["width"] <= 4096 or not 1 <= v["height"] <= 4096:
+        if not 1 <= v["width"] <= PROFILE.max_dim or not 1 <= v["height"] <= PROFILE.max_dim:
             raise ValueError()
+        if PROFILE.constrained:
+            w,h=v["width"],v["height"]
+            if w*h > PROFILE.max_pixels or min(w,h)<64 or max(w,h)>4*min(w,h):
+                raise ValueError()
         fps = float(Fraction(v["avg_frame_rate"]))
-        if not math.isfinite(fps) or not 1 <= fps <= 120:
+        if not math.isfinite(fps) or not 1 <= fps <= PROFILE.max_fps:
             raise ValueError()
         if aud and (int(aud[0]["sample_rate"]) > 192000 or int(aud[0]["channels"]) > 8):
+            raise ValueError()
+        if PROFILE.constrained and aud and (int(aud[0]["sample_rate"]) > 96000 or int(aud[0]["channels"]) > 2):
             raise ValueError()
         # Treat non-video tail as invalid; prevents copying stale video through end.
         video_duration = float(v.get("duration", duration))
@@ -278,8 +290,8 @@ def validate_plan(plan, asset):
     if not isinstance(plan["rationale"], str) or not 0 <= len(plan["rationale"]) <= 4000:
         raise PublicError("Invalid rationale.")
     pieces = plan["segments"]
-    if not isinstance(pieces, list) or not 1 <= len(pieces) <= 12:
-        raise PublicError("An edit requires one to twelve segments.")
+    if not isinstance(pieces, list) or not 1 <= len(pieces) <= PROFILE.max_segments:
+        raise PublicError(f"An edit requires one to {PROFILE.max_segments} segments.")
     total = 0
     frames = 0
     for p in pieces:
@@ -296,15 +308,15 @@ def validate_plan(plan, asset):
             raise PublicError("Unsupported transition.")
         total += (b-a)/speed
         frames += round((b-a)/speed*24/1000)
-    if total > 30000 or frames > 720:
-        raise PublicError("Edit is longer than thirty seconds.")
+    if total > PROFILE.max_output_ms or frames > PROFILE.max_output_ms*24/1000:
+        raise PublicError(f"Edit exceeds the {PROFILE.max_output_ms//1000}-second output limit.")
     return frames
 
 
 def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin=None):
     expected = validate_plan(plan, asset)
     width, height = ASPECTS[plan["aspect"]]
-    if mode == "final":
+    if mode == "final" and PROFILE.max_resolution == 720:
         width *= 2
         height *= 2
     scratch = directory / "scratch"
@@ -336,7 +348,8 @@ def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin
             ffmpeg("-v", "error", "-ss", f"{start:.9f}", *input_args(path, fmt),
                    "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", vf, "-frames:v", count,
                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
-                   "-r", "24", "-video_track_timescale", "24000", "-threads", "2", destination,
+                   *(["-maxrate","3M","-bufsize","3M"] if PROFILE.constrained else []),
+                   "-r", "24", "-video_track_timescale", "24000", "-threads", str(PROFILE.media_threads), destination,
                    timeout=120, cancel=cancel)
             listing.append(f"file '{name}'\n")
             if asset["hasAudio"]:
@@ -423,11 +436,11 @@ class Studio:
             raise ValueError("Data directory is already owned by another worker.") from None
         self.secret = secret
         self.origin = origin
-        self.ttl = ttl
-        self.concat_bin = configured_concat()
+        self.ttl = PROFILE.ttl_seconds if PROFILE.constrained else ttl
+        self.concat_bin = None if PROFILE.constrained else configured_concat()
         self.lock = threading.RLock()
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="video-edit")
-        self.upload_slots = threading.BoundedSemaphore(2)
+        self.pool = ThreadPoolExecutor(max_workers=1 if PROFILE.constrained else 2, thread_name_prefix="video-edit")
+        self.upload_slots = threading.BoundedSemaphore(1 if PROFILE.constrained else 2)
         self.uploads = set()
         self.cancels = {}
         # Interrupted upload/render directories cannot be reused after restart.
@@ -516,8 +529,15 @@ class Studio:
         if count + (len(self.uploads) if category == "assets" else 0) >= limit:
             raise PublicError("Worker storage capacity reached; delete old assets or retry later.", 429)
         # Reserve 512MB for active rendering; require disk headroom.
-        if shutil.disk_usage(self.root).free < 1024*1024*1024:
+        if shutil.disk_usage(self.root).free < PROFILE.disk_headroom:
             raise PublicError("Worker disk capacity reached.", 507)
+        if PROFILE.constrained:
+            # Temp subprocess files have a small independent per-file limit;
+            # reserve room for source, scratch video/PCM, output and logs.
+            used=sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
+            reserve=PROFILE.max_asset_bytes + 3*PROFILE.child_file
+            if used + reserve > PROFILE.data_budget or shutil.disk_usage(self.root).free < PROFILE.disk_headroom + reserve:
+                raise PublicError("Worker storage budget reached; delete old assets or jobs.", 507)
 
     def upload(self, owner, role, mime, length, body):
         if role not in {"source","reference"} or mime not in MIMES:
@@ -532,10 +552,12 @@ class Studio:
         try:
             with self.lock:
                 self.cleanup()
-                self.capacity("assets", 24)
+                self.capacity("assets", PROFILE.max_assets)
+                if PROFILE.constrained and self.cancels:
+                    raise PublicError("Worker rendering is busy; retry shortly.",429)
                 if reservation in self.uploads:
                     raise PublicError("An upload of this role is already in progress.", 409)
-                limit = 1 if role == "source" else 3
+                limit = 1 if role == "source" else PROFILE.max_references
                 count = sum(self.read(p)["asset"]["role"] == role for p in self.records(owner, "assets"))
                 if count >= limit:
                     raise PublicError("Asset limit reached; delete the old asset first.", 409)
@@ -548,7 +570,9 @@ class Studio:
                 directory.mkdir(mode=0o700)
             path = directory/"input"
             remaining = length
-            deadline = time.monotonic() + 300
+            deadline = time.monotonic() + PROFILE.body_seconds
+            if PROFILE.constrained:
+                OPERATION.deadline = time.monotonic() + PROFILE.work_seconds
             with path.open("wb") as fp:
                 while remaining:
                     if time.monotonic() >= deadline:
@@ -572,6 +596,8 @@ class Studio:
                 if directory:
                     shutil.rmtree(directory, ignore_errors=True)
             self.upload_slots.release()
+            if hasattr(OPERATION,"deadline"):
+                del OPERATION.deadline
 
     def delete_asset(self, owner, id_):
         with self.lock:
@@ -591,16 +617,18 @@ class Studio:
             raise PublicError("Invalid edit job.")
         with self.lock:
             self.cleanup()
-            self.capacity("jobs",24)
+            self.capacity("jobs",PROFILE.max_jobs)
+            if PROFILE.constrained and self.uploads:
+                raise PublicError("Worker analysis is busy; retry shortly.",429)
             directory = self.path(owner,"assets",plan.get("sourceId"))
             asset = self.read(directory)
             validate_plan(plan, asset["asset"])
             owned = self.records(owner,"jobs")
-            if len(owned) >= 4:
+            if len(owned) >= PROFILE.jobs_per_owner:
                 raise PublicError("Job history limit reached; delete an old job.", 409)
             if any(self.read(p)["job"]["status"] in ACTIVE for p in owned) or any(key[0] == owner for key in self.cancels):
                 raise PublicError("Only one active job per account is allowed.", 409)
-            if len(self.cancels) >= 4:
+            if len(self.cancels) >= PROFILE.max_active:
                 raise PublicError("Render queue is full; retry shortly.", 429)
             id_ = secrets.token_hex(16)
             path = self.path(owner,"jobs",id_)
@@ -626,6 +654,8 @@ class Studio:
             if event.is_set():
                 return
             self.update(path,status="running",progress=5)
+            if PROFILE.constrained:
+                OPERATION.deadline=time.monotonic()+PROFILE.work_seconds
             result,engine = render(directory/"input", asset["format"], asset["asset"], plan, mode, path,
                             lambda value: self.update(path,progress=value), event,self.concat_bin)
             if not event.is_set():
@@ -635,6 +665,8 @@ class Studio:
         except Exception:
             self.update(path,status="failed",error="Rendering failed safely.")
         finally:
+            if hasattr(OPERATION,"deadline"):
+                del OPERATION.deadline
             with self.lock:
                 job = self.read(path)["job"]
                 if job["status"] != "completed":
@@ -765,6 +797,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_route(self):
         if self.headers.get("Origin") not in (None,self.studio.origin):
             raise PublicError("Origin is not allowed.",403)
+        if PROFILE.constrained and self.command == "GET" and self.path == "/healthz":
+            return self.json({"ready":True})
         auth = self.headers.get_all("Authorization") or []
         if len(auth) != 1 or not auth[0].startswith("Bearer "):
             raise PublicError("Worker session required.",401)
@@ -772,6 +806,8 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path)
         if route.scheme or route.netloc or route.fragment:
             raise PublicError("Resource not found.",404)
+        if self.command == "GET" and route.path == "/v1/capabilities" and not route.query:
+            return self.json({"limits":PROFILE.capabilities()})
         parts = route.path.split("/")
         if self.command == "POST" and route.path == "/v1/assets":
             query = parse_qs(route.query)
@@ -842,6 +878,8 @@ def main():
         not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment or
         (parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1","localhost","::1"}))):
         parser.error("FFmpeg, ffprobe, prlimit, secret (32+ characters), exact UI origin, and private data directory required.")
+    if PROFILE.constrained and os.geteuid() == 0:
+        parser.error("Constrained media worker must run as a non-root service user.")
     os.umask(0o077)
     # Fail closed before accepting jobs if the guarded decoder is unavailable.
     try:
