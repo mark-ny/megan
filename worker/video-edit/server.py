@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from integrations import configured_concat, concat_assemble, make_otio
 from profiles import PROFILE, MIB
+import captions
 
 MAX_BYTES = PROFILE.max_asset_bytes
 MAX_JSON = 32 * 1024
@@ -51,6 +52,13 @@ FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
 PRLIMIT = shutil.which("prlimit")
 OPERATION = threading.local()
+CAPTION_CHARSET = frozenset()
+
+
+def edit_features():
+    ready=bool(CAPTION_CHARSET)
+    return {"editPlanVersions":[1,2] if ready else [1],"captions":ready,
+            "speedRamps":ready and PROFILE.name!="render-free-light","beatHints":True}
 
 
 class PublicError(Exception):
@@ -115,7 +123,7 @@ def atomic_write(path, value):
             os.unlink(name)
 
 
-def run_media(argv, timeout=90, cancel=None, output_limit=16 * 1024 * 1024):
+def run_media(argv, timeout=90, cancel=None, output_limit=16 * 1024 * 1024, cwd=None):
     # FFmpeg gets only reviewed fixed arguments and local paths. prlimit bounds
     # address space, CPU, and file output; process group handles cancellation.
     if cancel and cancel.is_set():
@@ -128,7 +136,7 @@ def run_media(argv, timeout=90, cancel=None, output_limit=16 * 1024 * 1024):
     argv = [sys.executable, str(Path(__file__).with_name("media_exec.py")), str(os.getpid()), *argv]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                start_new_session=True, env={"PATH": "/usr/bin:/bin", "LANG": "C",
+                                cwd=cwd, start_new_session=True, env={"PATH": "/usr/bin:/bin", "LANG": "C",
                                                             "HOME": "/nonexistent"})
         deadline = time.monotonic() + timeout
         try:
@@ -230,23 +238,34 @@ def timestamps(items, duration):
 
 
 def energy_timing(pcm, duration):
-    # 8kHz mono 16-bit PCM; local onset hints (not verified musical beats).
-    vals = struct.unpack("<" + "h" * (len(pcm)//2), pcm[:len(pcm)//2*2])
-    energy = []
-    stride = 800
-    for i in range(0, len(vals), stride):
-        window = vals[i:i+stride]
+    # Actual 8kHz mono PCM transient candidates; this is not a beat grid.
+    # Short 25ms windows + local adaptive baseline catch quiet-to-loud
+    # transitions without inventing music or claiming semantic rhythm.
+    from array import array
+    samples=array("h")
+    samples.frombytes(pcm[:len(pcm)//2*2])
+    if sys.byteorder!="little":
+        samples.byteswap()
+    energy=[]
+    stride=200
+    for i in range(0,len(samples),stride):
+        window=samples[i:i+stride]
         if window:
-            energy.append(math.sqrt(sum(x*x for x in window) / len(window)))
+            energy.append(math.sqrt(sum(x*x for x in window)/len(window)))
     if not energy:
         return []
-    floor = max(80.0, sorted(energy)[len(energy)//2] * 0.35)
-    peaks = []
-    for i in range(1, len(energy)):
-        if energy[i] > floor and energy[i] > energy[i-1] * 1.65 + 20:
-            if not peaks or i*100 - peaks[-1] >= 200:
-                peaks.append(i*100)
-    return timestamps(peaks, duration)
+    floor=max(80.0,sorted(energy)[len(energy)//2]*0.25)
+    peaks=[]
+    for i in range(1,len(energy)):
+        history=sorted(energy[max(0,i-6):i])
+        baseline=history[len(history)//2]
+        previous=energy[i-1]
+        if (energy[i]>=floor and energy[i]>previous*1.55+20
+                and energy[i]>baseline*1.30+20):
+            t=i*25
+            if not peaks or t-peaks[-1]>=150:
+                peaks.append(t)
+    return timestamps(peaks,duration)
 
 
 def analyze(path, fmt, asset_id, role, sheet, cancel=None):
@@ -278,11 +297,45 @@ def analyze(path, fmt, asset_id, role, sheet, cancel=None):
             "shotsMs": timestamps([0, *scene], dur), "beatsMs": beats}
 
 
+TICKS = {0.5:60,0.75:40,1:30,1.25:24,1.5:20,2:15}
+
+
+def expanded_segments(plan):
+    """Already-validated source segments; fade at original boundaries only."""
+    out=[]
+    for p in plan["segments"]:
+        if "speedRamp" not in p:
+            out.append(p)
+            continue
+        a,b=p["startMs"],p["endMs"]
+        n=len(p["speedRamp"])
+        for i,speed in enumerate(p["speedRamp"]):
+            out.append({"startMs":a+(b-a)*i//n,"endMs":a+(b-a)*(i+1)//n,
+                        "speed":speed,"grade":p["grade"],
+                        "transition":p["transition"] if i==0 else "cut"})
+    return out
+
+
+def segment_frames(p,version):
+    span=p["endMs"]-p["startMs"]
+    if version==1:
+        return round(span/p["speed"]*24/1000)
+    return round(Fraction(span*TICKS[p["speed"]]*24,30000))
+
+
 def validate_plan(plan, asset):
-    if not isinstance(plan, dict) or set(plan) != {"version", "sourceId", "aspect", "segments", "rationale"}:
+    if not isinstance(plan, dict) or type(plan.get("version")) is not int:
         raise PublicError("Invalid edit plan.")
-    if type(plan["version"]) is not int or plan["version"] != 1:
+    version=plan["version"]
+    required={"version", "sourceId", "aspect", "segments", "rationale"}
+    if version==2:
+        if not CAPTION_CHARSET:
+            raise PublicError("Professional edit features are unavailable on this worker.")
+        required.add("captions")
+    elif version!=1:
         raise PublicError("Unsupported edit plan version.")
+    if set(plan)!=required:
+        raise PublicError("Invalid edit plan.")
     if asset["role"] != "source" or plan["sourceId"] != asset["id"]:
         raise PublicError("Only the owning source video may be rendered.")
     if not isinstance(plan["aspect"], str) or plan["aspect"] not in ASPECTS:
@@ -292,12 +345,16 @@ def validate_plan(plan, asset):
     pieces = plan["segments"]
     if not isinstance(pieces, list) or not 1 <= len(pieces) <= PROFILE.max_segments:
         raise PublicError(f"An edit requires one to {PROFILE.max_segments} segments.")
-    total = 0
-    frames = 0
+    ramps=0
     for p in pieces:
-        if not isinstance(p, dict) or set(p) != {"startMs", "endMs", "speed", "grade", "transition"}:
+        if not isinstance(p, dict):
             raise PublicError("Invalid segment fields.")
-        a, b, speed = p["startMs"], p["endMs"], p["speed"]
+        keys={"startMs","endMs","speed","grade","transition"}
+        if version==2 and "speedRamp" in p:
+            keys.add("speedRamp")
+        if set(p)!=keys:
+            raise PublicError("Invalid segment fields.")
+        a,b,speed=p["startMs"],p["endMs"],p["speed"]
         if type(a) is not int or type(b) is not int or not 0 <= a < b <= asset["durationMs"] or b-a < 300:
             raise PublicError("Segment is outside the actual source duration.")
         if type(speed) not in (int, float) or speed not in SPEEDS:
@@ -306,10 +363,33 @@ def validate_plan(plan, asset):
             raise PublicError("Unsupported grade.")
         if not isinstance(p["transition"], str) or p["transition"] not in {"cut", "fade"}:
             raise PublicError("Unsupported transition.")
-        total += (b-a)/speed
-        frames += round((b-a)/speed*24/1000)
-    if total > PROFILE.max_output_ms or frames > PROFILE.max_output_ms*24/1000:
-        raise PublicError(f"Edit exceeds the {PROFILE.max_output_ms//1000}-second output limit.")
+        if "speedRamp" in p:
+            ramps+=1
+            r=p["speedRamp"]
+            if PROFILE.name=="render-free-light" or ramps>1:
+                raise PublicError("This edit does not support another speed ramp.")
+            if not isinstance(r,list) or len(r) not in (3,4) or any(type(x) not in (int,float) or x not in SPEEDS for x in r):
+                raise PublicError("Speed ramps require three or four supported speeds.")
+            if r==[r[0]]*len(r) or not (all(x<=y for x,y in zip(r,r[1:])) or all(x>=y for x,y in zip(r,r[1:]))):
+                raise PublicError("Speed ramp must rise or fall monotonically with different speeds.")
+            if (b-a)//len(r)<300:
+                raise PublicError("Each speed ramp step requires at least 300ms of source.")
+    expanded=expanded_segments(plan)
+    frames=sum(segment_frames(p,version) for p in expanded)
+    if version==2:
+        ticks=sum((p["endMs"]-p["startMs"])*TICKS[p["speed"]] for p in expanded)
+        if ticks > PROFILE.max_output_ms*30 or frames*1000 > PROFILE.max_output_ms*24:
+            raise PublicError(f"Edit exceeds the {PROFILE.max_output_ms//1000}-second output limit.")
+        duration_ms=min(ticks//30,frames*1000//24)
+        try:
+            captions.validate_entries(plan["captions"],duration_ms,
+                2 if PROFILE.name=="render-free-light" else 3,*ASPECTS[plan["aspect"]],CAPTION_CHARSET)
+        except captions.CaptionError as err:
+            raise PublicError(str(err)) from None
+    else:
+        total=sum((p["endMs"]-p["startMs"])/p["speed"] for p in expanded)
+        if total > PROFILE.max_output_ms or frames > PROFILE.max_output_ms*24/1000:
+            raise PublicError(f"Edit exceeds the {PROFILE.max_output_ms//1000}-second output limit.")
     return frames
 
 
@@ -322,10 +402,14 @@ def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin
     scratch = directory / "scratch"
     scratch.mkdir()
     listing = []
+    pieces=expanded_segments(plan)
+    version=plan["version"]
+    prepared=captions.prepare(plan["captions"],width,height,scratch) if version==2 else []
+    offset=0
     pcm_path = scratch / "all.pcm"
     with pcm_path.open("wb") as audio:
-        for i, p in enumerate(plan["segments"]):
-            count = round((p["endMs"]-p["startMs"])/p["speed"]*24/1000)
+        for i, p in enumerate(pieces):
+            count = segment_frames(p,version)
             seconds = count/24
             start = p["startMs"]/1000
             length = (p["endMs"]-p["startMs"])/1000
@@ -340,17 +424,20 @@ def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin
             # Fade marks entrance to this segment; exit of prior segment also
             # fades if the following segment requests a fade.
             fade_in = p["transition"] == "fade"
-            fade_out = i+1 < len(plan["segments"]) and plan["segments"][i+1]["transition"] == "fade"
+            fade_out = i+1 < len(pieces) and pieces[i+1]["transition"] == "fade"
             if fade_in:
                 vf += f",fade=t=in:st=0:d={fade:.9f}"
             if fade_out:
                 vf += f",fade=t=out:st={seconds-fade:.9f}:d={fade:.9f}"
+            text_filters=captions.filters_for_segment(prepared,width,height,offset,count)
+            if text_filters:
+                vf+=","+text_filters
             ffmpeg("-v", "error", "-ss", f"{start:.9f}", *input_args(path, fmt),
                    "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", vf, "-frames:v", count,
                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
                    *(["-maxrate","3M","-bufsize","3M"] if PROFILE.constrained else []),
                    "-r", "24", "-video_track_timescale", "24000", "-threads", str(PROFILE.media_threads), destination,
-                   timeout=120, cancel=cancel)
+                   timeout=120, cancel=cancel, cwd=scratch if version==2 else None)
             listing.append(f"file '{name}'\n")
             if asset["hasAudio"]:
                 samples = count * 2000
@@ -366,14 +453,15 @@ def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin
                 if len(raw) > samples*4:
                     raw = raw[:samples*4]
                 audio.write(raw.ljust(samples*4, b"\0"))
-            callback(10 + int(70 * (i+1)/len(plan["segments"])))
+            offset+=count
+            callback(10 + int(70 * (i+1)/len(pieces)))
     listing_path = scratch / "list.txt"
     listing_path.write_text("".join(listing))
     out = directory / "media.mp4"
     engine = ENGINE
     args = ["-v", "error", "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "1",
             "-i", listing_path]
-    if concat_bin:
+    if concat_bin and version==1:
         try:
             native=concat_assemble(concat_bin, sorted(scratch.glob("segment-*.mp4")), scratch,
                                    width,height,cancel)
@@ -418,7 +506,8 @@ def render(path, fmt, asset, plan, mode, directory, callback, cancel, concat_bin
     ffmpeg("-v", "error", "-xerror", *input_args(out, "mov"), "-map", "0:v:0", "-map", "0:a:0?",
            "-f", "null", "-", timeout=120, cancel=cancel)
     result = analyze(out, "mov", directory.name, "preview", directory/"sheet.jpg", cancel)
-    make_otio(plan,asset,directory/"timeline.otio",engine)
+    if version==1:
+        make_otio(plan,asset,directory/"timeline.otio",engine)
     shutil.rmtree(scratch)
     return result,engine
 
@@ -807,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
         if route.scheme or route.netloc or route.fragment:
             raise PublicError("Resource not found.",404)
         if self.command == "GET" and route.path == "/v1/capabilities" and not route.query:
-            return self.json({"limits":PROFILE.capabilities()})
+            return self.json({"limits":PROFILE.capabilities(),"features":edit_features()})
         parts = route.path.split("/")
         if self.command == "POST" and route.path == "/v1/assets":
             query = parse_qs(route.query)
@@ -886,6 +975,12 @@ def main():
         run_media([FFMPEG, "-version"], timeout=10)
     except (PublicError, OSError):
         parser.error("Linux subprocess guard (libseccomp) or FFmpeg is unavailable.")
+    global CAPTION_CHARSET
+    try:
+        CAPTION_CHARSET=captions.startup_probe(run_media,ffmpeg)
+    except (PublicError,OSError,ImportError,ValueError):
+        CAPTION_CHARSET=frozenset()
+        print("Professional caption engine unavailable; v1 only.",flush=True)
     try:
         studio = Studio(directory,secret,origin)
     except ValueError:

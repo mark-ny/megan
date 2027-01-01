@@ -7,13 +7,14 @@ import {workspaceAuthorized,workspaceIsPrivate} from '@/lib/workspace-auth';
 import {ChatError,readBounded} from '@/lib/intelligence/protocol';
 import {createEditDecision,EditDecisionError,validateEditDecisionInput,validateEditDecision} from './plan';
 import {WORKER_PROFILES,isWorkerId,isEditQuality,fitsDeclaredAssets,type WorkerId,type WorkerProfile,type DeclaredAsset} from './profiles';
+import {v1Features,workerFeatures,type EditFeatures} from './features';
 
 export const VIDEO_EDIT_LIMITS = Object.freeze({maxAssetBytes:67108864,maxReferences:3,maxDurationMs:120000});
 const JSON_HEADERS = {'Cache-Control':'private, no-store','Vary':'Cookie, Origin','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const SESSION_BYTES=8192;
 const PLAN_BYTES=1_900_000; // five 256 KiB JPEGs including base64 expansion and metadata
 const SESSION_TTL_SECONDS=900;
-const PLAN_FIELDS=['accountId','workerId','workerToken','mode','brief','aspect','assets','providerConsent','visualConsent','frames','previousPlan','preview'];
+const PLAN_FIELDS=['accountId','planVersion','workerId','workerToken','mode','brief','aspect','assets','providerConsent','visualConsent','frames','previousPlan','preview'];
 class RouteError extends Error {
   constructor(public readonly status:number,message:string){super(message);}
 }
@@ -112,17 +113,18 @@ function checkWorkerToken(token:unknown,worker:NamedWorker,accountId:string,orig
       (renewal?now>claims.exp+worker.limits.ttlSeconds:now>=claims.exp))throw invalid();
   }catch{throw invalid();}
 }
-async function checkWorkerProfile(worker:NamedWorker,token:string,origin:string,fetcher:typeof fetch,requestSignal:AbortSignal){
-  if(worker.workerId==='legacy')return;
+async function checkWorkerProfile(worker:NamedWorker,token:string,origin:string,fetcher:typeof fetch,requestSignal:AbortSignal,activePlan=false):Promise<EditFeatures>{
+  if(worker.workerId==='legacy')return v1Features();
   const unavailable=()=>new RouteError(503,'Selected editing worker is unavailable or not running the expected capacity profile. Retry only this worker.');
   try{
-    const response=await fetcher(worker.workerUrl+'/v1/capabilities',{method:'GET',headers:{Authorization:'Bearer '+token,Origin:origin},cache:'no-store',redirect:'error',signal:AbortSignal.any([requestSignal,AbortSignal.timeout(worker.workerId==='render'?90000:45000)])});
+    const response=await fetcher(worker.workerUrl+'/v1/capabilities',{method:'GET',headers:{Authorization:'Bearer '+token,Origin:origin},cache:'no-store',redirect:'error',signal:AbortSignal.any([requestSignal,AbortSignal.timeout(worker.workerId==='render'?(activePlan?60000:90000):45000)])});
     if(!response.ok)throw unavailable();
     const result=JSON.parse(await readBounded(response.body,8000));
     const actual=result?.limits;
     const {ttlSeconds,...expected}=worker.limits;
     if(!actual||actual.profile!==worker.profile||actual.retentionSeconds!==ttlSeconds||actual.maxGlobalJobs!==1||
       actual.ephemeral!==(worker.workerId==='render')||Object.entries(expected).some(([key,value])=>actual[key]!==value))throw unavailable();
+    return workerFeatures(result?.features,worker);
   }catch{throw unavailable();}
 }
 export function makeVideoEditSession(config:EditWorkerConfig,accountId:string,origin:string,nowMs:number){
@@ -229,10 +231,10 @@ export function createVideoEditHandlers(overrides:Partial<EditDependencies>={}){
           throw new RouteError(400,'Quick 360p editing requires declared footage dimensions, duration and file sizes.');
         }
         const session=makeVideoEditSession(config,account.id,origin,d.now());
-        await checkWorkerProfile(config,session.token,origin,d.workerFetch,req.signal);
+        const features=await checkWorkerProfile(config,session.token,origin,d.workerFetch,req.signal);
         // Original legacy clients retain the exact prior session shape.
         const legacyShape=config.workerId==='legacy'&&body.workerId===undefined&&body.quality===undefined&&body.assets===undefined;
-        return Response.json(legacyShape?session:{...session,workerId:config.workerId,profile:config.profile,quality:config.quality,limits:config.limits},{headers:JSON_HEADERS});
+        return Response.json(legacyShape?{...session,features}:{...session,workerId:config.workerId,profile:config.profile,quality:config.quality,limits:config.limits,features},{headers:JSON_HEADERS});
       }catch(error){return safeError(error);}
     },
     async plan(req:Request){
@@ -247,13 +249,22 @@ export function createVideoEditHandlers(overrides:Partial<EditDependencies>={}){
         const {accountId:_ignored,workerId:_worker,workerToken:_token,...input}=body;
         if(input.providerConsent!==true)throw new RouteError(400,'Confirm metadata and brief sharing with the free model provider.');
         if(Array.isArray(input.frames)&&input.frames.length>0&&input.visualConsent!==true)throw new RouteError(400,'Confirm separate consent before sharing sampled visual sheets.');
-        const validated=validateEditDecisionInput(input,profile);
+        if(input.planVersion!==undefined&&input.planVersion!==1&&input.planVersion!==2)throw new RouteError(400,'Unsupported editing plan version.');
+        let features:EditFeatures|undefined;
+        if(input.planVersion===2){
+          if(config.workerId==='legacy')throw new RouteError(409,'Professional v2 is not available on this worker. Select v1 explicitly or start a new supported edit.');
+          // Validate shape and bounds before contacting the active pinned worker; no raw client features.
+          validateEditDecisionInput(input,profile,{editPlanVersions:[1,2],captions:true,speedRamps:config.workerId==='railway',beatHints:true});
+          features=await checkWorkerProfile(config,body.workerToken as string,origin,d.workerFetch,req.signal,true);
+          if(!features.editPlanVersions.includes(2)||!features.captions)throw new RouteError(409,'Professional v2 is not available on this worker. Select v1 explicitly or start a new supported edit.');
+        }
+        const validated=validateEditDecisionInput(input,profile,features);
         const key=await d.key(account.id);
         if(!validProviderKey('openrouter',key))throw new RouteError(400,'Save a valid personal OpenRouter key in Connections. No shared key is used.');
-        const result=await d.decide(validated,key,{signal:req.signal,profile});
+        const result=await d.decide(validated,key,{signal:req.signal,profile,features});
         // Independently keep the response to the contract; only allow approved, source-bound plans.
         let safeResult;
-        try{safeResult=validateEditDecision(result,validated,profile);}
+        try{safeResult=validateEditDecision(result,validated,profile,features);}
         catch{throw new RouteError(502,'The free model did not produce a valid bounded edit decision.');}
         return Response.json(safeResult,{headers:JSON_HEADERS});
       }catch(error){return safeError(error);}

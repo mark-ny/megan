@@ -9,3 +9,5 @@
 
 !Dockerfile.render
 !hosting/render_start.py
+
+!captions.py

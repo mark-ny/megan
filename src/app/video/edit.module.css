@@ -25,3 +25,16 @@
 .analysis summary{cursor:pointer}.analysis summary strong,.analysis summary span{display:block}.timing{margin-top:12px;line-height:1.5;font-size:11px;color:#aaa}.timing p{margin:4px 0;max-height:90px;overflow:auto}.strip{height:14px;border:1px solid #414149;position:relative;border-radius:3px;overflow:hidden;background:#0a0a0b}.strip i{height:100%;width:2px;background:#d3d3d8;position:absolute}.energy i{background:#a99fff}
 @media(max-width:840px){.grid{grid-template-columns:minmax(0,1fr)}.intro{align-items:flex-start;flex-direction:column}.badge{min-width:0}.panel{padding:16px}}
 @media(max-width:390px){.panel{padding:12px}.segmentInputs{grid-template-columns:minmax(0,1fr)}}
+.cueTimeline,.captions{display:grid;gap:10px;border:1px solid #303039;border-radius:10px;background:#151519;padding:12px;min-width:0}
+.cueTimeline strong,.captionHeading strong{font-size:13px}
+.cueTimeline small,.captions small,.rampEditor small{display:block;color:#aaaab3;font-size:11px;line-height:1.6;overflow-wrap:anywhere}
+.snapRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.snapRow .subtle{font-size:11px;padding:8px;justify-content:center;min-height:34px;text-align:center;overflow-wrap:anywhere}
+.rampEditor{display:grid;gap:8px;padding-top:8px;border-top:1px solid #303039}
+.rampSteps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rampSteps label{font-size:11px}
+.captionHeading{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.captionHeading button{flex-shrink:0}
+.caption{padding:10px!important;border:1px solid #34343d!important;border-radius:8px;background:#101013}
+.caption legend{padding:0 5px;color:#c4c4cd;font-size:11px}
+@media(max-width:390px){.snapRow{grid-template-columns:minmax(0,1fr)}}

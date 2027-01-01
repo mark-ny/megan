@@ -40,3 +40,24 @@ Regression:
 node --import tsx --test tests/video-edit-routing.test.ts tests/video-edit-backend.test.ts tests/video-edit-intelligence.test.ts
 ```
 Local fixtures exercise worker capability matching, routing, exact HMAC signatures, owner/host/origin/expiry and duration bounds, old single-worker API compatibility and a mocked strict free-model adapter. No paid calls, actual accounts or hosted worker provisioning are necessary.
+
+## Professional edit v2 negotiation (optional)
+
+The existing default is v1. Discovery remains configuration-only; it does not contact hosts or assert v2 availability. During a signed-in user's explicit session request the existing worker-profile probe checks the exact configured origin and limits, with its own bearer. Session responses now include a strict feature object:
+
+- Existing workers and unprobed legacy workers: `{editPlanVersions:[1],captions:false,speedRamps:false,beatHints:true}`.
+- A new named worker may advertise `{editPlanVersions:[1,2],captions:true,speedRamps:boolean,beatHints:true}` only if its actual renderer supports it. Render quick must advertise speedRamps false. Missing or malformed features, including unknown flags or contradictory capabilities, result in v1 only. No worker feature is trusted from a browser.
+
+Select v2 explicitly only after a session reports it, then send `planVersion:2` on each plan and review request with the same worker ID and current HMAC bearer. The backend validates the account/owner/origin/expiry/pin, checks request shape, then re-probes that exact worker's profile and features (named only) before contacting the user's saved OpenRouter connection. Unsupported v2 returns HTTP 409; unavailable or mismatched worker returns 503. No silent fallback, worker migration, new music, or paid model is used. v1 callers may omit planVersion; no additional live profile probe occurs during default v1 planning. The user must explicitly choose v1 if professional capability is unavailable.
+
+Version 2 keeps the source-only plan and adds an editable ordered `captions` array (possibly empty). Captions are brief original suggestions from the user's brief, **not transcription**. Strict one-line 1–36 Unicode letters/numbers/basic punctuation, min 400 ms, no overlap, no markup/paths/commands, max three standard or two quick. Caption times are output milliseconds. Standard may propose one optional monotonic 3–4-step discrete speedRamp (when advertised); quick has none. Equal source substeps use integer-floor boundaries, each ≥300ms. A step replaces the base speed for duration; transitions remain at original segment boundaries.
+
+Both backend and worker enforce the selected profile. Exact duration is represented in units of 1/30ms (speeds .5/.75/1/1.25/1.5/2 → 60/40/30/24/20/15 units per source millisecond). Each step rounds 24fps frames ties-to-even. Nominal and frame-rounded total duration must fit the output cap; caption end is no later than the smaller floor of nominal duration and frame-rounded duration. The worker independently probes actual media and verifies real output. A passing review must preserve the complete exact plan including captions and ramp values; a requested revision must alter segments or captions, not just rationale. Existing one-revision UI limit is unchanged.
+
+Source asset cues remain approximate measured shot/onset candidates, not a verified musical beat grid. For v2, silent media with alleged audio cues is rejected; the model is explicitly told to preserve silence, use supplied timing only, and not invent beats, words, footage, or reference audio. Visual transfer remains opt-in bounded sampled JPEGs. Model requests remain exact verified zero-price, no fallback, and never expose the worker token or account identity. Renderer font/glyph support is independently verified, so a model-proposed valid Unicode caption may still fail safely if the worker cannot draw it legibly.
+
+Regression:
+```sh
+node --import tsx --test tests/video-edit-professional.test.ts tests/video-edit-routing.test.ts tests/video-edit-backend.test.ts tests/video-edit-intelligence.test.ts
+```
+These tests use actual local HTTP handlers, fixture accounts and a mocked free-provider HTTP adapter. They do not prove any currently deployed worker has professional features or real provider quota.

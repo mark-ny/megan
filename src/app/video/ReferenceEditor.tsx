@@ -5,30 +5,20 @@ import {Clapperboard,Download,Film,Scissors,ShieldCheck,Upload,Trash2} from 'luc
 import styles from './edit.module.css';
 import {assetBounds,declaration,inspectLocalVideo,ttlLabel,validateCapability,validateCapabilities,workerForQuality,workerLimits,workerName,type Capabilities,type Capability,type LocalAsset,type Limits,type Quality} from './edit-capabilities';
 
-type Aspect='9:16'|'16:9'|'1:1';
-type Speed=0.5|0.75|1|1.25|1.5|2;
-type Grade='neutral'|'warm'|'cool'|'contrast'|'mono';
-type Segment={startMs:number,endMs:number,speed:Speed,grade:Grade,transition:'cut'|'fade'};
+import {captionEndBound,duration,grades,maxCaptionCount,nearestCue,parseWorkerFeatures,rampSteps,samePlan,speeds,validPlan,type Aspect,type Caption,type EditPlan,type EditVersion,type Grade,type Segment,type Speed,type WorkerFeatures} from './edit-timeline';
 type Observation={id:string,role:'source'|'reference'|'preview',durationMs:number,width:number,height:number,fps:number,hasAudio:boolean,shotsMs:number[],beatsMs:number[]};
-type EditPlan={version:1,sourceId:string,aspect:Aspect,segments:Segment[],rationale:string};
 type Job={id:string,status:'queued'|'running'|'completed'|'failed'|'cancelled',mode:'preview'|'final',engine?:string,progress?:number,error?:string,output?:Observation};
-type Connection=Capability&{workerUrl:string,token:string,expiresAt:number};
-type Pin=Capability&{workerUrl:string};
+type Connection=Capability&{workerUrl:string,token:string,expiresAt:number,features:WorkerFeatures};
+type Pin=Capability&{workerUrl:string,features:WorkerFeatures};
 type Decision={plan:EditPlan,model:string,review?:{verdict:'pass'|'revise',issues:string[]}};
 type Uploaded={file:File,asset:Observation};
 const ids=/^[a-f0-9]{32}$/;
-const speeds:Speed[]=[0.5,0.75,1,1.25,1.5,2];
-const grades:Grade[]=['neutral','warm','cool','contrast','mono'];
 const videoTypes=['video/mp4','video/quicktime','video/webm'];
 const maxSize=64*1024*1024;
 const seconds=(ms:number)=>(ms/1000).toFixed(2)+'s';
-const duration=(plan:EditPlan)=>plan.segments.reduce((n,s)=>n+(s.endMs-s.startMs)/s.speed,0);
 const pending=(j:Job)=>j.status==='queued'||j.status==='running';
 const aborted=(s:AbortSignal)=>{if(s.aborted)throw new DOMException('Cancelled','AbortError');};
 function message(e:unknown){return e instanceof Error?e.message.slice(0,400):'Request failed.';}
-function validPlan(p:EditPlan|null,source:Observation|undefined,aspect:Aspect,limits:Limits|undefined):p is EditPlan{
-  return Boolean(p&&source&&limits&&p.version===1&&p.sourceId===source.id&&p.aspect===aspect&&typeof p.rationale==='string'&&p.rationale.trim().length>=1&&p.rationale.length<=1800&&Array.isArray(p.segments)&&p.segments.length>=1&&p.segments.length<=limits.maxSegments&&p.segments.every(s=>Number.isInteger(s.startMs)&&Number.isInteger(s.endMs)&&s.startMs>=0&&s.endMs<=source.durationMs&&s.endMs-s.startMs>=300&&speeds.includes(s.speed)&&grades.includes(s.grade)&&['cut','fade'].includes(s.transition))&&duration(p)<=limits.maxOutputMs);
-}
 function checkObservation(a:Observation,role:Observation['role']){
   const times=(values:number[])=>Array.isArray(values)&&values.length<=80&&values.every((v,i)=>Number.isInteger(v)&&v>=0&&v<=a.durationMs&&(i===0||v>values[i-1]));
   if(!a||!ids.test(a.id)||a.role!==role||!Number.isInteger(a.durationMs)||a.durationMs<1||a.durationMs>120000||!Number.isInteger(a.width)||a.width<1||a.width>4096||!Number.isInteger(a.height)||a.height<1||a.height>4096||!Number.isFinite(a.fps)||a.fps<1||a.fps>120||typeof a.hasAudio!=='boolean'||!times(a.shotsMs)||!times(a.beatsMs))throw Error('Invalid media analysis returned by worker.');
@@ -80,6 +70,7 @@ function Analysis({item}: {item:Uploaded}){
 export default function ReferenceEditor({accountId,keyAvailable,active}:{accountId:string|null,keyAvailable:boolean,active:boolean}){
  const [capabilities,setCapabilities]=useState<Capabilities|null>(null),[capabilityError,setCapabilityError]=useState(''),[capabilityLoading,setCapabilityLoading]=useState(true),[capabilityRefresh,setCapabilityRefresh]=useState(0),[quality,setQuality]=useState<Quality>('standard'),[pinInfo,setPinInfo]=useState<Pin|null>(null);
  const [localAssets,setLocalAssets]=useState<LocalAsset[]>([]),[inspecting,setInspecting]=useState(false),[unknownAck,setUnknownAck]=useState(false),[filesKey,setFilesKey]=useState(0),[lost,setLost]=useState(false),[ambiguous,setAmbiguous]=useState(false);
+ const [planVersion,setPlanVersion]=useState<EditVersion>(1);
  const [source,setSource]=useState<File|null>(null),[refs,setRefs]=useState<File[]>([]),[uploaded,setUploaded]=useState<Uploaded[]>([]);
  const [brief,setBrief]=useState(''),[aspect,setAspect]=useState<Aspect>('9:16'),[rights,setRights]=useState(false),[providerConsent,setProviderConsent]=useState(false),[visualConsent,setVisualConsent]=useState(false),[autoRevision,setAutoRevision]=useState(false);
  const [plan,setPlan]=useState<EditPlan|null>(null),[model,setModel]=useState(''),[review,setReview]=useState<Decision['review']>(),[reviewModel,setReviewModel]=useState(''),[previewed,setPreviewed]=useState<EditPlan|null>(null),[job,setJob]=useState<Job|null>(null),[media,setMedia]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[revision,setRevision]=useState(0),[acceptIssues,setAcceptIssues]=useState(false);
@@ -93,7 +84,8 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  const inspected=Boolean(source&&localAssets.length===1+refs.length&&localAssets[0]?.file===source&&refs.every((f,i)=>localAssets[i+1]?.file===f));
  const unknownMetadata=inspected&&localAssets.some(a=>!a.metadata);
  const localIssue=limits&&((refs.length>limits.maxReferences?('This worker supports '+limits.maxReferences+' reference(s).'):undefined)||localAssets.map(a=>assetBounds({bytes:a.file.size,...(a.metadata??{})},limits)).find(Boolean));
- const valid=validPlan(plan,sourceObservation,aspect,limits),unchanged=Boolean(plan&&previewed&&JSON.stringify(plan)===JSON.stringify(previewed));
+ const features=pinInfo?.features,canUseV2=Boolean(features?.editPlanVersions.includes(2)),hasRamp=Boolean(features?.speedRamps&&quality==='standard');
+ const valid:boolean=validPlan(plan,sourceObservation,aspect,limits,planVersion,features,quality),unchanged=samePlan(plan,previewed);
  const locked=Boolean(busy||job&&pending(job)),hasUpload=uploaded.length>0,canPlan=Boolean(accountId&&keyAvailable&&source&&refs.length&&rights&&providerConsent&&brief.trim()&&!locked&&!lost&&!ambiguous&&selectedWorker&&(!capabilityLoading||pinInfo)&&inspected&&!inspecting&&!localIssue&&(!unknownMetadata||quality==='standard'&&unknownAck));
  const canFinal=Boolean(valid&&unchanged&&media&&job?.status==='completed'&&job.mode==='preview'&&review&&(review.verdict==='pass'||acceptIssues)&&!locked&&!lost&&!ambiguous);
  function clearMedia(){if(mediaUrl.current)URL.revokeObjectURL(mediaUrl.current);mediaUrl.current='';setMedia('');}
@@ -126,7 +118,9 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
    if(pin.current)setLost(true);
    throw Error('Worker identity, origin or limits changed. No upload or token was sent to a different worker. Clear this local edit explicitly before starting again.');
   }
-  const newPin={...cap,workerUrl:workerOrigin};pin.current=newPin;setPinInfo(newPin);
+  const workerFeatures=parseWorkerFeatures(d.features,cap.quality,cap.workerId==='legacy');
+  if(pin.current&&planVersion===2&&(!workerFeatures.editPlanVersions.includes(2)||pin.current.features.speedRamps&&!workerFeatures.speedRamps)){setLost(true);throw Error('Professional feature support changed on the pinned worker. No render or upload was moved elsewhere. Clear this local edit explicitly to start another.');}
+  const newPin={...cap,workerUrl:workerOrigin,features:workerFeatures};pin.current=newPin;setPinInfo(newPin);
   session.current={...newPin,token:d.token,expiresAt:expiry};return session.current;
  }
  async function worker(path:string,init:RequestInit,signal:AbortSignal){
@@ -145,6 +139,18 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  function chosen(file:File|null){return file&&videoTypes.includes(file.type)&&file.size>0&&file.size<=maxSize;}
  function invalidate(){clearMedia();setReview(undefined);setReviewModel('');setPreviewed(null);setAcceptIssues(false);setReviewHistory([]);}
  function updateSegment(index:number,patch:Partial<Segment>){if(!plan)return;invalidate();setPlan({...plan,segments:plan.segments.map((s,i)=>i===index?{...s,...patch}:s)});}
+ function replaceDraft(next:EditPlan){invalidate();setPlan(next);}
+ function updateCaption(index:number,patch:Partial<Caption>){if(plan?.version!==2)return;replaceDraft({...plan,captions:plan.captions.map((c,i)=>i===index?{...c,...patch}:c)});}
+ function addCaption(){if(plan?.version!==2||plan.captions.length>=maxCaptionCount(quality))return;const start=plan.captions.at(-1)?.endMs??0,end=Math.min(captionEndBound(plan),start+1200);if(end-start<400){setError('No caption space at the end. Adjust existing caption timing first.');return;}replaceDraft({...plan,captions:[...plan.captions,{startMs:start,endMs:end,text:'',style:'clean'}]});}
+ function changeRamp(index:number,value:string){if(plan?.version!==2||!hasRamp)return;const segment=plan.segments[index];if(value==='constant'){const {speedRamp:_removed,...rest}=segment;replaceDraft({...plan,segments:plan.segments.map((s,i)=>i===index?rest:s)});return;}
+  if(plan.segments.some((s,i)=>i!==index&&s.speedRamp)){setError('Only one speed ramp is supported per Standard edit.');return;}
+  const presets:Record<string,Speed[]>={'rise3':[0.75,1,1.5],'fall3':[1.5,1,0.75],'rise4':[0.5,0.75,1.25,2],'fall4':[2,1.25,0.75,0.5]};const ramp=presets[value];if(!ramp)return;updateSegment(index,{speedRamp:ramp});}
+ function snap(index:number,boundary:'startMs'|'endMs'){if(plan?.version!==2||!sourceObservation?.hasAudio)return;const seg=plan.segments[index],cue=nearestCue(seg[boundary],sourceObservation.beatsMs);
+  if(cue===undefined||cue===seg[boundary])return;
+  const next={...plan,segments:plan.segments.map((s,i)=>i===index?{...s,[boundary]:cue}:s)};
+  if(!validPlan(next,sourceObservation,aspect,limits,planVersion,features,quality)){setError('That nearby source cue would break timing constraints. No changes made.');return;}
+  setError('');replaceDraft(next);}
+ function checkCreative(){void perform('Checking pinned worker creative features',async signal=>{await connection(signal);});}
  async function decide(mode:'plan'|'review',all:Uploaded[],signal:AbortSignal,previousPlan?:EditPlan,preview?:Observation){
   if(!providerConsent||!keyAvailable)throw Error('Consent and a saved OpenRouter key are required.');
   const frames:Array<{id:string,dataUrl:string}>=[];
@@ -156,17 +162,20 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
     frames.push({id:item.id,dataUrl});
    }
   }
-  const c=await connection(signal);
-  const data=await json<Decision>(await fetch('/api/video/edit/plan',{method:'POST',cache:'no-store',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({accountId,workerId:c.workerId,...(c.workerId==='legacy'?{}:{workerToken:c.token}),mode,brief:brief.trim(),aspect,assets:all.map(x=>x.asset),providerConsent:true,...(visualConsent?{visualConsent:true,frames}:{}),...(previousPlan?{previousPlan}:{}),...(preview?{preview}:{})})}));
+  const c=await connection(signal);const requestedVersion=previousPlan?.version??planVersion;
+  if(!c.features.editPlanVersions.includes(requestedVersion))throw Error('The pinned worker does not support this creative edit version. Choose Basic explicitly before analysing again.');
+  const data=await json<Decision>(await fetch('/api/video/edit/plan',{method:'POST',cache:'no-store',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({accountId,workerId:c.workerId,...(c.workerId==='legacy'?{}:{workerToken:c.token}),...(requestedVersion===2?{planVersion:2}:{}),mode,brief:brief.trim(),aspect,assets:all.map(x=>x.asset),providerConsent:true,...(visualConsent?{visualConsent:true,frames}:{}),...(previousPlan?{previousPlan}:{}),...(preview?{preview}:{})})}));
   aborted(signal);
-  if(!validPlan(data.plan,all.find(a=>a.asset.role==='source')?.asset,aspect,c.limits)||typeof data.model!=='string'||!data.model||data.model.length>200)throw Error('The editing model returned an invalid timeline.');
+  if(!validPlan(data.plan,all.find(a=>a.asset.role==='source')?.asset,aspect,c.limits,requestedVersion,c.features,c.quality)||typeof data.model!=='string'||!data.model||data.model.length>200)throw Error('The editing model returned an invalid timeline.');
   if(mode==='review'&&(!data.review||!['pass','revise'].includes(data.review.verdict)||!Array.isArray(data.review.issues)||data.review.issues.some(i=>typeof i!=='string'||i.length>1000)))throw Error('Review response was incomplete.');
+  if(mode==='review'&&data.review?.verdict==='pass'&&!samePlan(data.plan,previousPlan))throw Error('Review changed the approved timeline on a PASS. Existing preview preserved; request another review.');
   return data;
  }
  function start(){void perform('Connecting to selected worker (free hosts can take up to 90 seconds)',async signal=>{
   if(!canPlan||!source)return;invalidate();setPlan(null);setJob(null);setModel('');
   const all=[...uploaded],files=[source,...refs];
   const c=await connection(signal);
+  if(!c.features.editPlanVersions.includes(planVersion))throw Error('Professional creative features are unavailable on the pinned worker. Select Basic explicitly before uploading.');
   for(let i=0;i<files.length;i++){
    if(all.some(x=>x.file===files[i]&&x.asset.role===(i===0?'source':'reference')))continue;
    setBusy('Analysing footage '+(i+1)+' of '+files.length);
@@ -181,7 +190,8 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
   const decision=await decide('plan',all,signal);setPlan(decision.plan);setModel(decision.model);
  });}
  async function submit(p:EditPlan,mode:Job['mode'],signal:AbortSignal){
-  if(!pin.current||!validPlan(p,sourceObservation,aspect,pin.current.limits)||lost||ambiguous)throw Error('The edit is no longer eligible for this worker.');
+  if(!pin.current||!validPlan(p,sourceObservation,aspect,pin.current.limits,planVersion,pin.current.features,quality)||lost||ambiguous)throw Error('The edit is no longer eligible for this worker.');
+  const connected=await connection(signal);if(!validPlan(p,sourceObservation,aspect,connected.limits,planVersion,connected.features,quality))throw Error('The renewed worker does not support the selected professional timeline. No render was submitted.');
   let j:Job;try{const data=await json<{job:Job}>(await worker('/v1/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan:p,mode})},signal));aborted(signal);j=checkJob(data.job,mode,pin.current.limits,p.aspect);}
   catch(e){if(!signal.aborted){setAmbiguous(true);throw Error('Render submission was not confirmed. No automatic retry. Clear or discard the receipt before starting another edit. '+message(e));}throw e;}clearMedia();completedHandling.current='';jobPlan.current=p;setJobs(old=>[...new Set([...old,j.id])]);setJob(j);
  }
@@ -205,7 +215,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
   const d=await decide('review',uploaded,signal,p,j.output);
   setReview(d.review);setReviewModel(d.model);
   setReviewHistory(old=>[...old,'Review '+(revision+1)+': '+d.review!.verdict+' · '+d.model]);
-  if(d.review?.verdict==='revise'&&autoRevision&&revision===0&&JSON.stringify(d.plan)!==JSON.stringify(p)&&activeRef.current){
+  if(d.review?.verdict==='revise'&&autoRevision&&revision===0&&!samePlan(d.plan,p)&&activeRef.current){
    setRevision(1);setBusy('Submitting one revised preview');
    await submit(d.plan,'preview',signal);setPlan(d.plan);setPreviewed(null);setReview(undefined);setAcceptIssues(false);
   }
@@ -217,9 +227,9 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
   // Completion is processed once per job, after the submission request finishes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[active,job?.id,job?.status,busy,lost,ambiguous]);
- function retryReview(){if(lost||ambiguous||!job||job.status!=='completed'||job.mode==='preview'&&JSON.stringify(plan)!==JSON.stringify(jobPlan.current))return;void perform('Retrying completed output',s=>loadAndReview(job,s));}
+ function retryReview(){if(lost||ambiguous||!job||job.status!=='completed'||job.mode==='preview'&&!samePlan(plan,jobPlan.current))return;void perform('Retrying completed output',s=>loadAndReview(job,s));}
  function resetLocal(){
-  invalidate();setPlan(null);setSource(null);setRefs([]);setLocalAssets([]);setRights(false);setUnknownAck(false);setAmbiguous(false);setLost(false);setUploaded([]);setError('');session.current=null;pin.current=null;setPinInfo(null);setJob(null);setJobs([]);setFilesKey(v=>v+1);setQuality('standard');setCapabilityRefresh(v=>v+1);
+  invalidate();setPlan(null);setSource(null);setRefs([]);setLocalAssets([]);setRights(false);setUnknownAck(false);setAmbiguous(false);setLost(false);setUploaded([]);setError('');session.current=null;pin.current=null;setPinInfo(null);setJob(null);setJobs([]);setFilesKey(v=>v+1);setQuality('standard');setPlanVersion(1);setCapabilityRefresh(v=>v+1);
  }
  function forget(){if(!window.confirm('Clear this local edit receipt? This does not delete any footage or output still on the worker. Its retention limit applies. You must select and authorize any new upload yourself.'))return;resetLocal();}
  function discard(){if(!window.confirm('Delete all known footage, previews and renders from the pinned worker? An unconfirmed upload or render may still remain until worker retention expires.'))return;
@@ -259,22 +269,27 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  </div>
  <p className={styles.micro}>OpenRouter: {keyAvailable?'Saved key available':'Saved key required'}. <WorkspaceToolLink href="/workspace?connections=1">Connections ↗</WorkspaceToolLink></p>
  {error&&<p className={styles.notice} role="alert">{error}</p>}
- {!plan&&<button className={styles.primary} disabled={!canPlan} onClick={start}><Upload size={16}/> Analyse & plan edit</button>}
+ {!plan&&<div className={styles.info}><strong>Creative timeline</strong>{!pinInfo?<><small>Basic v1 is available by default. Check the selected worker before choosing captions or discrete speed ramps. Checking creates a private editing session but uploads no footage.</small><button type="button" className={styles.subtle} disabled={!canPlan} onClick={checkCreative}>Check professional features</button></>:<><fieldset disabled={locked||lost||ambiguous}><label><input type="radio" name="edit-version" checked={planVersion===1} onChange={()=>{setPlanVersion(1);setError('')}}/> Basic cut · v1</label><label><input type="radio" name="edit-version" checked={planVersion===2} disabled={!canUseV2} onChange={()=>{setPlanVersion(2);setError('')}}/> Professional timeline · v2</label></fieldset><small>{canUseV2?(hasRamp?'Captions and one 3–4 step speed ramp available.':'Captions available; this worker has not advertised speed ramps.'):'Professional creative features are unavailable on this worker. You can explicitly continue with Basic v1; no automatic downgrade.'}</small></>}</div>}
+ {!plan&&<button className={styles.primary} disabled={!canPlan||Boolean(pinInfo&&!features?.editPlanVersions.includes(planVersion))} onClick={start}><Upload size={16}/> Analyse & plan edit</button>}
  {uploaded.length>0&&<><h4>Actual worker observations</h4>{uploaded.map(item=><Analysis key={item.asset.id} item={item}/>)}</>}
  {(source||pinInfo)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={discard}><Trash2 size={14}/> Discard private edit</button>}
  {(pinInfo||lost||ambiguous)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={forget}>Clear local receipt (does not delete remote files)</button>}
  </section>
  <section className={styles.panel}><h3><span>02</span> Timeline & preview</h3>
- {plan?<><div className={styles.info}><strong>{seconds(duration(plan))} proposed timeline</strong><small>{model} · source only</small><p>{plan.rationale}</p></div>
+ {plan?<><div className={styles.info}><strong>{seconds(duration(plan))} proposed timeline</strong><small>{model} · source only · {plan.version===2?'Professional v2':'Basic v1'}</small><p>{plan.rationale}</p></div>
  <p className={styles.micro}>Trim values in seconds; fade means fade to/from black. Source audio follows the selected clips and speed.</p>
+ {plan.version===2&&<section className={styles.cueTimeline} aria-label="Source audio cues"><div><strong>Source audio cues</strong><small>Approximate energy onsets, not a verified beat grid.</small></div>{sourceObservation?.hasAudio&&sourceObservation.beatsMs.length?<><div className={styles.strip+' '+styles.energy} aria-hidden>{sourceObservation.beatsMs.map(t=><i key={t} style={{left:Math.min(100,t/sourceObservation.durationMs*100)+'%'}}/>)}</div><small>{sourceObservation.beatsMs.map(seconds).join(' · ')} · source clock</small></>:<small>{sourceObservation?.hasAudio?'No reliable onset candidates detected.':'Source has no audio.'} Manual trims remain available.</small>}</section>}
  {plan.segments.map((seg,i)=><fieldset className={styles.segment} key={i} disabled={locked||job?.mode==='final'&&job.status==='completed'}><legend>Clip {i+1}</legend><div className={styles.segmentInputs}>
  <label>Start (s)<input type="number" min="0" step=".001" value={seg.startMs/1000} onChange={e=>updateSegment(i,{startMs:Math.round(Number(e.target.value)*1000)})}/></label>
  <label>End (s)<input type="number" min=".3" step=".001" value={seg.endMs/1000} onChange={e=>updateSegment(i,{endMs:Math.round(Number(e.target.value)*1000)})}/></label>
- <label>Speed<select value={seg.speed} onChange={e=>updateSegment(i,{speed:Number(e.target.value) as Speed})}>{speeds.map(v=><option key={v} value={v}>{v}×</option>)}</select></label>
+ <label>{seg.speedRamp?'Base speed (replaced by ramp)':'Speed'}<select disabled={Boolean(seg.speedRamp)} value={seg.speed} onChange={e=>updateSegment(i,{speed:Number(e.target.value) as Speed})}>{speeds.map(v=><option key={v} value={v}>{v}×</option>)}</select></label>
  <label>Grade<select value={seg.grade} onChange={e=>updateSegment(i,{grade:e.target.value as Grade})}>{grades.map(v=><option key={v}>{v}</option>)}</select></label>
  <label>Transition<select value={seg.transition} onChange={e=>updateSegment(i,{transition:e.target.value as Segment['transition']})}><option value="cut">Cut</option><option value="fade">Fade to black</option></select></label></div>
+ {plan.version===2&&sourceObservation?.hasAudio&&sourceObservation.beatsMs.length>0&&<div className={styles.snapRow}>{(['startMs','endMs'] as const).map(boundary=>{const cue=nearestCue(seg[boundary],sourceObservation.beatsMs);return <button key={boundary} type="button" className={styles.subtle} disabled={cue===undefined||cue===seg[boundary]} onClick={()=>snap(i,boundary)} title="Snap within ±0.15 seconds to the nearest source onset">Snap {boundary==='startMs'?'start':'end'}{cue!==undefined?' · '+seconds(cue):' · no nearby cue'}</button>})}</div>}
+ {plan.version===2&&hasRamp&&<div className={styles.rampEditor}><label>Speed motion<select aria-label={'Speed motion clip '+(i+1)} value={seg.speedRamp?'custom':'constant'} disabled={!seg.speedRamp&&plan.segments.some((s,n)=>n!==i&&s.speedRamp)} onChange={e=>changeRamp(i,e.target.value)}><option value="constant">Constant speed</option>{seg.speedRamp&&<option value="custom">Custom {seg.speedRamp.length}-step ramp</option>}<option value="rise3">Rise · 3 steps</option><option value="fall3">Fall · 3 steps</option><option value="rise4">Rise · 4 steps</option><option value="fall4">Fall · 4 steps</option></select></label>{seg.speedRamp&&<><small>Discrete source subdivisions, not a continuous curve. Each source step ≥0.3s; speed must rise or fall monotonically.</small><div className={styles.rampSteps}>{rampSteps(seg).map((step,n)=><label key={n}>Step {n+1} · {seconds(step.endMs-step.startMs)}<select aria-label={'Clip '+(i+1)+' ramp step '+(n+1)} value={step.speed} onChange={e=>updateSegment(i,{speedRamp:seg.speedRamp!.map((speed,k)=>k===n?Number(e.target.value) as Speed:speed)})}>{speeds.map(v=><option key={v} value={v}>{v}×</option>)}</select></label>)}</div></>}</div>}
  <button className={styles.subtle} disabled={plan.segments.length<=1} onClick={()=>{invalidate();setPlan({...plan,segments:plan.segments.filter((_,n)=>n!==i)});}}>Remove clip {i+1}</button></fieldset>)}
- {!valid&&<p role="alert" className={styles.notice}>Use 1–{limits?.maxSegments??12} clips within the source, at least 0.3s each, and no more than {(limits?.maxOutputMs??30000)/1000}s total.</p>}
+ {plan.version===2&&<section className={styles.captions} aria-label="Output captions"><div className={styles.captionHeading}><div><strong>Output captions</strong><small>Suggested original copy, not a transcript. Timing follows the output clock · max {seconds(captionEndBound(plan))}.</small></div><button type="button" className={styles.subtle} disabled={locked||plan.captions.length>=maxCaptionCount(quality)||job?.mode==='final'&&job.status==='completed'} onClick={addCaption}>＋ Add</button></div>{plan.captions.map((caption,i)=><fieldset disabled={locked||job?.mode==='final'&&job.status==='completed'} key={i} className={styles.caption}><legend>Caption {i+1}</legend><label>Caption text<input aria-label={'Caption '+(i+1)+' text'} value={caption.text} maxLength={72} placeholder="Write short original copy" onChange={e=>updateCaption(i,{text:Array.from(e.target.value).slice(0,36).join('')})}/></label><small>{Array.from(caption.text).length}/36 characters · letters, numbers and basic punctuation</small><div className={styles.segmentInputs}><label>Start (s)<input aria-label={'Caption '+(i+1)+' start'} type="number" min="0" step=".001" value={caption.startMs/1000} onChange={e=>updateCaption(i,{startMs:Math.round(Number(e.target.value)*1000)})}/></label><label>End (s)<input aria-label={'Caption '+(i+1)+' end'} type="number" min=".4" step=".001" value={caption.endMs/1000} onChange={e=>updateCaption(i,{endMs:Math.round(Number(e.target.value)*1000)})}/></label></div><label>Style<select aria-label={'Caption '+(i+1)+' style'} value={caption.style} onChange={e=>updateCaption(i,{style:e.target.value as Caption['style']})}><option value="clean">Clean · restrained fade</option><option value="kinetic">Kinetic · short motion entrance</option></select></label><button type="button" className={styles.subtle} onClick={()=>replaceDraft({...plan,captions:plan.captions.filter((_,n)=>n!==i)})}>Remove caption {i+1}</button></fieldset>)}{!plan.captions.length&&<small>No captions proposed. Add original text only if it improves the edit.</small>}</section>}
+ {!valid&&<p role="alert" className={styles.notice}>Use 1–{limits?.maxSegments??12} clips within the source, at least 0.3s each, and no more than {(limits?.maxOutputMs??30000)/1000}s total. {plan.version===2?'Captions must be ordered, non-overlapping, at least 0.4s, and within the output duration. Ramps require monotonic speeds and each source step at least 0.3s.':''}</p>}
  <button className={styles.primary} disabled={!valid||locked||lost||ambiguous||job?.mode==='final'&&job.status==='completed'} onClick={preview}><Clapperboard size={16}/> Render 360p preview</button></>:<div className={styles.placeholder}><Scissors size={30}/><strong>Your timeline will appear here.</strong><p>Actual video analysis first, then a bounded source-only cut list. Adjust it before rendering.</p></div>}
  <div className={styles.monitor}>{media?<video ref={videoRef} src={media} controls playsInline preload="metadata" aria-label={job?.mode==='final'?'Final edited video':'Edited video preview'}/>:<div className={styles.placeholder}><Film size={30}/><strong>No rendered output yet</strong><p>Preview at 360p-equivalent before exporting at {limits?.maxResolution??720}p-equivalent on the same worker.</p></div>}</div>
  {busy&&<p role="status" className={styles.notice}>{busy}…</p>}
@@ -282,7 +297,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  {job.error&&<p>{job.error.slice(0,400)}</p>}{pending(job)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={cancel}>Cancel render</button>}</div>}
  {reviewHistory.length>0&&<div className={styles.info}><strong>Review history</strong>{reviewHistory.map((s,i)=><small key={i}>{s}</small>)}</div>}
  {review&&<div className={styles.info}><strong>Reviewer: {review.verdict==='pass'?'Pass':'Needs revision'}</strong><small>{reviewModel} · {visualConsent?'sampled-frame/metadata review':'metadata-only review'} · not a creative-quality guarantee</small><ul>{review.issues.map((s,i)=><li key={i}>{s}</li>)}</ul>{review.verdict==='revise'&&<label><input type="checkbox" checked={acceptIssues} onChange={e=>setAcceptIssues(e.target.checked)}/> I reviewed the preview and accept these issues.</label>}</div>}
- {job?.status==='completed'&&(!media||job.mode==='preview'&&!review)&&!busy&&!lost&&!ambiguous&&(job.mode==='final'||JSON.stringify(plan)===JSON.stringify(jobPlan.current))&&<button className={styles.subtle} onClick={retryReview}>Retry output / review</button>}
+ {job?.status==='completed'&&(!media||job.mode==='preview'&&!review)&&!busy&&!lost&&!ambiguous&&(job.mode==='final'||samePlan(plan,jobPlan.current))&&<button className={styles.subtle} onClick={retryReview}>Retry output / review</button>}
  {canFinal&&<button className={styles.primary} onClick={()=>void perform('Submitting final export',s=>submit(plan!,'final',s))}><Film size={16}/> Render {limits?.maxResolution??720}p final export</button>}
  {media&&job?.mode==='final'&&job.status==='completed'&&<a className={styles.primary} href={media} download="megan-reference-edit.mp4"><Download size={16}/> Download final MP4</a>}
  </section></div>}

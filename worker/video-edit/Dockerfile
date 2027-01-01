@@ -4,13 +4,13 @@
 ARG MEGAN_VIDEO_EDIT_PROFILE=railway-free
 FROM debian:13-slim AS worker-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 ffmpeg util-linux libseccomp2 ca-certificates \
+    python3 python3-pil ffmpeg util-linux libseccomp2 ca-certificates fonts-dejavu-core fontconfig \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 megan \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin megan \
     && install -d -m 0755 /app /data
 WORKDIR /app
-COPY server.py profiles.py media_exec.py integrations.py /app/
+COPY server.py profiles.py media_exec.py integrations.py captions.py /app/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/nonexistent \
     MEGAN_VIDEO_EDIT_DATA_DIR=/data/private TMPDIR=/data/tmp PORT=8080
 EXPOSE 8080
