@@ -163,7 +163,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
   if(mode==='review'&&(!data.review||!['pass','revise'].includes(data.review.verdict)||!Array.isArray(data.review.issues)||data.review.issues.some(i=>typeof i!=='string'||i.length>1000)))throw Error('Review response was incomplete.');
   return data;
  }
- function start(){void perform('Preparing private footage',async signal=>{
+ function start(){void perform('Connecting to selected worker (free hosts can take up to 90 seconds)',async signal=>{
   if(!canPlan||!source)return;invalidate();setPlan(null);setJob(null);setModel('');
   const all=[...uploaded],files=[source,...refs];
   const c=await connection(signal);

@@ -116,7 +116,7 @@ async function checkWorkerProfile(worker:NamedWorker,token:string,origin:string,
   if(worker.workerId==='legacy')return;
   const unavailable=()=>new RouteError(503,'Selected editing worker is unavailable or not running the expected capacity profile. Retry only this worker.');
   try{
-    const response=await fetcher(worker.workerUrl+'/v1/capabilities',{method:'GET',headers:{Authorization:'Bearer '+token,Origin:origin},cache:'no-store',redirect:'error',signal:AbortSignal.any([requestSignal,AbortSignal.timeout(12000)])});
+    const response=await fetcher(worker.workerUrl+'/v1/capabilities',{method:'GET',headers:{Authorization:'Bearer '+token,Origin:origin},cache:'no-store',redirect:'error',signal:AbortSignal.any([requestSignal,AbortSignal.timeout(worker.workerId==='render'?90000:45000)])});
     if(!response.ok)throw unavailable();
     const result=JSON.parse(await readBounded(response.body,8000));
     const actual=result?.limits;
