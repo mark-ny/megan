@@ -1,0 +1,240 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {WorkspaceToolLink} from '@/components/WorkspaceToolShell';
+import {Clapperboard,Download,Film,Scissors,ShieldCheck,Upload,Trash2} from 'lucide-react';
+import styles from './edit.module.css';
+
+type Aspect='9:16'|'16:9'|'1:1';
+type Speed=0.5|0.75|1|1.25|1.5|2;
+type Grade='neutral'|'warm'|'cool'|'contrast'|'mono';
+type Segment={startMs:number,endMs:number,speed:Speed,grade:Grade,transition:'cut'|'fade'};
+type Observation={id:string,role:'source'|'reference'|'preview',durationMs:number,width:number,height:number,fps:number,hasAudio:boolean,shotsMs:number[],beatsMs:number[]};
+type EditPlan={version:1,sourceId:string,aspect:Aspect,segments:Segment[],rationale:string};
+type Job={id:string,status:'queued'|'running'|'completed'|'failed'|'cancelled',mode:'preview'|'final',engine?:string,progress?:number,error?:string,output?:Observation};
+type Connection={workerUrl:string,token:string,expiresAt:number,limits:{maxAssetBytes:number,maxReferences:number,maxDurationMs:number}};
+type Decision={plan:EditPlan,model:string,review?:{verdict:'pass'|'revise',issues:string[]}};
+type Uploaded={file:File,asset:Observation};
+const ids=/^[a-f0-9]{32}$/;
+const speeds:Speed[]=[0.5,0.75,1,1.25,1.5,2];
+const grades:Grade[]=['neutral','warm','cool','contrast','mono'];
+const videoTypes=['video/mp4','video/quicktime','video/webm'];
+const maxSize=64*1024*1024;
+const seconds=(ms:number)=>(ms/1000).toFixed(2)+'s';
+const duration=(plan:EditPlan)=>plan.segments.reduce((n,s)=>n+(s.endMs-s.startMs)/s.speed,0);
+const pending=(j:Job)=>j.status==='queued'||j.status==='running';
+const aborted=(s:AbortSignal)=>{if(s.aborted)throw new DOMException('Cancelled','AbortError');};
+function message(e:unknown){return e instanceof Error?e.message.slice(0,400):'Request failed.';}
+function validPlan(p:EditPlan|null,source:Observation|undefined,aspect:Aspect):p is EditPlan{
+  return Boolean(p&&source&&p.version===1&&p.sourceId===source.id&&p.aspect===aspect&&typeof p.rationale==='string'&&p.rationale.trim().length>=1&&p.rationale.length<=1800&&Array.isArray(p.segments)&&p.segments.length>=1&&p.segments.length<=12&&p.segments.every(s=>Number.isInteger(s.startMs)&&Number.isInteger(s.endMs)&&s.startMs>=0&&s.endMs<=source.durationMs&&s.endMs-s.startMs>=300&&speeds.includes(s.speed)&&grades.includes(s.grade)&&['cut','fade'].includes(s.transition))&&duration(p)<=30000);
+}
+function checkObservation(a:Observation,role:Observation['role']){
+  const times=(values:number[])=>Array.isArray(values)&&values.length<=80&&values.every((v,i)=>Number.isInteger(v)&&v>=0&&v<=a.durationMs&&(i===0||v>values[i-1]));
+  if(!a||!ids.test(a.id)||a.role!==role||!Number.isInteger(a.durationMs)||a.durationMs<1||a.durationMs>120000||!Number.isInteger(a.width)||a.width<1||a.width>4096||!Number.isInteger(a.height)||a.height<1||a.height>4096||!Number.isFinite(a.fps)||a.fps<1||a.fps>120||typeof a.hasAudio!=='boolean'||!times(a.shotsMs)||!times(a.beatsMs))throw Error('Invalid media analysis returned by worker.');
+  return a;
+}
+function checkJob(j:Job,mode:Job['mode'],id?:string){
+  if(!j||!ids.test(j.id)||id&&j.id!==id||j.mode!==mode||!['queued','running','completed','failed','cancelled'].includes(j.status))throw Error('Invalid render status.');
+  if(j.status==='completed'){if(!j.output||j.output.id!==j.id)throw Error('Missing verified render output.');checkObservation(j.output,'preview');}
+  return j;
+}
+async function json<T>(r:Response):Promise<T>{
+  const data=await r.json().catch(()=>null);
+  if(!r.ok||!data)throw Error(typeof data?.error==='string'?data.error.slice(0,400):'Service unavailable ('+r.status+').');
+  return data;
+}
+function trustedOrigin(raw:string){
+  const u=new URL(raw);
+  const loopback=(h:string)=>['127.0.0.1','localhost','[::1]'].includes(h);
+  if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&loopback(u.hostname)&&loopback(location.hostname)))throw Error('The configured worker origin is not trusted.');
+  return u.origin;
+}
+async function readMedia(r:Response,type:string,max:number){
+  if(!r.ok)throw Error('Worker media unavailable ('+r.status+').');
+  if(r.headers.get('content-type')?.split(';')[0]!==type||Number(r.headers.get('content-length'))>max)throw Error('Unexpected media format or size.');
+  const reader=r.body?.getReader();if(!reader)throw Error('Empty media response.');
+  const chunks:Uint8Array<ArrayBuffer>[]=[];let size=0;
+  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error('Media exceeds the studio limit.');}chunks.push(new Uint8Array(value));}}finally{reader.releaseLock();}
+  if(!size)throw Error('Empty media response.');
+  const blob=new Blob(chunks,{type});
+  const head=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+  if(type==='image/jpeg'&&(head[0]!==255||head[1]!==216)||type==='video/mp4'&&String.fromCharCode(...head.slice(4,8))!=='ftyp')throw Error('Invalid media container.');
+  return blob;
+}
+async function asDataUrl(blob:Blob){
+  const bytes=new Uint8Array(await blob.arrayBuffer());let str='';
+  for(let i=0;i<bytes.length;i+=0x8000)str+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return 'data:image/jpeg;base64,'+btoa(str);
+}
+function Analysis({item}: {item:Uploaded}){
+ const a=item.asset;
+ return <details className={styles.analysis}><summary><strong>{item.file.name}</strong><span>{seconds(a.durationMs)} · {a.width} × {a.height} · {a.fps} fps</span></summary>
+ <div className={styles.timing}><span>Scene-change candidates</span><div className={styles.strip} aria-hidden>{a.shotsMs.map(t=><i key={t} style={{left:Math.min(100,t/a.durationMs*100)+'%'}}/>)}</div><p>{a.shotsMs.length?a.shotsMs.map(seconds).join(' · '):'None detected'}</p></div>
+ <div className={styles.timing}><span>Audio energy candidates (not verified beats)</span><div className={styles.strip+' '+styles.energy} aria-hidden>{a.beatsMs.map(t=><i key={t} style={{left:Math.min(100,t/a.durationMs*100)+'%'}}/>)}</div><p>{a.hasAudio?(a.beatsMs.length?a.beatsMs.map(seconds).join(' · '):'No peaks detected'):'No source audio'}</p></div></details>;
+}
+
+export default function ReferenceEditor({accountId,keyAvailable,active}:{accountId:string|null,keyAvailable:boolean,active:boolean}){
+ const [source,setSource]=useState<File|null>(null),[refs,setRefs]=useState<File[]>([]),[uploaded,setUploaded]=useState<Uploaded[]>([]);
+ const [brief,setBrief]=useState(''),[aspect,setAspect]=useState<Aspect>('9:16'),[rights,setRights]=useState(false),[providerConsent,setProviderConsent]=useState(false),[visualConsent,setVisualConsent]=useState(false),[autoRevision,setAutoRevision]=useState(false);
+ const [plan,setPlan]=useState<EditPlan|null>(null),[model,setModel]=useState(''),[review,setReview]=useState<Decision['review']>(),[reviewModel,setReviewModel]=useState(''),[previewed,setPreviewed]=useState<EditPlan|null>(null),[job,setJob]=useState<Job|null>(null),[media,setMedia]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[revision,setRevision]=useState(0),[acceptIssues,setAcceptIssues]=useState(false);
+ const [jobs,setJobs]=useState<string[]>([]),[reviewHistory,setReviewHistory]=useState<string[]>([]);
+ const session=useRef<Connection|null>(null),origin=useRef(''),controller=useRef<AbortController|null>(null),mediaUrl=useRef(''),alive=useRef(true),activeRef=useRef(active);
+ activeRef.current=active;
+ const completedHandling=useRef(''),jobPlan=useRef<EditPlan|null>(null),videoRef=useRef<HTMLVideoElement>(null);
+ useEffect(()=>{if(!active)videoRef.current?.pause();},[active]);
+ const sourceObservation=uploaded.find(u=>u.asset.role==='source')?.asset;
+ const valid=validPlan(plan,sourceObservation,aspect),unchanged=Boolean(plan&&previewed&&JSON.stringify(plan)===JSON.stringify(previewed));
+ const locked=Boolean(busy||job&&pending(job)),hasUpload=uploaded.length>0,canPlan=Boolean(accountId&&keyAvailable&&source&&refs.length&&rights&&providerConsent&&brief.trim()&&!locked);
+ const canFinal=Boolean(valid&&unchanged&&media&&job?.status==='completed'&&job.mode==='preview'&&review&&(review.verdict==='pass'||acceptIssues)&&!locked);
+ function clearMedia(){if(mediaUrl.current)URL.revokeObjectURL(mediaUrl.current);mediaUrl.current='';setMedia('');}
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort();session.current=null;if(mediaUrl.current)URL.revokeObjectURL(mediaUrl.current);};},[]);
+ async function connection(signal:AbortSignal){
+  if(!accountId)throw Error('Sign in to edit videos.');
+  if(session.current&&session.current.expiresAt>Date.now()+15000)return session.current;
+  const r=await fetch('/api/video/edit/session',{method:'POST',cache:'no-store',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId}),signal});
+  if(r.status===503)throw Error('The private editing worker is not configured or unavailable. An administrator must connect the renderer before editing works.');
+  const d=await json<Connection&{configured:boolean}>(r);aborted(signal);
+  const workerOrigin=trustedOrigin(d.workerUrl),expiry=d.expiresAt<1e12?d.expiresAt*1000:d.expiresAt;
+  if(d.configured!==true||typeof d.token!=='string'||d.token.length<20||d.token.length>4096||!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+16*60*1000)throw Error('Invalid editing session.');
+  if(!d.limits||d.limits.maxAssetBytes!==maxSize||d.limits.maxReferences!==3||d.limits.maxDurationMs!==120000)throw Error('Editing worker limits are not supported by this interface.');
+  if(origin.current&&origin.current!==workerOrigin)throw Error('Worker changed. Discard this edit before starting elsewhere.');
+  origin.current=workerOrigin;session.current={...d,workerUrl:workerOrigin,expiresAt:expiry};return session.current;
+ }
+ async function worker(path:string,init:RequestInit,signal:AbortSignal){
+  const c=await connection(signal);aborted(signal);
+  const target=new URL(path,c.workerUrl);if(target.origin!==c.workerUrl)throw Error('Invalid worker target.');
+  const headers=new Headers(init.headers);headers.set('Authorization','Bearer '+c.token);
+  return fetch(target,{...init,headers,cache:'no-store',credentials:'omit',redirect:'error',signal});
+ }
+ async function perform(label:string,action:(signal:AbortSignal)=>Promise<void>){
+  if(controller.current||!activeRef.current)return;
+  const next=new AbortController();controller.current=next;setBusy(label);setError('');
+  try{await action(next.signal);}catch(e){if(alive.current&&!next.signal.aborted)setError(message(e));}finally{if(controller.current===next){controller.current=null;if(alive.current)setBusy('');}}
+ }
+ function chosen(file:File|null){return file&&videoTypes.includes(file.type)&&file.size>0&&file.size<=maxSize;}
+ function invalidate(){clearMedia();setReview(undefined);setReviewModel('');setPreviewed(null);setAcceptIssues(false);setReviewHistory([]);}
+ function updateSegment(index:number,patch:Partial<Segment>){if(!plan)return;invalidate();setPlan({...plan,segments:plan.segments.map((s,i)=>i===index?{...s,...patch}:s)});}
+ async function decide(mode:'plan'|'review',all:Uploaded[],signal:AbortSignal,previousPlan?:EditPlan,preview?:Observation){
+  if(!providerConsent||!keyAvailable)throw Error('Consent and a saved OpenRouter key are required.');
+  const frames:Array<{id:string,dataUrl:string}>=[];
+  if(visualConsent){
+   for(const item of mode==='review'&&preview?[preview]:all.map(a=>a.asset)){
+    const path=mode==='review'?'/v1/jobs/'+item.id+'/contact-sheet':'/v1/assets/'+item.id+'/contact-sheet';
+    const blob=await readMedia(await worker(path,{},signal),'image/jpeg',256*1024);
+    const dataUrl=await asDataUrl(blob);if(dataUrl.length>349551)throw Error('Sampled sheet exceeded provider limit.');
+    frames.push({id:item.id,dataUrl});
+   }
+  }
+  const data=await json<Decision>(await fetch('/api/video/edit/plan',{method:'POST',cache:'no-store',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({accountId,mode,brief:brief.trim(),aspect,assets:all.map(x=>x.asset),providerConsent:true,...(visualConsent?{visualConsent:true,frames}:{}),...(previousPlan?{previousPlan}:{}),...(preview?{preview}:{})})}));
+  aborted(signal);
+  if(!validPlan(data.plan,all.find(a=>a.asset.role==='source')?.asset,aspect)||typeof data.model!=='string'||!data.model||data.model.length>200)throw Error('The editing model returned an invalid timeline.');
+  if(mode==='review'&&(!data.review||!['pass','revise'].includes(data.review.verdict)||!Array.isArray(data.review.issues)||data.review.issues.some(i=>typeof i!=='string'||i.length>1000)))throw Error('Review response was incomplete.');
+  return data;
+ }
+ function start(){void perform('Preparing private footage',async signal=>{
+  if(!canPlan||!source)return;invalidate();setPlan(null);setJob(null);setModel('');
+  const all=[...uploaded],files=[source,...refs];
+  await connection(signal);
+  for(let i=0;i<files.length;i++){
+   if(all.some(x=>x.file===files[i]&&x.asset.role===(i===0?'source':'reference')))continue;
+   setBusy('Analysing footage '+(i+1)+' of '+files.length);
+   const role=i===0?'source':'reference';
+   const data=await json<{asset:Observation}>(await worker('/v1/assets?role='+role,{method:'POST',headers:{'Content-Type':files[i].type},body:files[i]},signal));
+   aborted(signal);all.push({file:files[i],asset:checkObservation(data.asset,role)});setUploaded([...all]);
+  }
+  setBusy('Requesting free model timeline');
+  const decision=await decide('plan',all,signal);setPlan(decision.plan);setModel(decision.model);
+ });}
+ async function submit(p:EditPlan,mode:Job['mode'],signal:AbortSignal){
+  const data=await json<{job:Job}>(await worker('/v1/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan:p,mode})},signal));aborted(signal);
+  const j=checkJob(data.job,mode);clearMedia();completedHandling.current='';jobPlan.current=p;setJobs(old=>[...new Set([...old,j.id])]);setJob(j);
+ }
+ function preview(){if(!valid||!plan||locked)return;void perform('Submitting preview',async s=>{invalidate();setRevision(0);await submit(plan,'preview',s);});}
+ // Poll only an active studio, and abort stale account/tab reads.
+ useEffect(()=>{
+  if(!active||!job||!pending(job)||busy==='Cancelling render'||busy==='Deleting private edit')return;
+  const c=new AbortController();let timer:ReturnType<typeof setTimeout>;let stopped=false;
+  const tick=async()=>{try{const data=await json<{job:Job}>(await worker('/v1/jobs/'+job.id,{},c.signal));if(stopped)return;const next=checkJob(data.job,job.mode,job.id);setJob(next);setError('');if(pending(next))timer=setTimeout(tick,1500);}catch(e){if(!stopped&&!c.signal.aborted){setError(message(e));timer=setTimeout(tick,5000);}}};
+  timer=setTimeout(tick,500);return()=>{stopped=true;c.abort();clearTimeout(timer);};
+  // Only job identity/status controls this poll; a job update restarts it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[active,job?.id,job?.status,accountId,busy==='Cancelling render'||busy==='Deleting private edit']);
+ async function loadAndReview(j:Job,signal:AbortSignal){
+  const p=jobPlan.current;if(!p||!j.output)throw Error('No verified preview timeline.');
+  setBusy('Loading verified '+j.mode+' MP4');
+  const blob=await readMedia(await worker('/v1/jobs/'+j.id+'/media',{},signal),'video/mp4',maxSize);
+  aborted(signal);clearMedia();mediaUrl.current=URL.createObjectURL(blob);setMedia(mediaUrl.current);
+  if(j.mode==='final')return;
+  setPreviewed(p);setBusy('Requesting independent preview review');
+  const d=await decide('review',uploaded,signal,p,j.output);
+  setReview(d.review);setReviewModel(d.model);
+  setReviewHistory(old=>[...old,'Review '+(revision+1)+': '+d.review!.verdict+' · '+d.model]);
+  if(d.review?.verdict==='revise'&&autoRevision&&revision===0&&JSON.stringify(d.plan)!==JSON.stringify(p)&&activeRef.current){
+   setRevision(1);setBusy('Submitting one revised preview');
+   await submit(d.plan,'preview',signal);setPlan(d.plan);setPreviewed(null);setReview(undefined);setAcceptIssues(false);
+  }
+ }
+ useEffect(()=>{
+  if(!active||busy||job?.status!=='completed'||completedHandling.current===job.id)return;
+  completedHandling.current=job.id;
+  void perform('Loading output',signal=>loadAndReview(job,signal));
+  // Completion is processed once per job, after the submission request finishes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[active,job?.id,job?.status,busy]);
+ function retryReview(){if(!job||job.status!=='completed'||job.mode==='preview'&&JSON.stringify(plan)!==JSON.stringify(jobPlan.current))return;void perform('Retrying completed output',s=>loadAndReview(job,s));}
+ function discard(){if(!window.confirm('Delete this edit’s uploaded footage, previews and final renders from the private worker?'))return;
+ void perform('Deleting private edit',async signal=>{
+  for(const id of jobs){const r=await worker('/v1/jobs/'+id,{method:'DELETE'},signal);if(!r.ok&&r.status!==404)throw Error('Could not delete render '+id.slice(0,8)+'. Retry discard.');setJobs(old=>old.filter(x=>x!==id));if(job?.id===id)setJob(null);}
+  for(const x of uploaded){const r=await worker('/v1/assets/'+x.asset.id,{method:'DELETE'},signal);if(!r.ok&&r.status!==404)throw Error('Could not delete '+x.file.name+'. Retry discard.');setUploaded(old=>old.filter(y=>y.asset.id!==x.asset.id));}
+  invalidate();setPlan(null);setSource(null);setRefs([]);setRights(false);session.current=null;origin.current='';setJob(null);setJobs([]);
+ });}
+ function cancel(){if(!job||!pending(job))return;void perform('Cancelling render',async s=>{const r=await worker('/v1/jobs/'+job.id,{method:'DELETE'},s);if(!r.ok&&r.status!==404)throw Error('Cancellation failed.');setJobs(old=>old.filter(x=>x!==job.id));setJob(null);invalidate();});}
+ return <div className={styles.editor}>
+ <section className={styles.intro}><div><span className={styles.eyebrow}><Scissors size={14}/> REFERENCE-LED EDITING</span><h1>Make the cut.</h1><p>Study the rhythm of up to three references, then recut your own footage. References inform the edit; their frames and audio never become part of your output.</p></div><div className={styles.badge}><ShieldCheck size={18}/> Free-model planning<br/><small>Private CPU renderer · no paid fallback</small></div></section>
+ {!accountId?<p className={styles.notice}>Sign in to an account to use the private reference editor.</p>:<div className={styles.grid}>
+ <section className={styles.panel}>
+ <h3><span>01</span> Footage & direction</h3><fieldset disabled={locked||hasUpload}>
+ <label htmlFor="edit-source">Source footage</label><input id="edit-source" type="file" accept="video/mp4,video/quicktime,video/webm" onChange={e=>{const f=e.target.files?.[0]||null;if(f&&!chosen(f)){setError('Choose MP4, MOV or WebM up to 64 MiB.');e.target.value='';return;}setSource(f);setError('');}}/>
+ {source&&<p className={styles.micro}>{source.name}</p>}
+ <label htmlFor="edit-refs">Reference footage (1–3)</label><input id="edit-refs" type="file" multiple accept="video/mp4,video/quicktime,video/webm" onChange={e=>{const f=Array.from(e.target.files||[]);if(f.length>3||f.some(x=>!chosen(x))){setError('Choose up to three MP4, MOV or WebM references, each up to 64 MiB.');e.target.value='';return;}setRefs(f);setError('');}}/>
+ {!!refs.length&&<p className={styles.micro}>{refs.map(f=>f.name).join(' · ')}</p>}
+ <p className={styles.micro}>Maximum 64 MiB and 2 minutes per video. Output ≤30 seconds, 24 fps.</p>
+ </fieldset>
+ <fieldset disabled={locked||Boolean(plan)}><label htmlFor="edit-brief">Creative brief</label><textarea id="edit-brief" value={brief} maxLength={2000} rows={4} onChange={e=>setBrief(e.target.value)} placeholder="A strong opening, purposeful rapid cuts, warm grade, preserve the best source action…"/>
+ <label htmlFor="edit-aspect">Output format</label><select id="edit-aspect" value={aspect} onChange={e=>setAspect(e.target.value as Aspect)}><option>9:16</option><option>16:9</option><option>1:1</option></select></fieldset>
+ <div className={styles.consent}><p><ShieldCheck size={15}/> <strong>Private processing & consent</strong></p>
+ <label><input type="checkbox" checked={rights} disabled={locked||hasUpload} onChange={e=>setRights(e.target.checked)}/> I have permission to edit the source and study the references. Upload these files to the configured private editing worker for analysis and rendering.</label>
+ <label><input type="checkbox" checked={providerConsent} disabled={locked||Boolean(plan)} onChange={e=>{setProviderConsent(e.target.checked);if(!e.target.checked)setVisualConsent(false);}}/> Send my brief and timing/format metadata to a verified free OpenRouter model for planning and review.</label>
+ <label><input type="checkbox" checked={visualConsent} disabled={locked||!providerConsent||Boolean(plan)} onChange={e=>setVisualConsent(e.target.checked)}/> Optional: also share bounded sampled JPEG contact sheets with a free vision model; never full video. Without this, review is metadata-only.</label>
+ <label><input type="checkbox" checked={autoRevision} disabled={locked||Boolean(plan)} onChange={e=>setAutoRevision(e.target.checked)}/> Allow one automatic revision and a second review if the first preview needs improvement.</label>
+ <p className={styles.micro}>No automatic music, posting or paid generation. Provider quotas and private worker storage limits apply. Download before leaving; edit jobs are tab-scoped.</p>
+ </div>
+ <p className={styles.micro}>OpenRouter: {keyAvailable?'Saved key available':'Saved key required'}. <WorkspaceToolLink href="/workspace?connections=1">Connections ↗</WorkspaceToolLink></p>
+ {error&&<p className={styles.notice} role="alert">{error}</p>}
+ {!plan&&<button className={styles.primary} disabled={!canPlan} onClick={start}><Upload size={16}/> Analyse & plan edit</button>}
+ {uploaded.length>0&&<><h4>Actual worker observations</h4>{uploaded.map(item=><Analysis key={item.asset.id} item={item}/>)}</>}
+ {source&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={discard}><Trash2 size={14}/> Discard private edit</button>}
+ </section>
+ <section className={styles.panel}><h3><span>02</span> Timeline & preview</h3>
+ {plan?<><div className={styles.info}><strong>{seconds(duration(plan))} proposed timeline</strong><small>{model} · source only</small><p>{plan.rationale}</p></div>
+ <p className={styles.micro}>Trim values in seconds; fade means fade to/from black. Source audio follows the selected clips and speed.</p>
+ {plan.segments.map((seg,i)=><fieldset className={styles.segment} key={i} disabled={locked||job?.mode==='final'&&job.status==='completed'}><legend>Clip {i+1}</legend><div className={styles.segmentInputs}>
+ <label>Start (s)<input type="number" min="0" step=".001" value={seg.startMs/1000} onChange={e=>updateSegment(i,{startMs:Math.round(Number(e.target.value)*1000)})}/></label>
+ <label>End (s)<input type="number" min=".3" step=".001" value={seg.endMs/1000} onChange={e=>updateSegment(i,{endMs:Math.round(Number(e.target.value)*1000)})}/></label>
+ <label>Speed<select value={seg.speed} onChange={e=>updateSegment(i,{speed:Number(e.target.value) as Speed})}>{speeds.map(v=><option key={v} value={v}>{v}×</option>)}</select></label>
+ <label>Grade<select value={seg.grade} onChange={e=>updateSegment(i,{grade:e.target.value as Grade})}>{grades.map(v=><option key={v}>{v}</option>)}</select></label>
+ <label>Transition<select value={seg.transition} onChange={e=>updateSegment(i,{transition:e.target.value as Segment['transition']})}><option value="cut">Cut</option><option value="fade">Fade to black</option></select></label></div>
+ <button className={styles.subtle} disabled={plan.segments.length<=1} onClick={()=>{invalidate();setPlan({...plan,segments:plan.segments.filter((_,n)=>n!==i)});}}>Remove clip {i+1}</button></fieldset>)}
+ {!valid&&<p role="alert" className={styles.notice}>Use 1–12 clips within the source, at least 0.3s each, and no more than 30s total.</p>}
+ <button className={styles.primary} disabled={!valid||locked||job?.mode==='final'&&job.status==='completed'} onClick={preview}><Clapperboard size={16}/> Render 360p preview</button></>:<div className={styles.placeholder}><Scissors size={30}/><strong>Your timeline will appear here.</strong><p>Actual video analysis first, then a bounded source-only cut list. Adjust it before rendering.</p></div>}
+ <div className={styles.monitor}>{media?<video ref={videoRef} src={media} controls playsInline preload="metadata" aria-label={job?.mode==='final'?'Final edited video':'Edited video preview'}/>:<div className={styles.placeholder}><Film size={30}/><strong>No rendered output yet</strong><p>Preview at 360p-equivalent before exporting at 720p-equivalent.</p></div>}</div>
+ {busy&&<p role="status" className={styles.notice}>{busy}…</p>}
+ {job&&<div className={styles.info} aria-live="polite"><strong>{job.mode==='preview'?'Preview':'Final'} · {job.status}</strong><small>Engine: {job.engine||'Not reported yet'}</small>{typeof job.progress==='number'&&Number.isFinite(job.progress)&&job.progress>=0&&job.progress<=100&&<progress aria-label="Worker-reported progress" value={job.progress} max={100}/>}
+ {job.error&&<p>{job.error.slice(0,400)}</p>}{pending(job)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={cancel}>Cancel render</button>}</div>}
+ {reviewHistory.length>0&&<div className={styles.info}><strong>Review history</strong>{reviewHistory.map((s,i)=><small key={i}>{s}</small>)}</div>}
+ {review&&<div className={styles.info}><strong>Reviewer: {review.verdict==='pass'?'Pass':'Needs revision'}</strong><small>{reviewModel} · {visualConsent?'sampled-frame/metadata review':'metadata-only review'} · not a creative-quality guarantee</small><ul>{review.issues.map((s,i)=><li key={i}>{s}</li>)}</ul>{review.verdict==='revise'&&<label><input type="checkbox" checked={acceptIssues} onChange={e=>setAcceptIssues(e.target.checked)}/> I reviewed the preview and accept these issues.</label>}</div>}
+ {job?.status==='completed'&&(!media||job.mode==='preview'&&!review)&&!busy&&(job.mode==='final'||JSON.stringify(plan)===JSON.stringify(jobPlan.current))&&<button className={styles.subtle} onClick={retryReview}>Retry output / review</button>}
+ {canFinal&&<button className={styles.primary} onClick={()=>void perform('Submitting final export',s=>submit(plan!,'final',s))}><Film size={16}/> Render 720p final export</button>}
+ {media&&job?.mode==='final'&&job.status==='completed'&&<a className={styles.primary} href={media} download="megan-reference-edit.mp4"><Download size={16}/> Download final MP4</a>}
+ </section></div>}
+ </div>;
+}

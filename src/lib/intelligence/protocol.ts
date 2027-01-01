@@ -28,11 +28,15 @@ export interface ChatRequest {
   allowFallback?: boolean;
   allowGoogle?: boolean;
   context?: ChatContext[];
+  autoTools?:boolean;
   clarify?:boolean;
   clarificationAnswers?:ClarificationRound[];
 }
 
+export type ToolProposal = {kind:"docs";tool:"search_openai_docs"|"fetch_openai_doc";query:string}|{kind:"mcp";pluginId:string;serverId:string;intent:string};
+export type ToolActivity = {type:"tool";name:"calculate"|"format_json"|"request_docs_read"|"request_mcp_read";status:"running"|"completed"|"failed"|"approval-required"|"unavailable";summary:string;proposal?:ToolProposal};
 export type ChatEvent =
+  | ToolActivity
   | { type: 'route'; provider: Provider; modelId: string; fallback: boolean; reasoning: boolean; reasoningControl?:string; task?:TaskKind; contextLength?:number; maxOutput?:number }
   | { type: 'delta'; content: string }
   | { type: 'heartbeat' }
@@ -111,7 +115,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
     rotation={blocked:[...new Set(r.blocked as string[])],used:[...new Set(r.used as string[])],previous:r.previous as string|undefined};
   }
   if(b.routing==='auto'&&b.reasoningMode!==undefined)throw new ChatError(400,'Automatic task routing cannot be combined with a fixed reasoning depth.');
-  for (const k of ['stream', 'allowFallback', 'allowGoogle'] as const) {
+  for (const k of ['stream', 'allowFallback', 'allowGoogle', 'autoTools'] as const) {
     if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new ChatError(400, 'Invalid option.');
   }
   for (const [k, limit] of [['systemPrompt', 12_000], ['apiKey', 512], ['accountId', 100], ['conversationId', 100], ['conversationTitle', 120]] as const) {
@@ -138,7 +142,7 @@ export function validateChat(value: unknown, googleModels: ReadonlySet<string>):
     conversationId: b.conversationId as string | undefined, conversationTitle: b.conversationTitle as string | undefined,
     systemPrompt: b.systemPrompt as string | undefined, apiKey: b.apiKey as string | undefined, accountId:b.accountId as string | undefined, stream: b.stream === true,
     routing: b.routing === 'auto'?'auto':b.routing === 'reasoning' ? 'reasoning' : 'selected', autoTask:b.autoTask as TaskKind|undefined,autoRotate:b.autoRotate===true,rotation, reasoningMode:b.reasoningMode as ReasoningMode|undefined, allowFallback: b.allowFallback === true, allowGoogle: b.allowGoogle === true,
-    context,clarify:b.clarify===true,clarificationAnswers,
+    context,autoTools:b.autoTools===true,clarify:b.clarify===true,clarificationAnswers,
   };
 }
 
@@ -224,7 +228,16 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array> | null): 
         buffer = buffer.slice(newline + 1);
         if (!line.trim()) continue;
         const event = JSON.parse(line) as ChatEvent;
-        if (!event || !['route','delta','done','error','heartbeat'].includes(event.type)) throw new Error('Invalid response event.');
+        if (!event || !['route','delta','done','error','heartbeat','tool'].includes(event.type)) throw new Error('Invalid response event.');
+        if(event.type==='tool'){
+          if(!['calculate','format_json','request_docs_read','request_mcp_read'].includes(event.name)||!['running','completed','failed','approval-required','unavailable'].includes(event.status)||typeof event.summary!=='string'||event.summary.length>200)throw Error('Invalid tool activity.');
+          const p=event.proposal;
+          if(event.status==='approval-required'){
+            if(!p||typeof p!=='object'||(p.kind==='docs'?
+              event.name!=='request_docs_read'||!['search_openai_docs','fetch_openai_doc'].includes(p.tool)||typeof p.query!=='string'||!p.query.trim()||p.query.length>500:
+              p.kind==='mcp'?event.name!=='request_mcp_read'||typeof p.pluginId!=='string'||typeof p.serverId!=='string'||typeof p.intent!=='string'||p.intent.length>400||!/^[a-z0-9-]{1,64}$/.test(p.pluginId)||!/^[a-z0-9-]{1,64}$/.test(p.serverId):true))throw Error('Invalid tool proposal.');
+          }else if(p!==undefined)throw Error('Unexpected remote proposal.');
+        }
         if(event.type==='done'&&event.clarification!==undefined){
           if(event.truncated)throw new Error('Invalid clarification completion.');
           event.clarification=parseQuestions(event.clarification);

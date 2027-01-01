@@ -36,3 +36,8 @@
 .footer{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0 8px}.footer a{display:flex;gap:4px;align-items:center;color:#d9c5df;font-size:10px;text-decoration:none}.footer a:hover{text-decoration:underline}
 @media(max-width:920px){.grid{grid-template-columns:minmax(0,1fr)}.monitor{min-height:320px}.heroBadge{display:none}}
 @media(max-width:450px){.wrapper{padding:24px 12px 45px}.hero h1{font-size:64px}.break{display:block}.hero p{font-size:11px}.panel{padding:15px;border-radius:14px}.controls{gap:6px}.monitor{min-height:280px}.quotePrice strong{font-size:22px}.heading{padding-bottom:12px}.hero{margin-bottom:25px}.studio :global(.document-nav){padding:14px 12px}.studio :global(.document-brand),.studio :global(.document-cta){font-size:10px;padding:8px 11px;min-height:39px}}
+
+.modeSelector{display:flex;gap:6px;max-width:max-content;flex-wrap:wrap;border:1px solid #303036;border-radius:12px;padding:4px;margin-bottom:12px;background:#111114}
+.modeSelector button{font:inherit;font-size:12px;color:#b4b4be;background:transparent;border:1px solid transparent;border-radius:8px;padding:9px 13px;cursor:pointer}
+.modeSelector button[aria-pressed=true]{color:white;background:#29292e;border-color:#424249}
+.modeSelector button:focus-visible{outline:2px solid #ddd;outline-offset:2px}

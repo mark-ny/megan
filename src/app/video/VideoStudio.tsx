@@ -9,6 +9,8 @@ import type {VideoInput,VideoModel} from '@/lib/video/catalog';
 import type {PublicStatus} from '@/lib/video/service';
 import {validProviderKey} from '@/lib/accounts/key-format';
 import styles from './studio.module.css';
+import dynamic from 'next/dynamic';
+const ReferenceEditor=dynamic(()=>import('./ReferenceEditor'),{loading:()=> <p role="status">Loading reference editor…</p>});
 
 type AccountState={user:{id:string;email:string}|null;keys:{openrouter:boolean};configured:boolean};
 type Quote={quote:string;expiresAt:number;model:string;estimatedCostUsd:number;duration:number;resolution:string;aspectRatio:string;referenceImage:boolean};
@@ -28,12 +30,15 @@ async function request<T>(action:string,body:object):Promise<T>{
 const stages:Record<string,string>={pending:'Queued',submitting:'Sending to provider',queued_at_provider:'Queued at provider',generating:'Rendering frames',in_progress:'Processing video',finalizing:'Finalizing video',completed:'Ready',failed:'Failed',cancelled:'Cancelled',expired:'Expired'};
 export default function VideoStudio(){
   const shell=useWorkspaceToolShell();
+  const [studioMode,setStudioMode]=useState<'generate'|'edit'>('generate');
+  const [editOpened,setEditOpened]=useState(false);
   const [localAccount,setAccount]=useState<AccountState|null>(null),[models,setModels]=useState<VideoModel[]>([]),[modelId,setModelId]=useState(''),[prompt,setPrompt]=useState(''),[duration,setDuration]=useState(4),[resolution,setResolution]=useState('720p'),[ratio,setRatio]=useState('9:16'),[frame,setFrame]=useState(''),[frameName,setFrameName]=useState('');
   const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
   const [quote,setQuote]=useState<Quote|null>(null),[ack,setAck]=useState(false),[job,setJob]=useState<Job|null>(null),[status,setStatus]=useState<PublicStatus|null>(null),[url,setUrl]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[unresolved,setUnresolved]=useState(false),[restoredUnknown,setRestoredUnknown]=useState(false);
   const upload=useRef<HTMLInputElement>(null),objectUrl=useRef<string>(''),submitting=useRef(false),latestCall=useRef(0);
   const previewAbort=useRef<AbortController|null>(null);
-  const mounted=useRef(false);
+  const mounted=useRef(false),paidVideo=useRef<HTMLVideoElement>(null);
+  useEffect(()=>{if(studioMode!=='generate'||shell?.active===false)paidVideo.current?.pause();},[studioMode,shell?.active]);
   const account=shell?shell.account:localAccount;
   const model=models.find(m=>m.id===modelId);
   const canUseVault=Boolean(account?.user&&account.keys.openrouter);
@@ -60,7 +65,8 @@ export default function VideoStudio(){
       const defaultId=list.find(m=>m.id==='google/veo-3.1-lite')?.id||list[0].id;selectModel(list,defaultId);
     }catch(e){setModels([]);setCatalogError(e instanceof Error?e.message:'Live pricing unavailable.');}
   },[]);
-  useEffect(()=>{mounted.current=true;void loadCatalog();if(!shell)fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(a=>{setAccount(a);setUseVault(Boolean(a.user&&a.keys?.openrouter));}).catch(()=>{setError('Account status unavailable. Refresh before submitting.');});return()=>{mounted.current=false;++latestCall.current;previewAbort.current?.abort();if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[loadCatalog]);
+  useEffect(()=>{mounted.current=true;if(!shell)fetch('/api/account',{cache:'no-store'}).then(r=>r.json()).then(a=>{setAccount(a);setUseVault(Boolean(a.user&&a.keys?.openrouter));}).catch(()=>{setError('Account status unavailable. Refresh before submitting.');});return()=>{mounted.current=false;++latestCall.current;previewAbort.current?.abort();if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);};},[loadCatalog]);
+  useEffect(()=>{if(studioMode==='generate'&&!models.length&&!catalogError&&shell?.active!==false)void loadCatalog();},[studioMode,shell?.active,models.length,catalogError,loadCatalog]);
   useEffect(()=>{
     if(!scopedStorage)return;
     try{
@@ -73,7 +79,7 @@ export default function VideoStudio(){
   useEffect(()=>{if(!unresolved){setQuote(null);setAck(false);}},[prompt,modelId,duration,resolution,ratio,frame,key,useVault,unresolved]);
   // Each poll is a new short request. Rendering stays on OpenRouter even when the tab closes.
   useEffect(()=>{
-    if(!job||!credentialReady||shell?.active===false)return;
+    if(!job||!credentialReady||shell?.active===false||studioMode!=='generate')return;
     let stopped=false,timer:ReturnType<typeof setTimeout>;
     const tick=async()=>{
       let nextWait=15_000;
@@ -86,7 +92,7 @@ export default function VideoStudio(){
       if(!stopped)timer=setTimeout(tick,nextWait);
     };
     void tick();return()=>{stopped=true;clearTimeout(timer)};
-  },[job,credentialReady,identity,shell?.active]);
+  },[job,credentialReady,identity,shell?.active,studioMode]);
   const readUpload=async(file:File|undefined)=>{
     if(!file)return;setError('');
     if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>1_500_000){setError('Upload PNG, JPEG or WebP under 1.5 MB.');return;}
@@ -140,7 +146,9 @@ export default function VideoStudio(){
   return <div className={'megan-document '+styles.studio}>
     <header className="document-nav"><WorkspaceToolLink className="document-brand" href="/"><BrandIcon/> Megan.</WorkspaceToolLink><WorkspaceToolLink className="document-cta" href="/workspace"><ArrowLeft size={14}/> Workspace</WorkspaceToolLink></header>
     <main className={styles.wrapper}>
-      <div className={styles.hero}>
+      <div className={styles.modeSelector} role="group" aria-label="Video Studio mode"><button type="button" aria-pressed={studioMode==='generate'} onClick={()=>setStudioMode('generate')}>Generate video</button><button type="button" aria-pressed={studioMode==='edit'} onClick={()=>{setEditOpened(true);setStudioMode('edit');}}>Edit with references</button></div>
+      <div hidden={studioMode!=='edit'}>{editOpened&&<ReferenceEditor key={account?.user?.id||'guest'} accountId={account?.user?.id||null} keyAvailable={canUseVault} active={studioMode==='edit'&&shell?.active!==false}/>}</div>
+      <div hidden={studioMode!=='generate'}><div className={styles.hero}>
         <div><div className={styles.kicker}><span/> CREATIVE WORKSPACE / MOTION</div><h1>Video<br className={styles.break}/> Studio<span>.</span></h1><p>Turn an idea or still image into a moving scene. Real model output, real-time provider status, and your own credits.</p></div>
         <div className={styles.heroBadge}><Clapperboard size={25}/><div><strong>OpenRouter Video</strong><small>LIVE MODEL PRICING · SILENT CLIPS</small></div></div>
       </div>
@@ -180,7 +188,7 @@ export default function VideoStudio(){
         <section className={styles.panel+' '+styles.output}>
           <div className={styles.heading}><span className={styles.index}>02 / OUTPUT</span><span className={styles.tag}><Film size={13}/> MP4</span></div>
           <div className={styles.monitor}>
-            {url?<video src={url} controls playsInline preload="metadata" aria-label="Generated video preview"/>:<div className={styles.empty}><div className={styles.frameMark}><Video size={34}/></div><h2>{status?.status==='completed'?'Your scene is ready':job?'Awaiting provider output':'The next scene starts here.'}</h2><p>{job?'Video generation can take several minutes. You can leave this tab open while it renders.':'Compose a shot, verify its price, and confirm generation. Real video appears here.'}</p></div>}
+            {url?<video ref={paidVideo} src={url} controls playsInline preload="metadata" aria-label="Generated video preview"/>:<div className={styles.empty}><div className={styles.frameMark}><Video size={34}/></div><h2>{status?.status==='completed'?'Your scene is ready':job?'Awaiting provider output':'The next scene starts here.'}</h2><p>{job?'Video generation can take several minutes. You can leave this tab open while it renders.':'Compose a shot, verify its price, and confirm generation. Real video appears here.'}</p></div>}
           </div>
           {job&&<div className={styles.job} aria-live="polite"><div className={styles.jobTop}><span>{stages[status?.stage||status?.status||'pending']||'Working'}</span><span>{status?.progress!=null?Math.round(status.progress)+'%':status?.status==='completed'?'COMPLETE':'PROVIDER STATUS'}</span></div>
             {status?.progress!=null&&<progress value={status.progress} max={100} aria-label="Provider-reported progress"/>}
@@ -202,7 +210,7 @@ export default function VideoStudio(){
           <div className={styles.footer}><a href="https://openrouter.ai/activity" target="_blank" rel="noreferrer">OpenRouter Activity <ArrowUpRight size={12}/></a><a href="https://openrouter.ai/docs/api_reference/videos" target="_blank" rel="noreferrer">Provider billing &amp; retention <ArrowUpRight size={12}/></a></div>
           <p className={styles.micro}>No free video models are available through this provider. Your credits, your generation. No automatic paid retries. Account receipts are metadata only, not stored media.</p>
         </section>
-      </div>
+      </div></div>
     </main>
   </div>
 }

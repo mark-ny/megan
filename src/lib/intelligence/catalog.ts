@@ -3,7 +3,7 @@ import { FREE_ROUTER, isFreeModel, readBounded } from './protocol';
 import { parseReasoningCapability, routerReasoningControl, type ReasoningCapability, type ReasoningMode, type ReasoningControl } from './reasoning';
 
 export type CatalogFit={instructionTuned:boolean;codingAgent:boolean;softwareEngineering:boolean;deepReasoning:boolean;agentSpecialist:boolean;multimodal:boolean;perception:boolean;highThroughput:boolean;directDefault:boolean};
-export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; coding?:boolean;writing?:boolean;fit?:CatalogFit; description: string };
+export type FreeCatalogModel = { id: string; name: string; contextLength: number; vision: boolean; toolCalling?:boolean; reasoning: boolean; reasoningCapability?:ReasoningCapability; maxCompletionTokens?:number; coding?:boolean;writing?:boolean;fit?:CatalogFit; description: string };
 
 export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) return [];
@@ -48,6 +48,7 @@ export function parseFreeCatalog(payload: unknown): FreeCatalogModel[] {
     out.push({
       id: m.id, name: typeof m.name === 'string' ? m.name.slice(0,120) : m.id,
       contextLength, vision: input.includes('image'),
+      ...(parameters.includes('tools')&&parameters.includes('tool_choice')&&Object.values(p).every(zeroPrice)?{toolCalling:true}:{}),
       reasoning: Boolean(capability), reasoningCapability:capability,maxCompletionTokens,fit,coding:/\b(code|coding|coder|programming|software engineering)\b/i.test(descriptor),writing:/\b(creative writing|storytelling|writing|language generation)\b/i.test(descriptor),
       description: typeof m.description === 'string' ? m.description.slice(0,180) : 'Verified free text model in the current OpenRouter catalog.',
     });

@@ -1,5 +1,6 @@
 import {ChatError} from '../intelligence/protocol';
 import {validateTaskContext,type ChatContext} from '../intelligence/task-context';
+import {parseToolActivity,MAX_TOOL_ACTIVITY,type ToolActivity} from '../intelligence/tool-activity';
 import {parseRounds,type ClarificationRound} from '../intelligence/clarification';
 export const MAX_CONVERSATION_BYTES=1_500_000;
 export const MAX_CONVERSATION_REQUEST_BYTES=1_510_000;
@@ -12,7 +13,7 @@ export type RecoveryCheckpoint={blocked:string[];used:string[];previous?:string;
 export type ArtifactVersion={source:string;createdAt:number};
 export type SavedMessage={
  id:string;role:'user'|'assistant';content:string;provider?:'openrouter'|'google';
- modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[];
+ modelId?:string;modelName?:string;latency?:number;error?:boolean;interruption?:string;truncated?:boolean;context?:ChatContext[];clarification?:ClarificationRound[];checkpoint?:RecoveryCheckpoint;taskSystem?:string;artifactVersions?:ArtifactVersion[];toolActivity?:ToolActivity[];
 };
 export type ConversationSnapshot={title:string;modelId:string;systemPrompt:string;messages:SavedMessage[];projectId?:string;parentConversationId?:string};
 export type ConversationSummary={id:string;title:string;modelId:string;messageCount:number;revision:number;updatedAt:string;projectId?:string;parentConversationId?:string};
@@ -25,7 +26,7 @@ const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&
 const string=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=max;
 const bad=()=>new ChatError(400,'Invalid conversation snapshot. No history was overwritten.');
 const fields=(x:Record<string,unknown>,allowed:readonly string[])=>Object.keys(x).every(k=>allowed.includes(k));
-const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification','checkpoint','taskSystem','artifactVersions'] as const;
+const allowedMessage=['id','role','content','provider','modelId','modelName','latency','error','interruption','truncated','context','clarification','checkpoint','taskSystem','artifactVersions','toolActivity'] as const;
 const allowedSnapshot=['title','modelId','systemPrompt','messages','projectId','parentConversationId'] as const;
 /** Reject transport credentials and arbitrary nested data; retain the exact user-visible conversation. */
 export function normalizeSnapshot(x:unknown):ConversationSnapshot{
@@ -58,10 +59,15 @@ export function normalizeSnapshot(x:unknown):ConversationSnapshot{
    if(m.role!=='assistant'||!Array.isArray(m.artifactVersions)||m.artifactVersions.length>12)throw bad();
    artifactVersions=m.artifactVersions.map(v=>{if(!object(v)||!fields(v,['source','createdAt'])||!string(v.source,100_000)||new TextEncoder().encode(v.source).length>100_000||typeof v.createdAt!=='number'||!Number.isSafeInteger(v.createdAt)||v.createdAt<0)throw bad();return {source:v.source,createdAt:v.createdAt};});
   }
+  let toolActivity:ToolActivity[]|undefined;
+  if(m.toolActivity!==undefined){
+   if(m.role!=='assistant'||!Array.isArray(m.toolActivity)||m.toolActivity.length>MAX_TOOL_ACTIVITY)throw bad();
+   toolActivity=m.toolActivity.map(v=>{const activity=parseToolActivity(v);if(!activity)throw bad();return activity});
+  }
   ids.add(m.id);
   return {id:m.id,role:m.role,content:m.content,
    ...(m.provider===undefined?{}:{provider:m.provider}),...(m.modelId===undefined?{}:{modelId:m.modelId}),...(m.modelName===undefined?{}:{modelName:m.modelName}),
-   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{}),...(checkpoint?{checkpoint}:{}),...(taskSystem!==undefined?{taskSystem}:{}),...(artifactVersions?{artifactVersions}:{})} as SavedMessage;
+   ...(m.latency===undefined?{}:{latency:m.latency}),...(m.error===undefined?{}:{error:m.error}),...(m.interruption===undefined?{}:{interruption:m.interruption}),...(m.truncated===undefined?{}:{truncated:m.truncated}),...(context?{context}:{}),...(clarification?.length?{clarification}:{}),...(checkpoint?{checkpoint}:{}),...(taskSystem!==undefined?{taskSystem}:{}),...(artifactVersions?{artifactVersions}:{}),...(toolActivity?.length?{toolActivity}:{})} as SavedMessage;
  });
  const snapshot={title:x.title,modelId:x.modelId,systemPrompt:x.systemPrompt,messages,...(x.projectId?{projectId:x.projectId as string}:{}),...(x.parentConversationId?{parentConversationId:x.parentConversationId as string}:{})};
  // Reject recognizable provider credentials pasted inadvertently, do not silently redact or truncate.

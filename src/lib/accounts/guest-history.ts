@@ -3,7 +3,7 @@ import type {ClarificationRound} from '../intelligence/clarification';
 
 export const GUEST_HISTORY_KEY='megan_tasks_v2_byok';
 export const GUEST_CONTEXT_UNAVAILABLE='Private attachments or clarification answers were not retained after refresh. Reattach the original material and send a new message. Your existing answer is preserved.';
-type GuestMessage={role:'user'|'assistant';context?:ChatContext[];clarification?:ClarificationRound[];guestRecoveryUnavailable?:boolean};
+type GuestMessage={role:'user'|'assistant';context?:ChatContext[];clarification?:ClarificationRound[];guestRecoveryUnavailable?:boolean;toolActivity?:unknown};
 type GuestTask={messages:GuestMessage[]};
 
 /** Only the browser-session history snapshot is sanitized. The active task
@@ -18,7 +18,7 @@ export function sanitizeGuestHistory<T extends Record<string,GuestTask>>(tasks:T
   const messages:GuestMessage[]=[];
   for(const message of task.messages){
    if(!message||typeof message!=='object'||!['user','assistant'].includes(message.role))continue;
-   const {context,clarification,...rest}=message;
+   const {context,clarification,toolActivity:_,...rest}=message;
    if(message.role==='user')priorAttachmentLost=Boolean(message.guestRecoveryUnavailable||Array.isArray(context)&&context.length);
    const answered=Array.isArray(clarification)&&clarification.some(round=>Boolean(round?.answers?.length));
    // Pending, unanswered cards without missing references may still resume on
