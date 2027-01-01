@@ -1,3 +1,4 @@
+import {selectCreativeKnowledge,type CreativeMode} from '../creative-knowledge/guidance';
 export const ROLES = ['research', 'coding', 'marketing', 'creative', 'review'] as const;
 export type Role = typeof ROLES[number];
 export type TaskStatus = 'pending' | 'running' | 'awaiting-approval' | 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'rejected';
@@ -188,11 +189,15 @@ export function localArtifact(task: AgentTask, job: Job): Artifact {
     if(task.approval!=='approved') throw new Error('Explicit approval required.');
     return {title:'Approval recorded',kind:'approval-record',text:'You approved preparing the proposed action. The action itself has not been sent, posted, deployed, purchased, or scheduled. No execution connector is enabled.\n\nGoal: '+job.goal,evidence:[...evidence,{kind:'approval', label:'Explicit approval recorded in this session'}]};
   }
+  const learnedMode:CreativeMode|undefined=task.role==='marketing'?'marketing-agent':task.role==='creative'?'creative-agent':task.role==='review'?'review-agent':undefined;
+  const card=learnedMode?selectCreativeKnowledge(job.goal,learnedMode,1)[0]:undefined;
+  const learned=card?'Creative team guidance: '+card.title+' — '+card.principles.slice(0,2).join(' ').slice(0,750):'';
   if(task.role === 'review') {
     const outputs=task.dependsOn.map(id=>find(job,id)?.artifact).filter(Boolean) as Artifact[];
     return {title:'Integrated work plan',kind:'planning-artifact', text:[
       'Goal: '+job.goal,
       'Prepared '+outputs.length+' specialist planning artifact'+(outputs.length===1?'':'s')+'.',
+      ...(learned?[learned]:[]),
       ...outputs.map(a=>a.title+'\n'+a.text.slice(0,1100)),
       'Review gate: confirm scope, check unverified facts, test actual deliverables, and approve any external action. No independent research, provider call, or implementation was performed by the local planner.'
     ].join('\n\n'),evidence:[...evidence,{kind:'local-draft',label:'Deterministic local synthesis; not an AI-generated conclusion'}]};
@@ -202,6 +207,7 @@ export function localArtifact(task: AgentTask, job: Job): Artifact {
     'Goal: '+job.goal,
     job.context ? 'Supplied context: '+job.context.slice(0,1600) : 'No supporting context was supplied; gather relevant source material before executing.',
     'Suggested steps:',...points.map((p,i)=>String(i+1)+'. '+p),
+    ...(learned?[learned]:[]),
     'Next deliverable: produce and verify the work against these criteria. This is a planning artifact, not completed external work.'
   ].join('\n'),evidence:[...evidence,{kind:'local-draft',label:'Role-specific built-in planning template'}] };
 }

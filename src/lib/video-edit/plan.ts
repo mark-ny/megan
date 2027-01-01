@@ -1,3 +1,4 @@
+import {creativeGuidance} from '../creative-knowledge/guidance';
 /** Server-side, free-only reference-led video decisions. Nothing from the model is executable. */
 import {fitsDimensions,type WorkerProfile} from "./profiles";
 import type {EditFeatures,EditPlanVersion} from "./features";
@@ -308,12 +309,13 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
     ])]:JSON.stringify(metadata);
     const schema={type:'object',additionalProperties:false,required:verified.mode==='review'?['plan','review']:['plan'],
       properties:{plan:professional?professionalSchema(options?.profile,options?.features):planSchema,...(verified.mode==='review'?{review:reviewSchema}:{})}};
+    const guidance=creativeGuidance(verified.brief,verified.mode==='review'?'edit-review':'edit-plan',4000);
     const res=await fetcher(api+'/chat/completions',{method:'POST',redirect:'error',cache:'no-store',signal,
       headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
       body:JSON.stringify({model,
         provider:{allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0,image:0,request:0}},
         stream:false,max_tokens:2600,temperature:0.2,
-        messages:[{role:'system',content:systemPrompt+(professional?
+        messages:[{role:'system',content:systemPrompt+(guidance?'\n\n'+guidance:'')+(professional?
           '\nProfessional v2: captions array required, may be empty. Captions are short optional original suggested copy from the brief, NOT transcription or quotes from reference; never invent spoken words, soundtrack, verified beats, or cues. With no source audio preserve silence and use visual timing only. If audio exists, treat measured peaks as approximate onset candidates, not a proven beat grid. Use actual supplied timing only. Each caption one line 1–36 allowed letters/numbers/basic punctuation, ordered nonoverlapping output-ms range minimum 400ms; end <= floor(edit duration) and rendered frame-rounded duration. Styles clean or kinetic. Keep captions sparse, readable, relevant. At most one monotonic discrete speedRamp of exactly three/four allowed speeds only if maxRamps is one; each equal source subdivision floor boundary must be >=300ms; speedRamp replaces base speed for duration. No ramp when maxRamps is zero. Transition only at original segment boundaries. Do not claim a continuous curve or unverified visual/audio quality. Passing review preserves exact captions and ramp values. Revised review may change timing, captions or ramp with an actual edit, never just rationale.'
           :'\nVersion 1 only: no captions or speedRamp.')+(options?.profile?'\nThe server-selected workerLimits are hard limits; do not exceed maximum segment count or resulting duration, even if the brief asks for longer.':'')},{role:'user',content}],
         response_format:{type:'json_schema',json_schema:{name:'edit_decision',strict:true,schema}}})});

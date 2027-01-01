@@ -72,3 +72,43 @@
 .preview{margin-top:10px;font-size:11px;color:var(--muted)}
 .preview summary{cursor:pointer;color:var(--text);font-weight:600}
 .preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;margin:8px 0;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);line-height:1.5;font:inherit}
+
+/* The built-in library is separate from page-session document evidence. */
+.creativeLibrary{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:20px;margin-bottom:24px;min-width:0}
+.creativeHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:16px}
+.creativeHeader h2{font-size:clamp(20px,3vw,28px);line-height:1.2;letter-spacing:-.5px;margin:7px 0}
+.creativeHeader p,.localHeading p{color:var(--muted);font-size:12px;line-height:1.65;max-width:650px;margin:0}
+.creativeKicker{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:700;letter-spacing:.09em;color:var(--accent)}
+.creativeCount{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:20px;padding:6px 10px;white-space:nowrap}
+.creativeMatch{font-size:11px;color:var(--muted);margin:-4px 0 12px}
+.creativeGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.creativeCard,.creativeSelected{padding:13px;border:1px solid var(--line);border-radius:11px;background:var(--surface);min-width:0;overflow-wrap:anywhere}
+.creativeSelected{border-color:var(--accent);background:var(--accent-soft)}
+.creativeCardTop{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;flex-wrap:wrap}
+.creativeCardTop>span{color:var(--accent);font-size:10px;font-weight:650}
+.creativeChoice{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11px;min-height:24px;cursor:pointer}
+.creativeChoice input{accent-color:var(--accent);margin:0}
+.creativeDetails summary{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;padding:4px 0}
+.creativeDetails summary::-webkit-details-marker{display:none}
+.creativeDetails summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.creativeDetails summary svg{flex-shrink:0;color:var(--muted);transition:transform .15s}
+.creativeDetails[open] summary svg{transform:rotate(180deg)}
+.creativeDetails h3{margin:0;font-size:14px;line-height:1.35;font-weight:650;color:var(--text)}
+.creativeDetails p,.creativeDetails li{font-size:12px;color:var(--text);line-height:1.65}
+.creativeDetails p{margin:9px 0}
+.creativeDetails ul{margin:9px 0;padding-left:18px}
+.creativeProvenance{display:block;color:var(--muted);font-size:11px;line-height:1.5;padding:8px 0 0;border-top:1px solid var(--line)}
+.creativeTags{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.creativeTags span{font-size:10px;padding:3px 6px;border:1px solid var(--line);color:var(--muted);border-radius:6px;overflow-wrap:anywhere}
+.creativeEmpty{display:grid;justify-items:center;gap:8px;padding:24px;color:var(--muted);font-size:12px;text-align:center}
+.creativeEmpty svg{color:var(--accent)}
+.localHeading{margin:0 0 12px}
+.localHeading h2{font-size:17px;margin:0 0 4px}
+@media(max-width:660px){.creativeHeader{flex-wrap:wrap}.creativeGrid{grid-template-columns:minmax(0,1fr)}.creativeLibrary{padding:13px}.creativeChoice{min-height:34px}.creativeCard,.creativeSelected{padding:11px}}
+@media(prefers-reduced-motion:reduce){.creativeDetails summary svg{transition:none}}
+.creativeTitle{font-size:15px;line-height:1.4;margin:0 0 6px;font-weight:650;overflow-wrap:anywhere}
+.creativeSummary{font-size:12px;color:var(--muted);line-height:1.55;margin:0 0 8px;overflow-wrap:anywhere}
+.creativeDetails summary strong{font-size:11px;color:var(--text)}
+.creativeHeaderActions{display:grid;gap:4px;justify-items:end}
+.creativeMatch{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px}
+@media(max-width:660px){.creativeHeaderActions{justify-items:start}}

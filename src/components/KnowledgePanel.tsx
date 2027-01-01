@@ -5,12 +5,13 @@ import { BookOpen, Check, FileText, LibraryBig, Paperclip, Search, ShieldCheck, 
 import { buildKnowledgeContext, citationLabel, KNOWLEDGE_LIMITS, safeFileName, searchKnowledge, type KnowledgeChunk, type KnowledgeDocument } from '@/lib/knowledge';
 import { importKnowledgeFile } from '@/lib/knowledge/browser';
 import styles from './knowledge/KnowledgePanel.module.css';
+import CreativeTeamLibrary from './knowledge/CreativeTeamLibrary';
 
 /** Only this JS page session holds documents; no browser persistence or server storage. */
 let sessionDocuments: KnowledgeDocument[] = [];
 let nextSourceId = 1;
 
-export default function KnowledgePanel({ onUseContext }: { onUseContext: (context: string) => boolean | void }) {
+export default function KnowledgePanel({ onUseContext, onUseCreativeContext }: { onUseContext: (context: string) => boolean | void; onUseCreativeContext?: (context: string) => boolean | void }) {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('');
@@ -85,10 +86,12 @@ export default function KnowledgePanel({ onUseContext }: { onUseContext: (contex
           <div>
             <div className="eyebrow"><span/>REFERENCE WORKSPACE</div>
             <h1 id="knowledge-heading">Knowledge library<span>.</span></h1>
-            <p>Find supporting evidence in your own files, then choose exactly what Megan may use.</p>
+            <p>Explore built-in creative guidance or supporting evidence in your own files, then choose exactly what Megan may use.</p>
           </div>
-          <div className={styles.privacy}><ShieldCheck size={18}/><div><strong>Local only</strong><small>Files stay in this page session</small></div></div>
+          <div className={styles.privacy}><ShieldCheck size={18}/><div><strong>Imported files local</strong><small>Files stay in this page session</small></div></div>
         </div>
+        <CreativeTeamLibrary onStage={onUseCreativeContext??onUseContext}/>
+        <div className={styles.localHeading} id="local-knowledge-heading" tabIndex={-1}><h2>Your document library</h2><p>Imported files and cited evidence stay separate from the built-in creative guidance.</p></div>
         <div className={styles.layout}>
           <section className={styles.sources} aria-labelledby="sources-heading">
             <div className={styles.sectionHeading}><h2 id="sources-heading"><LibraryBig size={16}/> Sources</h2><span>{documents.length} / {KNOWLEDGE_LIMITS.maxFiles}</span></div>
