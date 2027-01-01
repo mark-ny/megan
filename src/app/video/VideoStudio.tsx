@@ -11,6 +11,7 @@ import {validProviderKey} from '@/lib/accounts/key-format';
 import styles from './studio.module.css';
 import dynamic from 'next/dynamic';
 const OpenverseAssetFinder=dynamic(()=>import('@/components/OpenverseAssetFinder'),{loading:()=> <p role="status">Loading asset finder…</p>});
+const ManualEditor=dynamic(()=>import('./ManualEditor'),{loading:()=> <p role="status">Loading manual editor…</p>});
 const ReferenceEditor=dynamic(()=>import('./ReferenceEditor'),{loading:()=> <p role="status">Loading reference editor…</p>});
 
 type AccountState={user:{id:string;email:string}|null;keys:{openrouter:boolean};configured:boolean};
@@ -31,8 +32,9 @@ async function request<T>(action:string,body:object):Promise<T>{
 const stages:Record<string,string>={pending:'Queued',submitting:'Sending to provider',queued_at_provider:'Queued at provider',generating:'Rendering frames',in_progress:'Processing video',finalizing:'Finalizing video',completed:'Ready',failed:'Failed',cancelled:'Cancelled',expired:'Expired'};
 export default function VideoStudio(){
   const shell=useWorkspaceToolShell();
-  const [studioMode,setStudioMode]=useState<'generate'|'edit'|'assets'>('generate');
+  const [studioMode,setStudioMode]=useState<'generate'|'edit'|'assets'|'manual'>('generate');
   const [editOpened,setEditOpened]=useState(false);
+  const [manualOpened,setManualOpened]=useState(false),[manualGuest,setManualGuest]=useState(false),[referenceStatus,setReferenceStatus]=useState<string|null>(null);
   const [assetsOpened,setAssetsOpened]=useState(false);
   const [localAccount,setAccount]=useState<AccountState|null>(null),[models,setModels]=useState<VideoModel[]>([]),[modelId,setModelId]=useState(''),[prompt,setPrompt]=useState(''),[duration,setDuration]=useState(4),[resolution,setResolution]=useState('720p'),[ratio,setRatio]=useState('9:16'),[frame,setFrame]=useState(''),[frameName,setFrameName]=useState('');
   const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
@@ -148,8 +150,12 @@ export default function VideoStudio(){
   return <div className={'megan-document '+styles.studio}>
     <header className="document-nav"><WorkspaceToolLink className="document-brand" href="/"><BrandIcon/> Megan.</WorkspaceToolLink><WorkspaceToolLink className="document-cta" href="/workspace"><ArrowLeft size={14}/> Workspace</WorkspaceToolLink></header>
     <main className={styles.wrapper}>
-      <div className={styles.modeSelector} role="group" aria-label="Video Studio mode"><button type="button" aria-pressed={studioMode==='generate'} onClick={()=>setStudioMode('generate')}>Generate video</button><button type="button" aria-pressed={studioMode==='edit'} onClick={()=>{setEditOpened(true);setStudioMode('edit');}}>Edit with references</button><button type="button" aria-pressed={studioMode==='assets'} onClick={()=>{setAssetsOpened(true);setStudioMode('assets')}}>Find assets / SFX</button></div>
-      <div hidden={studioMode!=='edit'}>{editOpened&&<ReferenceEditor key={account?.user?.id||'guest'} accountId={account?.user?.id||null} keyAvailable={canUseVault} active={studioMode==='edit'&&shell?.active!==false}/>}</div>
+      <div className={styles.modeSelector} role="group" aria-label="Video Studio mode"><button type="button" aria-pressed={studioMode==='generate'} onClick={()=>setStudioMode('generate')}>Generate video</button><button type="button" aria-pressed={studioMode==='edit'} onClick={()=>{setEditOpened(true);setStudioMode('edit');}}>Edit with references</button><button type="button" aria-pressed={studioMode==='manual'} onClick={()=>{setManualOpened(true);setStudioMode('manual')}}>Manual edit</button><button type="button" aria-pressed={studioMode==='assets'} onClick={()=>{setAssetsOpened(true);setStudioMode('assets')}}>Find assets / SFX</button></div>
+      {studioMode!=='generate'&&job&&<p className={styles.micro} role="status">Generation · last checked {stages[status?.stage||status?.status||'pending']||'Pending'}. Open Generate video to refresh; switching tabs does not cancel the provider job.</p>}
+      {studioMode!=='edit'&&referenceStatus&&<p className={styles.micro} role="status">Reference edit · last checked {referenceStatus}. Open Edit with references to refresh; switching tabs does not cancel the render.</p>}
+      {studioMode==='manual'&&manualGuest&&account?.user&&<button className={styles.textButton} onClick={()=>{if(window.confirm('Switch to your account editor? Save the guest project on this device before switching if needed.'))setManualGuest(false)}}>Switch to account-scoped editor</button>}
+      <div hidden={studioMode!=='manual'}>{manualOpened&&(account||manualGuest?<ManualEditor key={manualGuest?'isolated-guest':account?.user?.id??'guest'} accountId={manualGuest?null:account?.user?.id??null} active={studioMode==='manual'&&shell?.active!==false}/>:<div role="status"><p>Checking the device storage scope…</p><button className={styles.textButton} onClick={()=>setManualGuest(true)}>Open isolated guest editor instead</button></div>)}</div>
+      <div hidden={studioMode!=='edit'}>{editOpened&&<ReferenceEditor key={account?.user?.id||'guest'} accountId={account?.user?.id||null} keyAvailable={canUseVault} active={studioMode==='edit'&&shell?.active!==false} onJobStatus={setReferenceStatus}/>}</div>
       <div hidden={studioMode!=='assets'}>{assetsOpened&&<OpenverseAssetFinder key={account?.user?.id||'guest'} accountId={account?.user?.id||null} initialKind="audio" active={studioMode==='assets'&&shell?.active!==false}/>}</div>
       <div hidden={studioMode!=='generate'}><div className={styles.hero}>
         <div><div className={styles.kicker}><span/> CREATIVE WORKSPACE / MOTION</div><h1>Video<br className={styles.break}/> Studio<span>.</span></h1><p>Turn an idea or still image into a moving scene. Real model output, real-time provider status, and your own credits.</p></div>
@@ -202,6 +208,7 @@ export default function VideoStudio(){
             {!credentialReady&&<p className={styles.warning}>Reconnect the same key to resume polling this receipt.</p>}
             {status?.downloadable&&!url&&<button className={styles.primary} disabled={Boolean(busy)||!credentialReady} onClick={()=>void preview()}>{busy==='preview'?'Loading MP4…':'Load generated video'}<Download size={16}/></button>}
             {url&&<a className={styles.primary} href={url} download="megan-video.mp4"><Download size={16}/> Download MP4</a>}
+            {url&&<p className={styles.micro}>Want to refine this yourself? Download the MP4, then add it in Manual edit. No further AI credits required.</p>}
             <button type="button" className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>{status&&terminal(status.status)?'Start another scene':'Clear local receipt (does not cancel provider)'}</button></div>}
           {restoredUnknown&&<div className={styles.job}><p className={styles.warning}>A previous paid submission may still be running. Its input was not retained after reload. Check OpenRouter Activity before you make another.</p><button className={styles.textButton} onClick={reset}>Clear warning after checking Activity</button></div>}
           {unresolved&&!job&&<button className={styles.textButton} disabled={Boolean(busy)} onClick={reset}>Clear unresolved receipt after checking Activity</button>}

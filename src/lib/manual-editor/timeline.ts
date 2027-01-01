@@ -1,0 +1,165 @@
+/** Pure, immutable, source-only manual video timeline. No network or executable inputs. */
+export type Aspect='9:16'|'16:9'|'1:1';
+export type Speed=0.5|1|1.5|2;
+export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number};
+export type Caption={id:string;text:string;startMs:number;endMs:number};
+export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[]};
+export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number};
+export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
+  MAX_CLIPS=24,MAX_DURATION_MS=60000,MAX_CAPTIONS=20,MIN_CLIP_MS=100;
+export const MAX_SOURCE_DURATION_MS=60*60*1000,MAX_SOURCE_DIMENSION=4096;
+export const MEDIA_MIMES=['video/mp4','video/webm','video/quicktime'] as const;
+export const ASPECTS=['9:16','16:9','1:1'] as const;
+export const SPEEDS=[0.5,1,1.5,2] as const;
+type Located={clip:Clip;index:number;startMs:number;endMs:number;sourceMs:number};
+const fail=(message:string):never=>{throw Error(message)};
+function record(value:unknown,keys:readonly string[]):Record<string,unknown>{
+ if(!value||typeof value!=='object'||Array.isArray(value))return fail('Expected a valid local project object.');
+ const v=value as Record<string,unknown>;
+ if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))return fail('Unexpected or missing project fields.');
+ return v;
+}
+function id(value:unknown):string{
+ if(typeof value!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(value)||['__proto__','constructor','prototype'].includes(value))
+  return fail('Invalid local identifier.');
+ return value;
+}
+export function newId():string{
+ const bytes=new Uint8Array(16);globalThis.crypto.getRandomValues(bytes);
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+export function sanitizeName(value:unknown,fallback='Untitled edit'):string{
+ if(typeof value!=='string')return fail('Invalid name.');
+ const name=Array.from(value.replace(/[\x00-\x1f\x7f<>\\/]/g,' ').replace(/[\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim()).slice(0,120).join('');
+ return name||fallback;
+}
+function integer(value:unknown,min:number,max:number):number{
+ if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)return fail('Timeline value outside its supported bounds.');
+ return value;
+}
+function member<T extends string|number>(value:unknown,choices:readonly T[]):T{
+ if(!choices.includes(value as T))return fail('Unsupported editing option.');
+ return value as T;
+}
+export function validateAssetMetadata(value:unknown):AssetMetadata{
+ const a=record(value,['id','name','durationMs','width','height','mime','size']);
+ return {id:id(a.id),name:sanitizeName(a.name,'Imported video'),durationMs:integer(a.durationMs,MIN_CLIP_MS,MAX_SOURCE_DURATION_MS),
+  width:integer(a.width,1,MAX_SOURCE_DIMENSION),height:integer(a.height,1,MAX_SOURCE_DIMENSION),
+  mime:member(a.mime,MEDIA_MIMES),size:integer(a.size,1,MAX_ASSET_BYTES)};
+}
+export function validateAssets(value:unknown):AssetMetadata[]{
+ if(!Array.isArray(value)||value.length>MAX_ASSETS)return fail('A project supports up to eight local video files.');
+ const assets=value.map(validateAssetMetadata);
+ if(new Set(assets.map(a=>a.id)).size!==assets.length)return fail('Duplicate local media identifiers.');
+ if(assets.reduce((sum,a)=>sum+a.size,0)>MAX_TOTAL_BYTES)return fail('Local media exceeds the 200 MiB project budget.');
+ return assets;
+}
+/** Milliseconds of output time; fractional milliseconds are preserved for 1.5×. */
+export function clipDuration(clip:Clip):number{return (clip.outMs-clip.inMs)/clip.speed}
+export function projectDuration(project:Project):number{return project.clips.reduce((s,c)=>s+clipDuration(c),0)}
+export function createProject(name='Untitled edit',aspect:Aspect='9:16'):Project{
+ return {version:1,name:sanitizeName(name),aspect:member(aspect,ASPECTS),clips:[],captions:[]};
+}
+function captionText(value:unknown):string{
+ if(typeof value!=='string'||!value.trim()||Array.from(value).length>100||
+  /[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(value))
+  return fail('Caption must contain 1–100 printable characters on one line.');
+ return value.trim();
+}
+export function validateProject(value:unknown,assetInput:readonly AssetMetadata[]):Project{
+ const assets=validateAssets(assetInput),byId=new Map(assets.map(a=>[a.id,a]));
+ const p=record(value,['version','name','aspect','clips','captions']);
+ if(p.version!==1)return fail('Unsupported local project version.');
+ if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
+ const clips:Clip[]=p.clips.map(c=>{
+  const v=record(c,['id','assetId','inMs','outMs','speed','volume']),assetId=id(v.assetId),asset=byId.get(assetId);
+  if(!asset)return fail('A clip refers to a missing local video. Attach its original media first.');
+  const inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
+  if(outMs-inMs<MIN_CLIP_MS)return fail('Every clip needs at least 100 ms of source video.');
+  if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Volume must be between zero and one.');
+  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume};
+ });
+ if(new Set(clips.map(c=>c.id)).size!==clips.length)return fail('Duplicate clip identifiers.');
+ const total=clips.reduce((sum,c)=>sum+clipDuration(c),0);
+ if(total>MAX_DURATION_MS+1e-8)return fail('Manual projects are limited to 60 seconds.');
+ if(!Array.isArray(p.captions)||p.captions.length>MAX_CAPTIONS)return fail('A project supports up to 20 captions.');
+ const maxCaption=Math.floor(total+1e-8);
+ const captions:Caption[]=p.captions.map(c=>{
+  const v=record(c,['id','text','startMs','endMs']),startMs=integer(v.startMs,0,maxCaption),endMs=integer(v.endMs,0,maxCaption);
+  if(endMs-startMs<MIN_CLIP_MS)return fail('Captions need at least 100 ms of output time.');
+  return {id:id(v.id),text:captionText(v.text),startMs,endMs};
+ }).sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
+ if(new Set(captions.map(c=>c.id)).size!==captions.length)return fail('Duplicate caption identifiers.');
+ for(let i=1;i<captions.length;i++)if(captions[i].startMs<captions[i-1].endMs)return fail('Captions cannot overlap in the single caption lane.');
+ return {version:1,name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions};
+}
+export function parseProjectJson(text:string,assets:readonly AssetMetadata[]):Project{
+ if(typeof text!=='string'||text.length>64_000)return fail('Project JSON is limited to 64 KB.');
+ let value:unknown;try{value=JSON.parse(text)}catch{return fail('Invalid local project JSON.')}
+ return validateProject(value,assets);
+}
+export function locatePlayhead(project:Project,ms:number):Located|null{
+ if(!project.clips.length||!Number.isFinite(ms))return null;
+ const time=Math.max(0,Math.min(ms,projectDuration(project)));let startMs=0;
+ for(let index=0;index<project.clips.length;index++){
+  const clip=project.clips[index],endMs=startMs+clipDuration(clip);
+  if(time<endMs||index===project.clips.length-1)return {clip,index,startMs,endMs,sourceMs:Math.min(clip.outMs,clip.inMs+Math.max(0,time-startMs)*clip.speed)};
+  startMs=endMs;
+ }
+ return null;
+}
+function clipIndex(project:Project,clipId:string){
+ const i=project.clips.findIndex(c=>c.id===clipId);if(i<0)return fail('Clip is no longer on the timeline.');return i;
+}
+/** Caption lane is independent output time. Shrinking the sequence clamps or removes out-of-range captions. */
+function changeClips(project:Project,clips:Clip[],assets:readonly AssetMetadata[]):Project{
+ const next={...project,clips},end=Math.floor(projectDuration(next)+1e-8);
+ const captions=project.captions.map(c=>({...c,endMs:Math.min(c.endMs,end)})).filter(c=>c.endMs-c.startMs>=MIN_CLIP_MS);
+ return validateProject({...next,captions},assets);
+}
+export function appendClip(project:Project,assetId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),asset=assets.find(a=>a.id===assetId);
+ if(!asset)return fail('Select a local video first.');
+ const remaining=Math.floor(MAX_DURATION_MS-projectDuration(p)+1e-8);
+ if(remaining<MIN_CLIP_MS)return fail('The timeline has reached its 60-second limit. Trim or remove a clip first.');
+ const outMs=Math.min(asset.durationMs,remaining);
+ return changeClips(p,[...p.clips,{id:newId(),assetId,inMs:0,outMs,speed:1,volume:1}],assets);
+}
+export function trimClip(project:Project,clipId:string,inMs:number,outMs:number,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ if(!Number.isSafeInteger(inMs)||!Number.isSafeInteger(outMs)||outMs-inMs<MIN_CLIP_MS)return fail('A trim needs at least 100 ms of source video.');
+ const clips=p.clips.map((c,n)=>n===i?{...c,inMs,outMs}:c);
+ return changeClips(p,clips,assets);
+}
+export function splitClip(project:Project,clipId:string,globalTimelineMs:number,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId),c=p.clips[i];
+ if(!Number.isFinite(globalTimelineMs))return fail('Invalid split position.');
+ const start=p.clips.slice(0,i).reduce((sum,x)=>sum+clipDuration(x),0);
+ const source=Math.round(c.inMs+(globalTimelineMs-start)*c.speed);
+ if(source-c.inMs<MIN_CLIP_MS||c.outMs-source<MIN_CLIP_MS)return fail('Move the playhead inside the clip, leaving 100 ms of source on both sides.');
+ const clips=[...p.clips.slice(0,i),{...c,outMs:source},{...c,id:newId(),inMs:source},...p.clips.slice(i+1)];
+ return changeClips(p,clips,assets);
+}
+export function moveClip(project:Project,clipId:string,toIndex:number,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ integer(toIndex,0,p.clips.length-1);
+ const clips=[...p.clips],[c]=clips.splice(i,1);clips.splice(toIndex,0,c);
+ return changeClips(p,clips,assets);
+}
+export function removeClip(project:Project,clipId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);clipIndex(p,clipId);
+ return changeClips(p,p.clips.filter(c=>c.id!==clipId),assets);
+}
+export function updateClip(project:Project,clipId:string,patch:{speed?:Speed;volume?:number},assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ if(!patch||Object.keys(patch).some(k=>k!=='speed'&&k!=='volume'))return fail('Unsupported clip adjustment.');
+ return changeClips(p,p.clips.map((c,n)=>n===i?{...c,...(patch.speed===undefined?{}:{speed:patch.speed}),...(patch.volume===undefined?{}:{volume:patch.volume})}:c),assets);
+}
+export function upsertCaption(project:Project,caption:Caption,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ return validateProject({...p,captions:[...p.captions.filter(c=>c.id!==caption.id),caption]},assets);
+}
+export function removeCaption(project:Project,captionId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ return validateProject({...p,captions:p.captions.filter(c=>c.id!==captionId)},assets);
+}

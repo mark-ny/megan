@@ -67,7 +67,7 @@ function Analysis({item}: {item:Uploaded}){
  <div className={styles.timing}><span>Audio energy candidates (not verified beats)</span><div className={styles.strip+' '+styles.energy} aria-hidden>{a.beatsMs.map(t=><i key={t} style={{left:Math.min(100,t/a.durationMs*100)+'%'}}/>)}</div><p>{a.hasAudio?(a.beatsMs.length?a.beatsMs.map(seconds).join(' · '):'No peaks detected'):'No source audio'}</p></div></details>;
 }
 
-export default function ReferenceEditor({accountId,keyAvailable,active}:{accountId:string|null,keyAvailable:boolean,active:boolean}){
+export default function ReferenceEditor({accountId,keyAvailable,active,onJobStatus}:{accountId:string|null,keyAvailable:boolean,active:boolean,onJobStatus?:(status:string|null)=>void}){
  const [capabilities,setCapabilities]=useState<Capabilities|null>(null),[capabilityError,setCapabilityError]=useState(''),[capabilityLoading,setCapabilityLoading]=useState(true),[capabilityRefresh,setCapabilityRefresh]=useState(0),[quality,setQuality]=useState<Quality>('standard'),[pinInfo,setPinInfo]=useState<Pin|null>(null);
  const [localAssets,setLocalAssets]=useState<LocalAsset[]>([]),[inspecting,setInspecting]=useState(false),[unknownAck,setUnknownAck]=useState(false),[filesKey,setFilesKey]=useState(0),[lost,setLost]=useState(false),[ambiguous,setAmbiguous]=useState(false);
  const [planVersion,setPlanVersion]=useState<EditVersion>(1);
@@ -79,6 +79,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  activeRef.current=active;
  const completedHandling=useRef(''),jobPlan=useRef<EditPlan|null>(null),videoRef=useRef<HTMLVideoElement>(null);
  useEffect(()=>{if(!active)videoRef.current?.pause();},[active]);
+ useEffect(()=>{onJobStatus?.(job?job.status:null);return()=>onJobStatus?.(null)},[job?.status,onJobStatus]);
  const sourceObservation=uploaded.find(u=>u.asset.role==='source')?.asset;
  const selectedWorker=pinInfo??workerForQuality(capabilities,quality),limits=selectedWorker?.limits;
  const inspected=Boolean(source&&localAssets.length===1+refs.length&&localAssets[0]?.file===source&&refs.every((f,i)=>localAssets[i+1]?.file===f));
@@ -300,6 +301,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active}:{account
  {job?.status==='completed'&&(!media||job.mode==='preview'&&!review)&&!busy&&!lost&&!ambiguous&&(job.mode==='final'||samePlan(plan,jobPlan.current))&&<button className={styles.subtle} onClick={retryReview}>Retry output / review</button>}
  {canFinal&&<button className={styles.primary} onClick={()=>void perform('Submitting final export',s=>submit(plan!,'final',s))}><Film size={16}/> Render {limits?.maxResolution??720}p final export</button>}
  {media&&job?.mode==='final'&&job.status==='completed'&&<a className={styles.primary} href={media} download="megan-reference-edit.mp4"><Download size={16}/> Download final MP4</a>}
+ {media&&job?.mode==='final'&&job.status==='completed'&&<small>Download this result and add it in Manual edit for additional local cuts, captions or speed changes without AI credits.</small>}
  </section></div>}
  </div>;
 }
