@@ -125,7 +125,7 @@ export async function runCompletion(
         };
       }
       const toolEnabled=activeTools&&!!toolCatalog?.find(m=>m.id===effective&&m.toolCalling);
-      if(activeTools&&!toolEnabled) onEvent({type:'tool',name:inventory?.installed.includes('calculator')?'calculate':inventory?.installed.includes('json-toolkit')?'format_json':inventory?.installed.includes('developer-docs')?'request_docs_read':'request_mcp_read',status:'unavailable',summary:'This model is not currently verified to support free native tool calls. Continuing ordinary chat.'});
+      if(activeTools&&!toolEnabled) onEvent({type:'tool',name:inventory?.installed.includes('calculator')?'calculate':inventory?.installed.includes('json-toolkit')?'format_json':inventory?.installed.includes('developer-docs')?'request_docs_read':inventory?.connectors?.length?'request_connector_read':'request_mcp_read',status:'unavailable',summary:'This model is not currently verified to support free native tool calls. Continuing ordinary chat.'});
       const callTransport:typeof fetch=toolEnabled?async(_url,_init)=>runNativeToolRequest(inventory!,effective,key,body,headers,signal,transport,e=>onEvent(e)):transport;
       const init: RequestInit & {signal:AbortSignal} = {
         method: 'POST', headers, body: JSON.stringify(body), signal, cache: 'no-store',

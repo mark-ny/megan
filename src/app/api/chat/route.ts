@@ -8,6 +8,7 @@ import {currentAccount} from '@/lib/accounts/auth';
 import { resolveChatAccess, assertAccountScope } from '@/lib/intelligence/access';
 import { ChatError, MAX_REQUEST_BYTES, MAX_DURATION_MS, CHAT_HEARTBEAT_MS, eventLine, readBounded, validateChat, type ChatRequest, type ChatEvent } from '@/lib/intelligence/protocol';
 import {listPlugins} from '@/lib/plugins/store';
+import {status as connectorStatus} from '@/lib/connectors/store';
 import {readExternal} from '@/lib/external-plugins/store';
 import type {ToolInventory} from '@/lib/intelligence/native-tools';
 import { runCompletion, type Completion } from '@/lib/intelligence/providers';
@@ -78,8 +79,8 @@ export async function POST(req: Request) {
     // Only verified signed-in account installs authorize local processing; external calls remain proposals.
     if(request.autoTools&&request.accountId&&request.provider==='openrouter'){
       const accountId=request.accountId;
-      const [local,external]=await Promise.allSettled([listPlugins(accountId),readExternal(accountId)]);
-      inventory={installed:local.status==='fulfilled'?local.value:[],servers:external.status==='fulfilled'?external.value.plugins.flatMap(p=>p.servers.map(s=>({pluginId:p.id,serverId:s.id}))):[]};
+      const [local,external,connected]=await Promise.allSettled([listPlugins(accountId),readExternal(accountId),connectorStatus(accountId)]);
+      inventory={installed:local.status==='fulfilled'?local.value:[],servers:external.status==='fulfilled'?external.value.plugins.flatMap(p=>p.servers.map(s=>({pluginId:p.id,serverId:s.id}))):[],connectors:connected.status==='fulfilled'?connected.value.filter(c=>c!=='google-drive-save'):[]};
     }
 
     access = resolveChatAccess({

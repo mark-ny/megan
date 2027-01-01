@@ -19,7 +19,7 @@ export function collectTools(result:unknown):RemoteTool[]{
  return [{name:raw.name,description,inputSchema:schema,readOnlyHint,fingerprint}]
  });
 }
-function argsFor(tool:RemoteTool,args:unknown){
+export function argsFor(tool:RemoteTool,args:unknown){
  if(!object(args)||!boundedTree(args)||JSON.stringify(args).length>10000)throw Error('Provide a bounded JSON object of tool arguments.');
  const schema=tool.inputSchema,props=object(schema.properties)?schema.properties:{};
  if(Array.isArray(schema.required)&&schema.required.some(k=>typeof k!=='string'||!Object.hasOwn(args,k)))throw Error('Required tool arguments are missing.');

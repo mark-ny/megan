@@ -1,6 +1,8 @@
 import {parseWebEvidence} from '../web-search/sources';
 import { REASONING_MODES,googleReasoningControl,type ReasoningMode } from './reasoning';
 import {parseRounds,parseQuestions,type ClarificationRound,type ClarificationQuestion} from './clarification';
+import {parseToolActivity,type ToolActivity} from './tool-activity';
+export type {ToolProposal,ToolActivity} from './tool-activity';
 export type Provider = 'openrouter' | 'google';
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 import {validateTaskContext,type ChatContext} from './task-context';
@@ -33,8 +35,6 @@ export interface ChatRequest {
   clarificationAnswers?:ClarificationRound[];
 }
 
-export type ToolProposal = {kind:"docs";tool:"search_openai_docs"|"fetch_openai_doc";query:string}|{kind:"mcp";pluginId:string;serverId:string;intent:string};
-export type ToolActivity = {type:"tool";name:"calculate"|"format_json"|"request_docs_read"|"request_mcp_read";status:"running"|"completed"|"failed"|"approval-required"|"unavailable";summary:string;proposal?:ToolProposal};
 export type ChatEvent =
   | ToolActivity
   | { type: 'route'; provider: Provider; modelId: string; fallback: boolean; reasoning: boolean; reasoningControl?:string; task?:TaskKind; contextLength?:number; maxOutput?:number }
@@ -230,13 +230,9 @@ export async function* readChatEvents(body: ReadableStream<Uint8Array> | null): 
         const event = JSON.parse(line) as ChatEvent;
         if (!event || !['route','delta','done','error','heartbeat','tool'].includes(event.type)) throw new Error('Invalid response event.');
         if(event.type==='tool'){
-          if(!['calculate','format_json','request_docs_read','request_mcp_read'].includes(event.name)||!['running','completed','failed','approval-required','unavailable'].includes(event.status)||typeof event.summary!=='string'||event.summary.length>200)throw Error('Invalid tool activity.');
-          const p=event.proposal;
-          if(event.status==='approval-required'){
-            if(!p||typeof p!=='object'||(p.kind==='docs'?
-              event.name!=='request_docs_read'||!['search_openai_docs','fetch_openai_doc'].includes(p.tool)||typeof p.query!=='string'||!p.query.trim()||p.query.length>500:
-              p.kind==='mcp'?event.name!=='request_mcp_read'||typeof p.pluginId!=='string'||typeof p.serverId!=='string'||typeof p.intent!=='string'||p.intent.length>400||!/^[a-z0-9-]{1,64}$/.test(p.pluginId)||!/^[a-z0-9-]{1,64}$/.test(p.serverId):true))throw Error('Invalid tool proposal.');
-          }else if(p!==undefined)throw Error('Unexpected remote proposal.');
+          const parsed=parseToolActivity(event);
+          if(!parsed||parsed.summary.length>200||parsed.proposal?.kind==='mcp'&&parsed.proposal.intent.length>400)
+            throw Error(event.status==='approval-required'?'Invalid tool proposal.':'Invalid tool activity.');
         }
         if(event.type==='done'&&event.clarification!==undefined){
           if(event.truncated)throw new Error('Invalid clarification completion.');
