@@ -6,3 +6,6 @@
 !integrations.py
 !hosting/
 !hosting/cloud-entrypoint.sh
+
+!Dockerfile.render
+!hosting/render_start.py

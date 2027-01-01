@@ -6,7 +6,7 @@ services:
     runtime: docker
     plan: free
     rootDir: worker/video-edit
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./Dockerfile.render
     healthCheckPath: /healthz
     envVars:
       - key: MEGAN_VIDEO_EDIT_PROFILE
