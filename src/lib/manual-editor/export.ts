@@ -1,5 +1,6 @@
 /** Browser-local playback/canvas export. No provider, worker, URL fetch or server path. */
 import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,type Project,type Clip} from './timeline';
+import {planTemplateFrame,clipTemplateWipe,drawTemplateVeil} from './template-style-render';
 import {inspectMedia,disposeMedia,type LocalAsset} from './media';
 import {loadOverlayImages,disposeOverlayImages,drawImageOverlays,loadTrackAudio,scheduleTrackAudio,type OverlayImages,type TrackMix} from './track-render';
 
@@ -62,13 +63,15 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
     if(video&&video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0){
       // Clip visual settings use output-relative coordinates and the same frame graph
       // for preview and export, so changing resolution does not change framing.
-      const visual=locatePlayhead(project,outputMs)?.clip.visual??DEFAULT_CLIP_VISUAL;
-      const scale=(visual.fit==='cover'?Math.max(w/video.videoWidth,h/video.videoHeight):Math.min(w/video.videoWidth,h/video.videoHeight))*visual.scale;
+      const location=locatePlayhead(project,outputMs),visual=location?.clip.visual??DEFAULT_CLIP_VISUAL;
+      const style=planTemplateFrame(location?.clip.templateStyle,outputMs-(location?.startMs??0),location?location.endMs-location.startMs:0);
+      const scale=(visual.fit==='cover'?Math.max(w/video.videoWidth,h/video.videoHeight):Math.min(w/video.videoWidth,h/video.videoHeight))*visual.scale*style.scale;
       const vw=video.videoWidth*scale,vh=video.videoHeight*scale;
       ctx.save();
       try{
-        ctx.translate(w/2+visual.x*w,h/2+visual.y*h);
-        if(visual.rotation)ctx.rotate(visual.rotation*Math.PI/180);
+        clipTemplateWipe(ctx,style);
+        ctx.translate(w/2+(visual.x+style.x)*w,h/2+(visual.y+style.y)*h);
+        if(visual.rotation+style.rotation)ctx.rotate((visual.rotation+style.rotation)*Math.PI/180);
         ctx.globalAlpha=visual.opacity;
         if(visual.brightness!==1||visual.contrast!==1||visual.saturation!==1){
           // All values originate in bounded numeric project fields, not CSS supplied by users.
@@ -77,6 +80,7 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
         }
         ctx.drawImage(video,-vw/2,-vh/2,vw,vh);
       }finally{ctx.restore();}
+      drawTemplateVeil(ctx,style);
     }
     drawImageOverlays(ctx,project,outputMs,images);
     const active=project.captions.filter(c=>c.startMs<=outputMs&&outputMs<c.endMs);

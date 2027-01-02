@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as work:
  command('ffmpeg','-v','error','-y','-f','lavfi','-i','color=c=red:s=320x180:r=24:d=1','-f','lavfi','-i','color=c=green:s=320x180:r=24:d=1','-f','lavfi','-i','color=c=blue:s=320x180:r=24:d=1','-filter_complex','[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]','-map','[v]','-c:v','libvpx','-deadline','realtime','-cpu-used','8','-threads','2','-pix_fmt','yuv420p',str(ref))
  command('ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc2=s=320x180:r=24:d=5','-c:v','libvpx','-deadline','realtime','-cpu-used','8','-threads','2','-pix_fmt','yuv420p',str(replacement))
  hashes=[hashlib.sha256(x.read_bytes()).hexdigest() for x in [ref,replacement]]
- wasm=ROOT/'public/reference-template-blood-v0.0.30.wasm';assert hashlib.sha256(wasm.read_bytes()).hexdigest()=='ac45d8d5668076857af3da27ddce7f107ff6360bfdd1ccfb9d5fc8a0685afaf5'
+ wasm=ROOT/'public/reference-template-blood-v0.0.30.wasm';assert hashlib.sha256(wasm.read_bytes()).hexdigest()=='da8f6da18cf7cae6034f7c8ba0d57090cc68f0699b18222148da19bcb39025a4'
  shutil.copyfile(wasm,folder/wasm.name)
  fixture='''
 import React,{useState} from 'react';

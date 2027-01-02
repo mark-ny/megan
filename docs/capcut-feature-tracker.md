@@ -6,8 +6,11 @@ Legend: **Verified** = implemented in production baseline; **Partial** = subset;
 ## Phase 1 production
 Independent image overlays and audio/SFX layers verified in production: up to four of each, within base video time; actual local media import, Saved asset placement at playhead, trim/timing/fades/gain, image transforms, undo and device gallery persistence, shared preview/export proof. Multiple independent video/effect tracks, gaps and full multitrack transitions are still pending. 
 
-## Phase 2.1 candidate: direct audio manipulation
-Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded to 0.25×–4× resampling, live 0–200% gain, output fades, unchanged source and backwards compatibility. Stretch changes pitch; boosted mixes can clip. This candidate needs native preview/export verification before release. No general video keyframes, speed curves, transitions or pitch-preserving stretching yet.
+## Phase 2.1 production: direct audio manipulation
+Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded to 0.25×–4× resampling, live 0–200% gain, output fades, unchanged source and backwards compatibility. Stretch changes pitch; boosted mixes can clip. Verified in production, including actual 1440/390 exports, with rate and gain preserved across save/reopen. No general video keyframes, arbitrary speed curves or pitch-preserving stretching yet.
+
+## Phase 2.2 candidate: reusable visual templates
+Real Blood WASM estimates cut, fade, flash, directional wipe and apparent motion signatures. Editable original zoom, pan, shake, single-source fades and wipes share the native preview/export graph. Auto-fill local photo/video slots; silent derived native 24fps still clips and source reuse are bounded. No arbitrary original effect-stack recovery, cross-dissolve overlap, masks, 3D reconstruction, music extraction or proprietary template clone. Existing v1 cut-only recipes remain valid.
 
 ## 1. Core timeline / edit
 | Owner's requested feature | Baseline | Implementation milestone |
@@ -16,7 +19,7 @@ Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded
 | Speed 0.1×–100× | Partial: 0.5×, 1×, 1.5×, 2× | Phase 2: wider safe ranges, benchmark browser decode/audio; extreme speed conditional |
 | Speed curves | Later | Phase 2: editable time remap/easing; exact output duration |
 | Optical flow slow motion | Later/conditional | Phase 5: actual interpolation with device/worker benchmarks |
-| Position/scale/rotation/opacity keyframes | Partial: static transform | Phase 2: bounded keyframes/easing, preview/export parity |
+| Position/scale/rotation/opacity keyframes | Partial: static transform and bounded template motion interpolation | Phase 2: bounded keyframes/easing, preview/export parity |
 | Multitrack video/audio/text/effects | Partial: V1+CC with independent image/audio within base | Phase 1 then Phase 2–3: editable independent video/effect/text tracks, gaps, z/order, locks |
 | Chroma key | Later | Phase 3: real pixel mask, color/spill control |
 | Stabilization | Later/conditional | Phase 5: motion-estimation implementation, measured quality |
@@ -56,7 +59,7 @@ Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded
 |---|---|---|
 | Trending effects | Later | Phase 3: original procedural effects, no imitation of protected templates |
 | Filters | Partial: brightness/contrast/saturation | Phase 3: original deterministic presets with adjustable strength |
-| Transitions | Later | Phase 2: validated native render overlap/wipes/dissolve and audio crossfade |
+| Transitions | Partial: Phase 2.2 original single-source fades/flash/wipes; no overlapping dissolve | Phase 2: overlap and audio crossfade later |
 | Brightness/contrast/etc | Verified subset | Phase 3: exposure, white balance, shadows/highlights |
 | Color wheels/HSL/curves/RGB | Later | Phase 3: actual per-pixel transform and performance |
 | Keyframe effects/filters | Later | Phase 3: parameter curves shared preview/export |
@@ -74,7 +77,7 @@ Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded
 ## 6. Templates/assets/aspect
 | Feature | Baseline | Milestone |
 |---|---|---|
-| Template library | Partial: local Blood reference cut extraction, JSON import/export | Phase 3–4: original reusable editable template catalogue with no copied protected soundtrack |
+| Template library | Partial: local Blood style inference, editable original effects, automatic mixed replacement, JSON import/export | Phase 3–4: original reusable catalogue, no copied protected soundtrack |
 | Aspect presets (9:16,16:9) | Verified incl 1:1 | Phase 3: more bounded ratios, custom framing |
 
 ## 7. Collaboration/cloud

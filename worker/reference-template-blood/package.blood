@@ -1,5 +1,5 @@
 Package {
     name: "reference_template"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["infer_reference_cuts"] }
+    ffi: Ffi { symbols: ["infer_reference_cuts", "infer_reference_style", "refine_reference_cuts"] }
 }

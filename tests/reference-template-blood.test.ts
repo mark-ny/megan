@@ -37,3 +37,26 @@ test('template application binds only actual verified local replacement assets a
  assert.throws(()=>applyReferenceTemplate(edited,[],bindings));assert.throws(()=>applyReferenceTemplate(edited,[asset],bindings.map(b=>({...b,inMs:2900}))));
  assert.throws(()=>validateReferenceTemplate({...edited,originalMusic:'song'}));assert.throws(()=>validateReferenceTemplate({...edited,shots:edited.shots.map(s=>({...s,url:'https://example.invalid'}))}));
 });
+
+test('compiled classifier exposes optional reusable style; legacy no-style recipes roundtrip exactly',async()=>{
+ const {inferBloodTemplate}=await import('../src/lib/reference-template/blood');
+ const source=stats([0,90,492,155,430,0,0,0]).map((f,i)=>({...f,timeMs:i*125,luma:[0,163,319,482,645,645,645,645][i],
+  dark:i===0?1000:0,bright:0,centroidX:500,spread:i===0?0:400,energy:i===0?0:33,horizontalChange:500}));
+ const {cuts,styles}=await inferBloodTemplate(await readCore(),source,1000);
+ assert.ok(cuts.every(n=>n===0));
+ assert.equal(styles[0]?.transitionIn,'fade-black');
+ const template=buildReferenceTemplate(source,cuts,{...observed,durationMs:1000,samplePeriodMs:125},undefined,styles);
+ assert.deepEqual(parseReferenceTemplate(JSON.stringify(template)),template);
+ const media:AssetMetadata={id:'clip',name:'local.webm',mime:'video/webm',width:320,height:180,durationMs:3000,size:10};
+ const bindings=[{slotId:'shot-01',assetId:'clip',inMs:100,speed:1 as const}];
+ const project=applyReferenceTemplate(template,[media],bindings);
+ assert.deepEqual(project.clips[0].templateStyle,styles[0]);
+ const shortened=validateReferenceTemplate({...template,shots:[{...template.shots[0],durationMs:200}]});
+ assert.equal(applyReferenceTemplate(shortened,[media],bindings).clips[0].templateStyle?.transitionMs,100);
+ for(const style of [{...styles[0],motion:'camera-pose'},{...styles[0],transitionMs:1001},{...styles[0],intensity:2},{...styles[0],url:'https://invalid.test'},{...styles[0],transitionMs:1.5},null]){
+  assert.throws(()=>validateReferenceTemplate({...template,shots:[{...template.shots[0],style}]}));
+ }
+ await assert.rejects(inferBloodTemplate(await readCore(),source.map((f,i)=>i===0?{...f,luma:1001}:f),1000));
+ const old=buildReferenceTemplate(frame,await inferBloodCuts(await readCore(),frame,1600),observed);
+ assert.ok(old.shots.every(s=>!Object.hasOwn(s,'style')));
+});

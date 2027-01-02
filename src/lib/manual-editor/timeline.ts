@@ -6,7 +6,12 @@ export type ClipVisual={fit:'contain'|'cover';scale:number;x:number;y:number;rot
 export type CaptionStyle={fontScale:number;position:'top'|'center'|'bottom';color:string;background:string;backgroundOpacity:number};
 export const DEFAULT_CLIP_VISUAL:Readonly<ClipVisual>=Object.freeze({fit:'contain',scale:1,x:0,y:0,rotation:0,opacity:1,brightness:1,contrast:1,saturation:1});
 export const DEFAULT_CAPTION_STYLE:Readonly<CaptionStyle>=Object.freeze({fontScale:1,position:'bottom',color:'#ffffff',background:'#080a0f',backgroundOpacity:.88});
-export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual};
+export const TEMPLATE_MOTIONS=['none','zoom-in','zoom-out','pan-left','pan-right','shake'] as const;
+export const TEMPLATE_TRANSITIONS_IN=['cut','fade-black','fade-white','flash-white','wipe-left','wipe-right'] as const;
+export const TEMPLATE_TRANSITIONS_OUT=['cut','fade-black','fade-white'] as const;
+export type TemplateStyle={motion:typeof TEMPLATE_MOTIONS[number];transitionIn:typeof TEMPLATE_TRANSITIONS_IN[number];transitionOut:typeof TEMPLATE_TRANSITIONS_OUT[number];transitionMs:number;intensity:number};
+export const DEFAULT_TEMPLATE_STYLE:Readonly<TemplateStyle>=Object.freeze({motion:'none',transitionIn:'cut',transitionOut:'cut',transitionMs:0,intensity:0});
+export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual;templateStyle?:TemplateStyle};
 export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
 export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual};
 export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
@@ -82,6 +87,10 @@ export function validateClipVisual(value:unknown):ClipVisual{
  return {fit:member(v.fit,['contain','cover']),scale:boundedNumber(v.scale,.25,3),x:boundedNumber(v.x,-1,1),y:boundedNumber(v.y,-1,1),
   rotation:boundedNumber(v.rotation,-180,180),opacity:boundedNumber(v.opacity,0,1),brightness:boundedNumber(v.brightness,0,2),contrast:boundedNumber(v.contrast,0,2),saturation:boundedNumber(v.saturation,0,2)};
 }
+export function validateTemplateStyle(value:unknown):TemplateStyle{
+ const v=record(value,Object.keys(DEFAULT_TEMPLATE_STYLE));
+ return {motion:member(v.motion,TEMPLATE_MOTIONS),transitionIn:member(v.transitionIn,TEMPLATE_TRANSITIONS_IN),transitionOut:member(v.transitionOut,TEMPLATE_TRANSITIONS_OUT),transitionMs:integer(v.transitionMs,0,1000),intensity:boundedNumber(v.intensity,0,1)};
+}
 export function validateCaptionStyle(value:unknown):CaptionStyle{
  const s=record(value,Object.keys(DEFAULT_CAPTION_STYLE));
  return {fontScale:boundedNumber(s.fontScale,.5,2),position:member(s.position,['top','center','bottom']),color:rgbHex(s.color),background:rgbHex(s.background),backgroundOpacity:boundedNumber(s.backgroundOpacity,0,1)};
@@ -126,12 +135,12 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  if(p.version!==1)return fail('Unsupported local project version.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
  const clips:Clip[]=p.clips.map(c=>{
-  const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual','templateStyle']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='video')return fail('A clip refers to a missing local video. Attach its original video first.');
   const inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
   if(outMs-inMs<MIN_CLIP_MS)return fail('Every clip needs at least 100 ms of source video.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Volume must be between zero and one.');
-  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{})};
+  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(Object.hasOwn(v,'templateStyle')?{templateStyle:validateTemplateStyle(v.templateStyle)}:{})};
  });
  if(new Set(clips.map(c=>c.id)).size!==clips.length)return fail('Duplicate clip identifiers.');
  const total=clips.reduce((sum,c)=>sum+clipDuration(c),0);
@@ -234,7 +243,10 @@ export function splitClip(project:Project,clipId:string,globalTimelineMs:number,
  const start=p.clips.slice(0,i).reduce((sum,x)=>sum+clipDuration(x),0);
  const source=Math.round(c.inMs+(globalTimelineMs-start)*c.speed);
  if(source-c.inMs<MIN_CLIP_MS||c.outMs-source<MIN_CLIP_MS)return fail('Move the playhead inside the clip, leaving 100 ms of source on both sides.');
- const clips=[...p.clips.slice(0,i),{...c,outMs:source},{...c,id:newId(),inMs:source},...p.clips.slice(i+1)];
+ // Retain only the original outer transitions, not a new effect on a split.
+ const left:Clip={...c,outMs:source,...(c.templateStyle?{templateStyle:{...c.templateStyle,transitionOut:'cut'}}:{})};
+ const right:Clip={...c,id:newId(),inMs:source,...(c.templateStyle?{templateStyle:{...c.templateStyle,transitionIn:'cut'}}:{})};
+ const clips=[...p.clips.slice(0,i),left,right,...p.clips.slice(i+1)];
  return changeClips(p,clips,assets);
 }
 export function moveClip(project:Project,clipId:string,toIndex:number,assets:readonly AssetMetadata[]):Project{
@@ -256,6 +268,15 @@ export function updateClipVisual(project:Project,clipId:string,patch:Partial<Cli
  const p=validateProject(project,assets),i=clipIndex(p,clipId);
  const visual=validateClipVisual({...DEFAULT_CLIP_VISUAL,...p.clips[i].visual,...visualPatch(patch,DEFAULT_CLIP_VISUAL)});
  return changeClips(p,p.clips.map((c,n)=>n===i?{...c,visual}:c),assets);
+}
+export function updateClipTemplateStyle(project:Project,clipId:string,patch:Partial<TemplateStyle>,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ const templateStyle=validateTemplateStyle({...DEFAULT_TEMPLATE_STYLE,...p.clips[i].templateStyle,...visualPatch(patch,DEFAULT_TEMPLATE_STYLE)});
+ return changeClips(p,p.clips.map((c,n)=>n===i?{...c,templateStyle}:c),assets);
+}
+export function clearClipTemplateStyle(project:Project,clipId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ return changeClips(p,p.clips.map((c,n)=>{if(n!==i)return c;const {templateStyle:_,...rest}=c;return rest}),assets);
 }
 export function upsertCaption(project:Project,caption:Caption,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);

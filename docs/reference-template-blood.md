@@ -14,23 +14,34 @@ audio, captions, graphics, or original footage.
    60 seconds (max 100 MiB, 4096×4096). Source files are never changed.
 2. The browser samples 48×27 downscaled visual frames at intervals of about
    125 ms, up to 480 frames, holding only a few pixel buffers at a time.
-   A bounded visual difference statistic combines RGB spatial differences and
-   a 64-bin color histogram. Blood receives numeric statistics through a
+   A bounded visual-difference statistic combines RGB spatial differences and
+   a 64-bin color histogram; additional measured luminance, near-black/white
+   fractions, edge-weighted centroid and spread, edge energy and left–right
+   change balance provide visual signature inputs. Blood receives numeric statistics through a
    fixed-size WebAssembly scratch-buffer interface.
 3. Blood estimates abrupt cut boundaries with an adaptive visual baseline,
    short-flash rejection and temporal suppression, retaining at most 23
    candidates for a 24-shot edit. It has no host imports. The browser returns a
    strict, versioned, reusable template containing observed reference duration,
    size and sampling interval, plus approximate reference intervals, cut
-   strength, visual-change estimates and editable shot durations. This is not
-   exact optical flow, beat recognition, OCR, original keyframes, blend modes,
-   3D reconstruction, or dissolve/speed-ramp recovery.
+   strength, visual-change estimates and editable shot durations. The same
+   compiled Blood core refines false cuts around monotonic endpoint fades,
+   detects directional two-stage sweeps near a cut, and classifies limited
+   entry/exit fades, a short near-entry white flash, apparent zoom/pan/shake
+   from spatial moments. Unsupported or weak signals leave a plain cut. Only
+   one inferred white flash is allowed per portable template; a mid-shot flash
+   is not moved to the entry. Approximate, bounded style parameters are editable.
+   These are observable screen-space signatures, not camera pose, exact effect
+   identification or original parameters; footage subject movement may produce
+   similar measurements. A flattened video cannot reveal arbitrary underlying
+   effects, exact optical flow, beat recognition, OCR, original keyframes,
+   blend modes, 3D reconstruction, or dissolve/speed-ramp recovery.
 4. The user may modify target shot lengths and aspect, download or reimport the
    recipe JSON and bind each placeholder to their own media already imported in
-   the editor. The user may select a replacement's start time and constant
+   the editor. The user can replace each slot with locally imported video or an editor-created silent still clip, using the same validated video timeline. The user may select a replacement's start time and constant
    speed manually. Every slot must resolve to an existing local asset with
    sufficient duration. The reference itself is not automatically imported.
-   Applying uses the validated existing editable timeline, with replacement
+   Each style is optional; legacy no-style JSON stays exactly compatible. Applying uses the validated existing editable timeline with bounded generated effects (duration capped to half each shot), with replacement
    audio muted by default, all original files unchanged, and no text/logo/audio
    assets reconstructed. The user explicitly approves replacing the timeline;
    saved device projects stay unchanged.
@@ -58,7 +69,7 @@ algorithm silently replaces Blood.
 - Blood source: `worker/reference-template-blood/{package.blood,lib.blood}`.
   Runtime license and third-party notices are adjacent to the source.
 - Artifact: `public/reference-template-blood-v0.0.30.wasm`, SHA256
-  `ac45d8d5668076857af3da27ddce7f107ff6360bfdd1ccfb9d5fc8a0685afaf5`.
+  `da8f6da18cf7cae6034f7c8ba0d57090cc68f0699b18222148da19bcb39025a4`.
 
 Rebuild reproducibly with the pinned Blood compiler and LLVM toolchain already
 available, no automatic installer:
@@ -70,16 +81,17 @@ BLOOD_BIN=/path/to/blood BLOOD_CC=/path/to/clang BLOOD_WASM_LD=/path/to/wasm-ld 
 
 The compiler's store cache is local. The produced artifact is freestanding
 wasm32-unknown-unknown and exposes only its memory, allocator/free, constructors
-and cut classifier, has zero host imports, and requires no native execution on
+and cut/style classifiers, has zero host imports, and requires no native execution on
 the user's Lubuntu PC. The build runs `blood check`, `blood test --engine vm`
 and `blood lint` first. Verify the output hash and run the test suite as part of
-any source update. Byte-for-byte equality can depend on the compiler/linker.
+any source update. The original cut-only artifact hash was ac45d8d5668076857af3da27ddce7f107ff6360bfdd1ccfb9d5fc8a0685afaf5 (retained in prior revision); the new classifier is a reproducible new artifact, validated by the test hash. Byte-for-byte equality can depend on the compiler/linker.
 
 Run focused validation:
 
 ```sh
 node --import tsx --test tests/reference-template-blood.test.ts
 python tests/reference-template-blood-browser.py
+python tests/reference-template-effects-browser.py
 ```
 
 The browser fixture exercises actual WebAssembly and real synthetic video

@@ -117,3 +117,273 @@ test "nonmonotonic and oversize input fails closed" {
     let bad: Vec<u32> = [0,0,1000,500,1200,1000]
     assert infer_cuts(bad, 1000, mut out) == 0
 }
+
+// 10 numeric features per frame: timestamp, change, return-change, mean luma,
+// dark fraction, bright fraction, edge centroid x, edge spread, edge energy,
+// horizontal change balance (0=left, 1000=right; 500=balanced).
+// Five outputs for one bounded shot: motion, transition in/out, duration,
+// intensity. Codes describe reproducible visual approximations, not recovered
+// effects or camera pose. Only measured observations are admitted.
+fn absdiff(a: u32, b: u32) -> u32 {
+    if a > b { a - b } else { b - a }
+}
+
+pub fn infer_style(features: [u32], start: u32, end: u32, shot_ms: u32, mut result: [u32]) -> u32 {
+    let n = features.len() / 10
+    if features.len() % 10 != 0 || n < 2 || n > 480 || start >= end || end > n || shot_ms < 100 || shot_ms > 60000 || result.len() != 5 {
+        return 0
+    }
+    for i in 0..n {
+        let p = i * 10
+        if features[p] >= 60000 || (i > 0 && features[p] <= features[p - 10]) {
+            return 0
+        }
+        for j in 1..10 {
+            if features[p + j] > 1000 {
+                return 0
+            }
+        }
+    }
+    for i in 0..5 {
+        result[i] = 0
+    }
+    let first = start * 10
+    let last = (end - 1) * 10
+    let max_ms = std.num.min(1000, shot_ms / 2)
+    // A fade begins or ends at near-uniform white or black and shows a
+    // gradual luminance excursion, not merely a hard bright or dark shot.
+    if end - start >= 3 && max_ms >= 100 {
+        let cap = std.num.min(max_ms, 625)
+        let in_dark = features[first + 4] >= 850
+        let in_white = features[first + 5] >= 850
+        let out_dark = features[last + 4] >= 850
+        let out_white = features[last + 5] >= 850
+        let in_kind: u32 = if in_dark { 1 } else if in_white { 2 } else { 0 }
+        let out_kind: u32 = if out_dark { 1 } else if out_white { 2 } else { 0 }
+        if in_kind != 0 {
+            let prev = first + 10
+            for i in (start + 2)..end {
+                let p = i * 10
+                let ms = features[p] - features[first]
+                if ms > cap {
+                    break
+                }
+                let a = features[first + 3]
+                let b = features[prev + 3]
+                let c = features[p + 3]
+                let rising = in_kind == 1 && b > a + 18 && c > b + 18
+                let falling = in_kind == 2 && a > b + 18 && b > c + 18
+                if (rising || falling) && absdiff(a,c) >= 130 && features[p + 4] < 800 && features[p + 5] < 800 {
+                    result[1] = in_kind
+                    result[3] = std.num.max(result[3], ms)
+                    result[4] = 850
+                    break
+                }
+            }
+        }
+        if out_kind != 0 {
+            let prev = last - 10
+            for i in start..(end - 2) {
+                let p = i * 10
+                let ms = features[last] - features[p]
+                if ms > cap {
+                    continue
+                }
+                let a = features[p + 3]
+                let b = features[prev + 3]
+                let c = features[last + 3]
+                let falling = out_kind == 1 && a > b + 18 && b > c + 18
+                let rising = out_kind == 2 && b > a + 18 && c > b + 18
+                if (rising || falling) && absdiff(a,c) >= 130 && features[p + 4] < 800 && features[p + 5] < 800 {
+                    result[2] = out_kind
+                    result[3] = std.num.max(result[3], ms)
+                    result[4] = 850
+                    break
+                }
+            }
+        }
+        // A brief white insert that returns towards its previous state,
+        // close to the beginning of the shot, is approximated as a flash.
+        // Mid-shot flashes are not relocated into an entry transition.
+        if result[1] == 0 {
+            for i in (start + 1)..(end - 1) {
+                let p = i * 10
+                if features[p] - features[first] > 300 {
+                    break
+                }
+                if features[p + 5] >= 850 && features[p - 5] < 500 && features[p + 15] < 500 && features[p + 2] <= 100 && features[p + 1] >= 260 && features[p + 11] >= 260 {
+                    result[1] = 3
+                    result[3] = std.num.min(max_ms, features[p + 10] - features[p - 10])
+                    result[4] = 900
+                    break
+                }
+            }
+        }
+        // Directional wipe: sequential substantial changes on opposite sides
+        // at a shot boundary, with little global brightness excursion.
+        if result[1] == 0 && start > 0 && end - start >= 2 {
+            let p = first
+            for i in (start + 1)..end {
+                let q = i * 10
+                if features[q] - features[p] > 375 {
+                    break
+                }
+                if features[p + 1] >= 160 && features[q + 1] >= 160 {
+                    if features[p + 9] <= 260 && features[q + 9] >= 740 {
+                        result[1] = 5
+                    } else if features[p + 9] >= 740 && features[q + 9] <= 260 {
+                        result[1] = 4
+                    }
+                    if result[1] != 0 {
+                        result[3] = std.num.min(max_ms, features[q] - features[p - 10])
+                        result[4] = 650
+                        break
+                    }
+                }
+            }
+        }
+    }
+    // Only infer apparent smooth pan/zoom or shake from at least five
+    // textured, moderately changing frames. Spatial moments cannot
+    // distinguish camera movement from similarly moving foreground content.
+    if end - start >= 5 {
+        let good: u32 = 0
+        let x_up: u32 = 0
+        let x_down: u32 = 0
+        let scale_up: u32 = 0
+        let scale_down: u32 = 0
+        let reversals: u32 = 0
+        let prev_dir: u32 = 0
+        for i in (start + 1)..end {
+            let p = i * 10
+            let q = p - 10
+            if features[p + 8] < 7 || features[q + 8] < 7 || features[p + 1] > 280 || absdiff(features[p+3],features[q+3]) > 70 || features[p+4] > 850 || features[p+5] > 850 {
+                continue
+            }
+            good += 1
+            let a = features[q + 6]
+            let b = features[p + 6]
+            let c = features[q + 7]
+            let d = features[p + 7]
+            let dir: u32 = if b > a + 5 { 1 } else if a > b + 5 { 2 } else { 0 }
+            if dir == 1 { x_up += 1 }
+            if dir == 2 { x_down += 1 }
+            if dir != 0 {
+                if prev_dir != 0 && prev_dir != dir && absdiff(a,b) >= 20 { reversals += 1 }
+                prev_dir = dir
+            }
+            if d > c + 2 { scale_up += 1 }
+            if c > d + 2 { scale_down += 1 }
+        }
+        let x_span = absdiff(features[first+6],features[last+6])
+        let size_span = absdiff(features[first+7],features[last+7])
+        if good >= 4 && good * 4 >= (end - start - 1) * 3 {
+            if size_span >= 55 && x_span < 70 && scale_up * 4 >= good * 3 {
+                result[0] = 1
+                result[4] = std.num.max(result[4], std.num.min(950, size_span * 5))
+            } else if size_span >= 55 && x_span < 70 && scale_down * 4 >= good * 3 {
+                result[0] = 2
+                result[4] = std.num.max(result[4], std.num.min(950, size_span * 5))
+            } else if x_span >= 90 && size_span < 70 && x_up * 4 >= good * 3 {
+                result[0] = 4
+                result[4] = std.num.max(result[4], std.num.min(950, x_span * 3))
+            } else if x_span >= 90 && size_span < 70 && x_down * 4 >= good * 3 {
+                result[0] = 3
+                result[4] = std.num.max(result[4], std.num.min(950, x_span * 3))
+            } else if reversals >= 3 && x_span < 70 && size_span < 70 {
+                result[0] = 5
+                result[4] = std.num.max(result[4], 500)
+            }
+        }
+    }
+    1
+}
+
+@export("infer_reference_style")
+pub fn infer_reference_style(features: [u32], start: u32, end: u32, shot_ms: u32, mut result: [u32]) -> u32 {
+    infer_style(features, start, end, shot_ms, mut result)
+}
+
+// Refine cut boundaries only when an observed endpoint fade or directional
+// sweep accounts for multiple otherwise abrupt histogram changes.
+@export("refine_reference_cuts")
+pub fn refine_reference_cuts(features: [u32], duration: u32, mut cuts: [u32]) -> u32 {
+    let n = features.len() / 10
+    if features.len() % 10 != 0 || n < 2 || n > 480 || cuts.len() != n || duration < 250 || duration > 60000 {
+        return 0
+    }
+    for i in 0..n {
+        let p = i * 10
+        if features[p] >= duration || (i > 0 && features[p] <= features[p-10]) || cuts[i] > 1000 {
+            return 0
+        }
+        for j in 1..10 {
+            if features[p+j] > 1000 {
+                return 0
+            }
+        }
+    }
+    let last = n - 1
+    // A monotonic endpoint fade must cover at least two sampled steps.
+    let initial_dark = features[4] >= 850
+    let initial_white = features[5] >= 850
+    let run: u64 = 0
+    if initial_dark || initial_white {
+        for i in 1..n {
+            let p = i * 10
+            let a = features[p-7]
+            let b = features[p+3]
+            if features[p] > 625 || absdiff(a,b) > 400 || (initial_dark && b <= a + 18) || (initial_white && a <= b + 18) {
+                break
+            }
+            run = i
+        }
+        if run >= 2 && absdiff(features[3],features[run*10+3]) >= 130 {
+            for i in 1..(run+1) { cuts[i] = 0 }
+        }
+    }
+    let final_dark = features[last*10+4] >= 850
+    let final_white = features[last*10+5] >= 850
+    let tail: u64 = last
+    if final_dark || final_white {
+        for i in 1..n {
+            let q = last-i
+            let p = q*10
+            let a = features[p+3]
+            let b = features[p+13]
+            if features[last*10]-features[p] > 625 || absdiff(a,b) > 400 || (final_dark && a <= b+18) || (final_white && b <= a+18) {
+                break
+            }
+            tail = q
+        }
+        if last-tail >= 2 && absdiff(features[tail*10+3],features[last*10+3]) >= 130 {
+            for i in (tail+1)..n { cuts[i]=0 }
+        }
+    }
+    // A two-stage sweep is not two independent cuts. Retain the earliest
+    // detected cut, but don't create a speculative cut without old evidence.
+    for i in 1..n {
+        let p = i*10
+        if cuts[i] == 0 || features[p+1] < 160 { continue }
+        for j in (i+1)..n {
+            let q=j*10
+            if features[q]-features[p] > 375 { break }
+            if features[q+1] >= 160 && ((features[p+9] <= 260 && features[q+9] >= 740)||(features[p+9] >= 740 && features[q+9] <= 260)) {
+                cuts[j]=0
+                break
+            }
+        }
+    }
+    1
+}
+
+test "endpoint fade is refined and returns a bounded approximation" {
+    let input: Vec<u32> = [0,0,1000,0,1000,0,500,0,0,500,125,90,582,163,0,0,449,408,10,539,250,492,626,319,0,0,484,405,17,536,375,155,586,482,0,0,467,406,25,534,500,430,430,645,0,0,477,406,33,539,625,0,0,645,0,0,479,407,33,500,750,0,0,645,0,0,479,407,33,500,875,0,1000,645,0,0,479,407,33,500]
+    let cuts: Vec<u32> = [0,0,650,0,600,0,0,0]
+    let result: Vec<u32> = Vec.filled(5,0)
+    assert refine_reference_cuts(input, 1000, mut cuts) == 1
+    assert cuts[2] == 0 && cuts[4] == 0
+    assert infer_style(input, 0, 8, 1000, mut result) == 1
+    assert result[1] == 1 && result[3] == 250
+    assert infer_style(input, 8, 8, 1000, mut result) == 0
+}
