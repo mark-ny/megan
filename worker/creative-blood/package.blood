@@ -1,0 +1,5 @@
+Package {
+    name: "creative_math"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["creative_ease"] }
+}

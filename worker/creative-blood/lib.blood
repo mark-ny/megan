@@ -1,0 +1,61 @@
+namespace creative_math
+
+// Fixed-point progress and result: 0..1_000_000. IDs 0..3 denote
+// linear, cubic-in, cubic-out, symmetric cubic-in-out. Invalid input
+// returns 1_000_001; no state, assets, host calls or hidden fallback.
+// Every cubic numerator (including the in-out multiplier) fits u64.
+fn cube_scaled(p: u64, factor: u64) -> u32 {
+    ((factor * p * p * p + 500000000000) / 1000000000000).to_u32()
+}
+
+@export("creative_ease")
+pub fn creative_ease(progress: u32, kind: u32) -> u32 {
+    if progress > 1000000 || kind > 3 {
+        return 1000001
+    }
+    let p = progress.to_u64()
+    let q = 1000000 - p
+    if kind == 0 {
+        return progress
+    }
+    if kind == 1 {
+        return cube_scaled(p, 1)
+    }
+    if kind == 2 {
+        return 1000000 - cube_scaled(q, 1)
+    }
+    if p < 500000 {
+        return cube_scaled(p, 4)
+    }
+    1000000 - cube_scaled(q, 4)
+}
+
+test "endpoints, midpoints and quarters are exact" {
+    for kind in 0..4 {
+        assert creative_ease(0,kind.to_u32()) == 0
+        assert creative_ease(1000000,kind.to_u32()) == 1000000
+    }
+    assert creative_ease(500000,0) == 500000
+    assert creative_ease(500000,1) == 125000
+    assert creative_ease(500000,2) == 875000
+    assert creative_ease(500000,3) == 500000
+    assert creative_ease(250000,3) == 62500
+    assert creative_ease(750000,3) == 937500
+}
+
+test "ease functions are monotonic and bounded" {
+    for kind in 0..4 {
+        let previous: u32 = 0
+        for index in 1..101 {
+            let current = creative_ease((index * 10000).to_u32(),kind.to_u32())
+            assert current >= previous && current <= 1000000
+            previous = current
+        }
+    }
+}
+
+test "invalid progress or mode fails closed" {
+    assert creative_ease(1000001,0) == 1000001
+    assert creative_ease(1000000,4) == 1000001
+    assert creative_ease(4294967295,4294967295) == 1000001
+}

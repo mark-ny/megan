@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ImageIcon,Music2,Trash2} from 'lucide-react';
 import {DEFAULT_CLIP_VISUAL,DEFAULT_IMAGE_CROP,MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE,validateImageCrop,audioTrackDuration,audioTrackRate,stretchAudioTrackEdge,MAX_AUDIO_TRACK_VOLUME,type Project,type AudioTrack,type ImageOverlay,type ImageCrop,type ClipVisual,type AssetMetadata} from '@/lib/manual-editor/timeline';
 import styles from './manual-editor.module.css';
+import CreativeLookPresets from './CreativeLookPresets';
 import type {AudioEditMode} from './ManualTrackRows';
 
 export type TrackSelection={kind:'image'|'audio';id:string};
@@ -51,6 +52,7 @@ export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onV
    <small className={styles.micro}>Keep at least 5% of the image in each direction.</small>
   </details>
   {visualControls.map(([k,label,min,max,step])=><label key={k}>{label} · {visual[k]}<input aria-label={'Overlay '+label.toLowerCase()} type="range" min={min} max={max} step={step} value={visual[k]} disabled={disabled||!colorSupported&&['brightness','contrast','saturation'].includes(k)} onChange={e=>onVisual({[k]:Number(e.target.value)})}/></label>)}
+  <CreativeLookPresets key={overlay.id} disabled={disabled} colorSupported={colorSupported} onApply={onVisual} onError={onError}/>
   {!colorSupported&&<small>Color controls need Canvas filter support in this browser.</small>}
   <button disabled={disabled} onClick={()=>onVisual({...DEFAULT_CLIP_VISUAL})}>Reset overlay transform</button>
   <small className={styles.micro}>Output {sec(overlay.startMs)}–{sec(overlay.endMs)}s · independent of the video cuts</small>
