@@ -1,6 +1,7 @@
 /** Browser-local playback/canvas export. No provider, worker, URL fetch or server path. */
 import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,type Project,type Clip} from './timeline';
 import {inspectMedia,disposeMedia,type LocalAsset} from './media';
+import {loadOverlayImages,disposeOverlayImages,drawImageOverlays,loadTrackAudio,scheduleTrackAudio,type OverlayImages,type TrackMix} from './track-render';
 
 export type ManualExportExtension='mp4'|'webm';
 export type ManualExportSupport={supported:true;mime:string;extension:ManualExportExtension;experimental720:boolean}|{supported:false;mime:null;extension:null;reason:string;experimental720:false};
@@ -50,7 +51,7 @@ function linesFor(ctx:CanvasRenderingContext2D,value:string,maxWidth:number){
   return lines;
 }
 /** Exact shared preview/export framing; captions are inert canvas text. Never fetch assets. */
-export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElement|null,project:Project,outputMs:number){
+export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElement|null,project:Project,outputMs:number,images?:OverlayImages){
   const {width:w,height:h}=ctx.canvas;
   ctx.save();
   try{
@@ -77,6 +78,7 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
         ctx.drawImage(video,-vw/2,-vh/2,vw,vh);
       }finally{ctx.restore();}
     }
+    drawImageOverlays(ctx,project,outputMs,images);
     const active=project.captions.filter(c=>c.startMs<=outputMs&&outputMs<c.endMs);
     if(!active.length)return;
     const text=active.map(c=>c.text).join(' '),style=active[0].style??DEFAULT_CAPTION_STYLE;
@@ -160,7 +162,7 @@ async function prepare(video:HTMLVideoElement,url:string,clip:Clip,signal:AbortS
   await ready(video,signal);
   if(Math.abs(video.currentTime-start)>.08)throw Error('Browser could not seek to the selected trim.');
 }
-function renderClip(video:HTMLVideoElement,ctx:CanvasRenderingContext2D,project:Project,clip:Clip,offset:number,total:number,outputClock:number,signal:AbortSignal,progress:(fraction:number)=>void,track:CanvasCaptureMediaStreamTrack,manualFrames:boolean){
+function renderClip(video:HTMLVideoElement,ctx:CanvasRenderingContext2D,project:Project,clip:Clip,offset:number,total:number,outputClock:number,signal:AbortSignal,progress:(fraction:number)=>void,track:CanvasCaptureMediaStreamTrack,manualFrames:boolean,images?:OverlayImages){
   const end=clip.outMs/1000, span=clipDuration(clip);
   return new Promise<void>((resolve,reject)=>{
     let timer:ReturnType<typeof setTimeout>,done=false;
@@ -188,7 +190,7 @@ function renderClip(video:HTMLVideoElement,ctx:CanvasRenderingContext2D,project:
           nextDraw=Math.max(nextDraw+1000/FPS,now+1000/FPS/2);
           const elapsed=Math.max(0,Math.min(span,timelineElapsed-offset));
           if(Math.abs((current*1000-clip.inMs)/clip.speed-elapsed)>120){finish(Error('Local playback fell behind the edit timeline ('+Math.round((current*1000-clip.inMs)/clip.speed-elapsed)+' ms). Close other tabs and try again.'));return;}
-          drawManualFrame(ctx,video,project,offset+elapsed);if(manualFrames)track.requestFrame();progress((offset+elapsed)/total);
+          drawManualFrame(ctx,video,project,offset+elapsed,images);if(manualFrames)track.requestFrame();progress((offset+elapsed)/total);
         }
       }catch(e){finish(e);return;}
       timer=setTimeout(next,Math.max(4,Math.min(12,(end-video.currentTime)*1000/clip.speed)));
@@ -297,6 +299,7 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
   let audio:AudioContext|undefined,destination:MediaStreamAudioDestinationNode|undefined;
   let captured:MediaStream|undefined,recorder:MediaRecorder|undefined;
+  let images:Map<string,ImageBitmap>|undefined,audioBuffers:Map<string,AudioBuffer>|undefined,independentMix:TrackMix|undefined;
   let chunks:Blob[]=[],bytes=0;
   let lastProgressAt=-Infinity,lastProgress=0;
   const progress=(fraction:number)=>{
@@ -318,6 +321,10 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
     }
     await awaitBounded(resumed,signal,4000,'Browser audio initialization');
     if(audio.state!=='running')throw Error('Browser audio export requires an active foreground user gesture.');
+    // Decode supplemental local media once, before recording starts. No
+    // image decode or PCM allocation competes against the real-time clock.
+    if(project.overlays?.length)images=await loadOverlayImages(project,assets,signal);
+    if(project.audioTracks?.length)audioBuffers=await loadTrackAudio(project,assets,audio,signal);
     for(const id of usedIds)urls.set(id,URL.createObjectURL(assets.get(id)!.blob));
     const ctx=canvas.getContext('2d',{alpha:false});
     if(!ctx)throw Error('Browser canvas export is unavailable.');
@@ -332,7 +339,7 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
       await awaitBounded(player.play(),signal,2600,'Local decoder warm-up');
       player.pause();await prepare(player,urls.get(clip.assetId)!,clip,signal);
     }));
-    drawManualFrame(ctx,players[0],project,0);
+    drawManualFrame(ctx,players[0],project,0,images);
     captured=canvas.captureStream(0);
     let manualFrames=typeof (captured.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack|undefined)?.requestFrame==='function';
     if(!manualFrames){for(const t of captured.getTracks())t.stop();captured=canvas.captureStream(FPS);}
@@ -377,13 +384,17 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
       if(i===0)outputClock=performance.now();
       gain.gain.setValueAtTime(clip.volume,audio.currentTime);
       const firstFrame=()=>{
-        drawManualFrame(ctx,video,project,offset);
+        drawManualFrame(ctx,video,project,offset,images);
         if(manualFrames)(captured!.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack).requestFrame();
       };
-      const begin=i?Promise.resolve():waitEvent(recorder,'start',signal,4000,()=>{recorder!.start(250);firstFrame();});
+      const begin=i?Promise.resolve():waitEvent(recorder,'start',signal,4000,()=>{
+        recorder!.start(250);
+        if(audioBuffers)independentMix=scheduleTrackAudio(audio!,destination!,project.audioTracks??[],audioBuffers,0,total,audio!.currentTime);
+        firstFrame();
+      });
       if(i)firstFrame();
       const playback=awaitBounded(video.play(),signal,2600,'Local video playback');
-      const rendering=renderClip(video,ctx,project,clip,offset,total,outputClock,signal,progress,captured!.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack,manualFrames);
+      const rendering=renderClip(video,ctx,project,clip,offset,total,outputClock,signal,progress,captured!.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack,manualFrames,images);
       await Promise.all([begin,playback,rendering]);
       video.pause();gain.gain.setValueAtTime(0,audio.currentTime);
       offset+=clipDuration(clip);
@@ -397,6 +408,8 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
     await verifyContainer(blob,extension);check(signal);
     // Release source decoders, capture encoder tracks and source audio before
     // replay verification. The encoded bytes are independent of these objects.
+    independentMix?.dispose();independentMix=undefined;audioBuffers?.clear();
+    if(images){disposeOverlayImages(images);images=undefined}
     for(const player of players)releaseVideo(player);
     for(const track of [...captured.getTracks(),...destination.stream.getTracks()])track.stop();
     await awaitBounded(audio.close(),signal,3000,'Browser audio cleanup');
@@ -424,6 +437,7 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
       if(recorder.state!=='inactive'){try{recorder.stop();}catch{/* already stopped */}}
     }
     chunks=[];
+    independentMix?.dispose();audioBuffers?.clear();if(images)disposeOverlayImages(images);
     for(const video of players)releaseVideo(video);
     for(const gain of gains){try{if(audio)gain.gain.setValueAtTime(0,audio.currentTime);gain.disconnect();}catch{/* already released */}}
     for(const track of [...(captured?.getTracks()??[]),...(destination?.stream.getTracks()??[])])track.stop();

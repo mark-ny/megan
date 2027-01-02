@@ -7,12 +7,32 @@ export const DEFAULT_CLIP_VISUAL:Readonly<ClipVisual>=Object.freeze({fit:'contai
 export const DEFAULT_CAPTION_STYLE:Readonly<CaptionStyle>=Object.freeze({fontScale:1,position:'bottom',color:'#ffffff',background:'#080a0f',backgroundOpacity:.88});
 export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual};
 export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
-export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[]};
+export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual};
+export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number};
+export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
   MAX_CLIPS=24,MAX_DURATION_MS=60000,MAX_CAPTIONS=20,MIN_CLIP_MS=100;
 export const MAX_SOURCE_DURATION_MS=60*60*1000,MAX_SOURCE_DIMENSION=4096;
+// Preserve the legacy video-only import allowlist; supplemental media has its
+// own native decoder path. MIME is not trusted as a substitute for decoding.
 export const MEDIA_MIMES=['video/mp4','video/webm','video/quicktime'] as const;
+export const IMAGE_MIMES=['image/jpeg','image/png','image/webp'] as const;
+export const AUDIO_MIMES=['audio/mpeg','audio/ogg','audio/wav'] as const;
+export const TRACK_MIMES=[...IMAGE_MIMES,...AUDIO_MIMES] as const;
+export const ALL_MEDIA_MIMES=[...MEDIA_MIMES,...TRACK_MIMES] as const;
+export const MAX_TRACK_ASSET_BYTES=25*1024*1024,MAX_AUDIO_SOURCE_DURATION_MS=120000,
+ MAX_IMAGE_OVERLAYS=4,MAX_AUDIO_TRACKS=4,MAX_USED_AUDIO_SOURCE_MS=180000,MAX_USED_IMAGE_PIXELS=16000000;
+export function assetKind(meta:Pick<AssetMetadata,'mime'>):'video'|'image'|'audio'{
+ if((MEDIA_MIMES as readonly string[]).includes(meta.mime))return 'video';
+ if((IMAGE_MIMES as readonly string[]).includes(meta.mime))return 'image';
+ if((AUDIO_MIMES as readonly string[]).includes(meta.mime))return 'audio';
+ return fail('Unsupported local media type.');
+}
+export function audioTrackDuration(track:AudioTrack):number{return track.outMs-track.inMs}
+export function assetIsUsed(project:Project,assetId:string):boolean{
+ return project.clips.some(c=>c.assetId===assetId)||!!project.overlays?.some(o=>o.assetId===assetId)||!!project.audioTracks?.some(t=>t.assetId===assetId);
+}
 export const ASPECTS=['9:16','16:9','1:1'] as const;
 export const SPEEDS=[0.5,1,1.5,2] as const;
 type Located={clip:Clip;index:number;startMs:number;endMs:number;sourceMs:number};
@@ -69,12 +89,16 @@ function visualPatch<T extends object>(value:unknown,defaults:T):Partial<T>{
 }
 export function validateAssetMetadata(value:unknown):AssetMetadata{
  const a=record(value,['id','name','durationMs','width','height','mime','size']);
- return {id:id(a.id),name:sanitizeName(a.name,'Imported video'),durationMs:integer(a.durationMs,MIN_CLIP_MS,MAX_SOURCE_DURATION_MS),
-  width:integer(a.width,1,MAX_SOURCE_DIMENSION),height:integer(a.height,1,MAX_SOURCE_DIMENSION),
-  mime:member(a.mime,MEDIA_MIMES),size:integer(a.size,1,MAX_ASSET_BYTES)};
+ const mime=member(a.mime,ALL_MEDIA_MIMES),kind=assetKind({mime});
+ const width=integer(a.width,1,MAX_SOURCE_DIMENSION),height=integer(a.height,1,MAX_SOURCE_DIMENSION);
+ const durationMs=integer(a.durationMs,MIN_CLIP_MS,kind==='audio'?MAX_AUDIO_SOURCE_DURATION_MS:kind==='image'?MAX_DURATION_MS:MAX_SOURCE_DURATION_MS);
+ if(kind==='audio'&&(width!==1||height!==1))return fail('Audio sources must use dimension-free metadata.');
+ if(kind==='image'&&(durationMs!==MAX_DURATION_MS||width*height>MAX_USED_IMAGE_PIXELS))return fail('Image sources must use bounded native dimensions and virtual duration.');
+ return {id:id(a.id),name:sanitizeName(a.name,kind==='video'?'Imported video':kind==='image'?'Imported image':'Imported audio'),durationMs,
+  width,height,mime,size:integer(a.size,1,kind==='video'?MAX_ASSET_BYTES:MAX_TRACK_ASSET_BYTES)};
 }
 export function validateAssets(value:unknown):AssetMetadata[]{
- if(!Array.isArray(value)||value.length>MAX_ASSETS)return fail('A project supports up to eight local video files.');
+ if(!Array.isArray(value)||value.length>MAX_ASSETS)return fail('A project supports up to eight local media files.');
  const assets=value.map(validateAssetMetadata);
  if(new Set(assets.map(a=>a.id)).size!==assets.length)return fail('Duplicate local media identifiers.');
  if(assets.reduce((sum,a)=>sum+a.size,0)>MAX_TOTAL_BYTES)return fail('Local media exceeds the 200 MiB project budget.');
@@ -94,12 +118,12 @@ function captionText(value:unknown):string{
 }
 export function validateProject(value:unknown,assetInput:readonly AssetMetadata[]):Project{
  const assets=validateAssets(assetInput),byId=new Map(assets.map(a=>[a.id,a]));
- const p=record(value,['version','name','aspect','clips','captions']);
+ const p=record(value,['version','name','aspect','clips','captions'],['overlays','audioTracks']);
  if(p.version!==1)return fail('Unsupported local project version.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
  const clips:Clip[]=p.clips.map(c=>{
   const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
-  if(!asset)return fail('A clip refers to a missing local video. Attach its original media first.');
+  if(!asset||assetKind(asset)!=='video')return fail('A clip refers to a missing local video. Attach its original video first.');
   const inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
   if(outMs-inMs<MIN_CLIP_MS)return fail('Every clip needs at least 100 ms of source video.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Volume must be between zero and one.');
@@ -117,7 +141,46 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  }).sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
  if(new Set(captions.map(c=>c.id)).size!==captions.length)return fail('Duplicate caption identifiers.');
  for(let i=1;i<captions.length;i++)if(captions[i].startMs<captions[i-1].endMs)return fail('Captions cannot overlap in the single caption lane.');
- return {version:1,name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions};
+ const overlays:ImageOverlay[]|undefined=Object.hasOwn(p,'overlays')?validateOverlays(p.overlays,byId,maxCaption):undefined;
+ const audioTracks:AudioTrack[]|undefined=Object.hasOwn(p,'audioTracks')?validateAudioTracks(p.audioTracks,byId,maxCaption):undefined;
+ return {version:1,name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions,
+  ...(overlays===undefined?{}:{overlays}),...(audioTracks===undefined?{}:{audioTracks})};
+}
+/** Array order is the image compositing order. Independent elements may
+ * overlap each other, but they must fit on the base video sequence. */
+function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:number):ImageOverlay[]{
+ if(!Array.isArray(value)||value.length>MAX_IMAGE_OVERLAYS)return fail('A project supports up to four image overlays.');
+ const used=new Set<string>();let pixels=0;
+ const overlays=value.map(o=>{
+  const v=record(o,['id','assetId','startMs','endMs'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
+  if(!asset||assetKind(asset)!=='image')return fail('An overlay requires an attached local image.');
+  if(!used.has(assetId)){used.add(assetId);pixels+=asset.width*asset.height;}
+  const startMs=integer(v.startMs,0,limit),endMs=integer(v.endMs,0,limit);
+  if(endMs-startMs<MIN_CLIP_MS)return fail('Image overlays need at least 100 ms of output time.');
+  return {id:id(v.id),assetId,startMs,endMs,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{})};
+ });
+ if(pixels>MAX_USED_IMAGE_PIXELS)return fail('Used image sources exceed the 16-million-pixel rendering budget.');
+ if(new Set(overlays.map(o=>o.id)).size!==overlays.length)return fail('Duplicate image overlay identifiers.');
+ return overlays;
+}
+function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:number):AudioTrack[]{
+ if(!Array.isArray(value)||value.length>MAX_AUDIO_TRACKS)return fail('A project supports up to four independent audio clips.');
+ const used=new Set<string>();let sourceMs=0;
+ const tracks=value.map(t=>{
+  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs']),assetId=id(v.assetId),asset=byId.get(assetId);
+  if(!asset||assetKind(asset)!=='audio')return fail('An independent audio clip requires an attached local sound.');
+  if(!used.has(assetId)){used.add(assetId);sourceMs+=asset.durationMs;}
+  const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
+  const span=outMs-inMs;
+  if(span<MIN_CLIP_MS||startMs+span>limit)return fail('Audio clips need at least 100 ms and must fit inside the video timeline.');
+  const fadeInMs=integer(v.fadeInMs,0,span),fadeOutMs=integer(v.fadeOutMs,0,span);
+  if(fadeInMs+fadeOutMs>span)return fail('Audio fades cannot overlap or exceed the audio clip.');
+  if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Audio volume must be between zero and one.');
+  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs};
+ });
+ if(sourceMs>MAX_USED_AUDIO_SOURCE_MS)return fail('Used audio sources exceed the three-minute decoded-source budget.');
+ if(new Set(tracks.map(t=>t.id)).size!==tracks.length)return fail('Duplicate independent audio identifiers.');
+ return tracks;
 }
 export function parseProjectJson(text:string,assets:readonly AssetMetadata[]):Project{
  if(typeof text!=='string'||text.length>64_000)return fail('Project JSON is limited to 64 KB.');
@@ -140,12 +203,14 @@ function clipIndex(project:Project,clipId:string){
 /** Caption lane is independent output time. Shrinking the sequence clamps or removes out-of-range captions. */
 function changeClips(project:Project,clips:Clip[],assets:readonly AssetMetadata[]):Project{
  const next={...project,clips},end=Math.floor(projectDuration(next)+1e-8);
+ if(project.overlays?.some(o=>o.endMs>end)||project.audioTracks?.some(t=>t.startMs+audioTrackDuration(t)>end))
+  return fail('Trim or remove the image/audio tracks that extend past the new video end first.');
  const captions=project.captions.map(c=>({...c,endMs:Math.min(c.endMs,end)})).filter(c=>c.endMs-c.startMs>=MIN_CLIP_MS);
  return validateProject({...next,captions},assets);
 }
 export function appendClip(project:Project,assetId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),asset=assets.find(a=>a.id===assetId);
- if(!asset)return fail('Select a local video first.');
+ if(!asset||assetKind(asset)!=='video')return fail('Select a local video first.');
  const remaining=Math.floor(MAX_DURATION_MS-projectDuration(p)+1e-8);
  if(remaining<MIN_CLIP_MS)return fail('The timeline has reached its 60-second limit. Trim or remove a clip first.');
  const outMs=Math.min(asset.durationMs,remaining);
@@ -202,4 +267,30 @@ export function updateCaptionStyle(project:Project,captionId:string,patch:Partia
 export function removeCaption(project:Project,captionId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
  return validateProject({...p,captions:p.captions.filter(c=>c.id!==captionId)},assets);
+}
+
+/** Upsert only replaces an existing item with the same ID, keeping stack
+ * order and existing visual adjustments unless explicitly changed. */
+export function upsertImageOverlay(project:Project,overlay:ImageOverlay,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),overlays=p.overlays??[],previous=overlays.find(o=>o.id===overlay.id);
+ const next=previous?.visual&&!Object.hasOwn(overlay,'visual')?{...overlay,visual:previous.visual}:overlay;
+ return validateProject({...p,overlays:previous?overlays.map(o=>o.id===overlay.id?next:o):[...overlays,next]},assets);
+}
+export function updateImageOverlayVisual(project:Project,overlayId:string,patch:Partial<ClipVisual>,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),overlay=p.overlays?.find(o=>o.id===overlayId);
+ if(!overlay)return fail('Image overlay is no longer on the timeline.');
+ const visual=validateClipVisual({...DEFAULT_CLIP_VISUAL,...overlay.visual,...visualPatch(patch,DEFAULT_CLIP_VISUAL)});
+ return upsertImageOverlay(p,{...overlay,visual},assets);
+}
+export function removeImageOverlay(project:Project,overlayId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ return validateProject({...p,overlays:(p.overlays??[]).filter(o=>o.id!==overlayId)},assets);
+}
+export function upsertAudioTrack(project:Project,track:AudioTrack,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),tracks=p.audioTracks??[];
+ return validateProject({...p,audioTracks:tracks.some(t=>t.id===track.id)?tracks.map(t=>t.id===track.id?track:t):[...tracks,track]},assets);
+}
+export function removeAudioTrack(project:Project,trackId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ return validateProject({...p,audioTracks:(p.audioTracks??[]).filter(t=>t.id!==trackId)},assets);
 }

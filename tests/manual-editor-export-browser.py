@@ -8,17 +8,11 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 checkout=Path(sys.argv[1]).resolve();out=Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);assert not any(out.iterdir())
 fixture=out/'fixture';fixture.mkdir()
-# Transpile actual source modules for a tiny isolated static browser harness.
-# TS syntax removal only; add .js suffixes to local relative imports.
-js="""const ts=require('typescript'),fs=require('fs'),path=require('path');
-const out=process.argv[1];for(const name of ['timeline','media','export']) {
- let source=fs.readFileSync(path.join('src/lib/manual-editor',name+'.ts'),'utf8');
- let result=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
- result=result.replace(/from\\s+(['"])(\\.\\/(?:timeline|media|export))\\1/g, "from '$2.js'");
- fs.writeFileSync(path.join(out,name+'.js'),result);
-}
-"""
-subprocess.run(['node','-e',js,str(fixture)],cwd=checkout,check=True)
+# Bundle the exact import graph; supplemental media and track rendering now
+# share helpers outside the original three standalone files.
+entry=fixture/'entry.ts'
+entry.write_text('\n'.join('export * from '+json.dumps(str(checkout/'src/lib/manual-editor'/m))+';' for m in ('timeline.ts','media.ts','export.ts')))
+subprocess.run([str(checkout/'node_modules/.bin/esbuild'),str(entry),'--bundle','--format=esm','--target=chrome110','--outfile='+str(fixture/'bundle.js')],check=True)
 # Original test patterns and nonmusical steady diagnostic frequencies. No soundtrack.
 def make_video(path,colors,frequency):
     filters=[]
@@ -32,8 +26,7 @@ make_video(a,[('green',0.5),('red',1.0),('blue',0.5)],500)
 make_video(b,[('cyan',0.5),('yellow',1.0),('magenta',0.5)],900)
 (fixture/'index.html').write_text('''<!doctype html><meta charset=utf-8><input type=file id=files multiple accept=video/*>
 <button id=run>Export</button><button id=cancel>Cancel</button><a id=download hidden>Download</a><script type=module>
-import {manualExportSupport,manualDimensions,exportManualVideo} from './export.js';
-import {inspectMedia} from './media.js';
+import {manualExportSupport,manualDimensions,exportManualVideo,inspectMedia} from './bundle.js';
 window.support=manualExportSupport;window.dimensions=manualDimensions;window.status='idle';
 let ctrl=null;let assets=null;
 document.querySelector('#files').onchange=async()=>{

@@ -3,17 +3,18 @@ import {useEffect,useRef,useState} from 'react';
 import {Search,Sparkles,X} from 'lucide-react';
 import OpenverseAssetFinder from '@/components/OpenverseAssetFinder';
 import {directAssetPlan,planWithAI,MAX_ASSET_PROMPT,type AssetAssistantInput,type AssistantKind,type AssistantPlan} from '@/lib/openverse/asset-assistant';
+import type {SavedAssetUse} from '@/components/SavedAssetLibrary';
 import type {AssetSearch} from '@/lib/openverse/search';
 import styles from './editor-asset-assistant.module.css';
 
 type SearchRequest=AssetSearch&{requestId:string|number};
-type Props={accountId:string|null;active?:boolean};
+type Props={accountId:string|null;active?:boolean;onUseAsset?:SavedAssetUse};
 /** Asset lookup stays in the current edit. No timeline, video, image or file
  * metadata is attached to the optional model request. */
 export default function EditorAssetAssistant(props:Props){
  return <Assistant key={props.accountId??'guest'} {...props}/>;
 }
-function Assistant({accountId,active=true}:Props){
+function Assistant({accountId,active=true,onUseAsset}:Props){
  const [prompt,setPrompt]=useState(''),[kind,setKind]=useState<AssistantKind>('auto'),[license,setLicense]=useState<AssetSearch['license']>('cc0');
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[plan,setPlan]=useState<AssistantPlan|null>(null),[error,setError]=useState(''),[externalSearch,setExternalSearch]=useState<SearchRequest>();
  const request=useRef<AbortController|null>(null),seq=useRef(0),scope=useRef({accountId,active});
@@ -49,10 +50,10 @@ function Assistant({accountId,active=true}:Props){
     <button type="button" disabled={disabled} onClick={()=>void run(false)}><Search size={16} aria-hidden/> Search directly</button>
     {busy&&<button type="button" onClick={stop}><X size={16} aria-hidden/> Cancel</button>}
    </div>
-   <p className={styles.privacy}>Free AI sends only your description and chosen asset type to your connected free OpenRouter model. Direct search works without an AI key. Search terms go to Openverse. No timeline or source footage is sent. Downloads still need your click.</p>
+   <p className={styles.privacy}>Free AI sends only your description and chosen asset type to your connected free OpenRouter model. Direct search works without an AI key. Search terms go to Openverse. No timeline or source footage is sent. Downloads still need your click. Saved assets can be explicitly copied into the editor.</p>
   </form>
   {error&&<p role="alert" className={styles.notice}>{error}</p>}
   {plan&&<div className={styles.notice} role="status"><strong>{plan.method==='ai'?'Free AI search plan':'Direct search plan'}</strong><span>{plan.search.kind==='audio'?'Sound effects':'Images'} · {plan.search.query} · {plan.search.license==='cc0'?'CC0':'Commercial-use index'}{plan.model?' · '+plan.model:''}</span>{plan.notice&&<p>{plan.notice}</p>}</div>}
-  <OpenverseAssetFinder {...{accountId,active,initialKind:'audio' as const,externalSearch}}/>
+  <OpenverseAssetFinder {...{accountId,active,initialKind:'audio' as const,externalSearch,onUseAsset}}/>
  </section>;
 }

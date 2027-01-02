@@ -79,6 +79,6 @@ export default function SavedAssetLibrary({accountId,active=true,onUseAsset}:{ac
     <button type="button" disabled={!active||!!busy} onClick={()=>void run(asset,'remove')}><Trash2 size={13}/> Remove saved asset</button>
    </div><details className={styles.credit}><summary>Saved source &amp; credit</summary><p>{asset.creator}</p>{asset.sourceUrl&&<a href={asset.sourceUrl} target="_blank" rel="noopener noreferrer">Verify original source</a>}<code>{asset.credit}</code><button type="button" onClick={()=>void copyCredit(asset)}><Copy size={13}/> Copy credit</button></details>
   </article>)}</div>}
-  <p className={styles.count}>Saved assets are separate from project media. Download again to use in other tools; the present manual timeline only accepts video clips.</p>
+  <p className={styles.count}>{onUseAsset?'Use saved file copies the selected media into your active project. Its source and credit remain here for reuse.':'Saved assets are separate from project media. Download again to use in other tools.'}</p>
  </section>
 }

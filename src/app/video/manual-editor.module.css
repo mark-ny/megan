@@ -82,3 +82,18 @@
 .editor[data-exporting=true]>.projectLibrary{display:none!important}
 @media(max-width:620px){.projectGallery{order:1;padding:11px}.galleryTitle{align-items:center}.galleryTitle h2{font-size:21px}.galleryTitle p{font-size:11px}.editor .projectGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.editor button.newProject{min-height:150px;padding:8px}.projectArtwork{height:83px}.projectArtwork>span{height:51px}.projectMeta{padding:8px;min-height:80px}.projectMeta strong{font-size:12px}.projectLibrary{order:1}.libraryControls>.actions{flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr}.libraryName{text-align:right}.libraryStatus>p{flex-basis:100%}}
 @media(max-width:320px){.editor .projectGrid{grid-template-columns:minmax(0,1fr)}}
+
+/* Independently positioned image/audio layers. One row per layer keeps
+   overlapping media separately selectable even on a narrow viewport. */
+.extraTracks{display:flex;flex-direction:column;gap:0;min-width:0}
+.extraTrack{position:relative;min-height:30px;margin:4px 0;border:1px solid #302633;border-inline:0;border-radius:4px;background:#15121a}
+.extraTrack>small{display:block;padding:6px;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editor .extraBlock{position:absolute;top:2px;height:24px;padding:2px 5px;min-height:0;min-width:0;display:flex;justify-content:flex-start;align-items:center;gap:3px;border-radius:3px;overflow:hidden;text-align:left;white-space:nowrap;font-size:10px}
+.editor .extraBlock>span{overflow:hidden;text-overflow:ellipsis;min-width:0}.editor .extraBlock>svg{flex:none}
+.editor .overlayTrack .extraBlock{background:#23484e;border:1px solid #5c9098;color:#e4f2f3}
+.editor .audioTrack .extraBlock{background:#354b31;border:1px solid #769a69;color:#e7f4e2}
+.editor .extraBlock[aria-pressed=true]{outline:2px solid #ead3ef;outline-offset:-2px}
+.timelineScroll:has(.extraTracks){max-height:clamp(180px,34vh,330px)}
+.assetName>svg{display:inline;vertical-align:middle;margin-right:3px}
+@media(max-width:620px){.editor .extraBlock{min-height:0;font-size:10px;padding:2px 3px}.timelineScroll:has(.extraTracks){max-height:290px}.editor [data-editor-asset-assistant]{order:4}}
+.editor[data-exporting=true]>[data-editor-asset-assistant]{display:none!important}
