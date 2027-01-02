@@ -12,31 +12,42 @@ import {loadOverlayImages,disposeOverlayImages,loadTrackAudio,scheduleTrackAudio
 import {loadVideoOverlayFrames,disposeVideoOverlayFrames,type VideoOverlayFrames} from '../video-overlay-render';
 const MAX_PCM=80*1024*1024;
 type Options={signal?:AbortSignal;onProgress?:(fraction:number)=>void;acceptPitchChange:boolean};
-async function encodeVideo(project:Project,assets:ReadonlyMap<string,LocalAsset>,plan:readonly VideoFramePlan[],width:number,height:number,signal:AbortSignal,report:(f:number)=>void){
+/** Shared deterministic packet encoder. Callers supply only the trusted
+ * renderer callback, never project-supplied code. Same native config,
+ * authored clock/packet checks and keyframe cadence for both edit modes. */
+export async function encodeOfflineFrames<T extends VideoFramePlan>(plan:readonly T[],width:number,height:number,signal:AbortSignal,report:(f:number)=>void,draw:(ctx:CanvasRenderingContext2D,frame:T)=>Promise<void>,prepare?:()=>Promise<void>){
  const config:VideoEncoderConfig={codec:'vp8',width,height,framerate:24,bitrate:1300000,latencyMode:'realtime',hardwareAcceleration:'prefer-software'};
  if(!(await bounded(VideoEncoder.isConfigSupported(config),signal,'Native VP8 capability')).supported)throw Error('Native VP8 encoding unavailable.');
  const want=new Map(plan.map(f=>[f.timestampUs,f])),out=new Map<number,EncodedVideoPacket>();let fatal:unknown,total=0;
  const encoder=new VideoEncoder({output:chunk=>{if(fatal)return;try{const f=want.get(chunk.timestamp);if(!f||out.has(chunk.timestamp)||chunk.duration!==null&&Math.abs(chunk.duration-f.durationUs)>1||chunk.byteLength<1||total+chunk.byteLength>OFFLINE_MAX_OUTPUT_BYTES-1048576)throw Error('Native VP8 packet exceeds authored frame clock or byte cap.');const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);total+=data.length;out.set(f.timestampUs,{timestampUs:f.timestampUs,durationUs:f.durationUs,key:chunk.type==='key',data})}catch(e){fatal=e}},error:e=>{fatal=e}});
  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d',{alpha:false});if(!ctx){encoder.close();throw Error('Canvas unavailable.')}
- const source=attachedVideo();let url='',current='',images:OverlayImages|undefined,overlay:VideoOverlayFrames|null=null;
  try{
-  images=await loadOverlayImages(project,assets,signal);overlay=await loadVideoOverlayFrames(project,assets,signal);encoder.configure(config);
+  if(prepare)await prepare();encoder.configure(config);
   for(let i=0;i<plan.length;i++){
    check(signal);if(fatal)throw fatal;const f=plan[i];
-   if(current!==f.assetId){
-    source.pause();source.removeAttribute('src');source.load();if(url)URL.revokeObjectURL(url);
-    const a=assets.get(f.assetId);if(!a)throw Error('Original video missing.');url=URL.createObjectURL(a.blob);
-    await waitMedia(source,'loadedmetadata',signal,()=>{source.src=url;source.load()});
-    if(source.videoWidth!==a.meta.width||source.videoHeight!==a.meta.height||!Number.isFinite(source.duration)||Math.abs(source.duration*1000-a.meta.durationMs)>120)throw Error('Original source changed since import.');
-    await warmVideo(source,signal);current=f.assetId;
-   }
-   await seekFrame(source,f.sourceMs,signal);const native=new VideoFrame(source,{timestamp:f.timestampUs});native.close();
-   drawManualFrame(ctx,source,project,f.timestampUs/1000,images,overlay);
+   await draw(ctx,f);check(signal);if(fatal)throw fatal;
    const frame=new VideoFrame(canvas,{timestamp:f.timestampUs,duration:f.durationUs});try{encoder.encode(frame,{keyFrame:i%24===0})}finally{frame.close()}
    if(i%12===11||i===plan.length-1){await bounded(encoder.flush(),signal,'Native VP8 batch');if(fatal)throw fatal;report((i+1)/plan.length)}
   }
   return plan.map(f=>{const p=out.get(f.timestampUs);if(!p)throw Error('Native VP8 lost an authored frame.');return p});
- }finally{if(encoder.state!=='closed')encoder.close();if(images)disposeOverlayImages(images);disposeVideoOverlayFrames(overlay);source.pause();source.removeAttribute('src');source.load();source.remove();if(url)URL.revokeObjectURL(url);canvas.width=0;canvas.height=0}
+ }finally{if(encoder.state!=='closed')encoder.close();canvas.width=0;canvas.height=0}
+}
+async function encodeVideo(project:Project,assets:ReadonlyMap<string,LocalAsset>,plan:readonly VideoFramePlan[],width:number,height:number,signal:AbortSignal,report:(f:number)=>void){
+ let source:HTMLVideoElement|undefined,url='',current='',images:OverlayImages|undefined,overlay:VideoOverlayFrames|null=null;
+ try{
+  return await encodeOfflineFrames(plan,width,height,signal,report,async(ctx,f)=>{
+   if(!source)throw Error('Original native video is unavailable.');const video=source;
+   if(current!==f.assetId){
+    video.pause();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);
+    const a=assets.get(f.assetId);if(!a)throw Error('Original video missing.');url=URL.createObjectURL(a.blob);
+    await waitMedia(video,'loadedmetadata',signal,()=>{video.src=url;video.load()});
+    if(video.videoWidth!==a.meta.width||video.videoHeight!==a.meta.height||!Number.isFinite(video.duration)||Math.abs(video.duration*1000-a.meta.durationMs)>120)throw Error('Original source changed since import.');
+    await warmVideo(video,signal);current=f.assetId;
+   }
+   await seekFrame(video,f.sourceMs,signal);const native=new VideoFrame(video,{timestamp:f.timestampUs});native.close();
+   drawManualFrame(ctx,video,project,f.timestampUs/1000,images,overlay);
+  },async()=>{source=attachedVideo();images=await loadOverlayImages(project,assets,signal);overlay=await loadVideoOverlayFrames(project,assets,signal)});
+ }finally{if(images)disposeOverlayImages(images);disposeVideoOverlayFrames(overlay);if(source){source.pause();source.removeAttribute('src');source.load();source.remove()}if(url)URL.revokeObjectURL(url)}
 }
 async function renderPCM(project:Project,assets:ReadonlyMap<string,LocalAsset>,samples:ReturnType<typeof planAudioSamples>,signal:AbortSignal){
  const context=new OfflineAudioContext(2,samples.length,48000),decoded=new Map<string,AudioBuffer>();
@@ -62,7 +73,7 @@ async function renderPCM(project:Project,assets:ReadonlyMap<string,LocalAsset>,s
   if(result.length!==samples.length||result.numberOfChannels!==2||result.sampleRate!==48000)throw Error('Native PCM sample clock mismatch.');return result;
  }finally{mix?.dispose();extra?.clear();decoded.clear();for(const n of nodes)n.disconnect()}
 }
-async function encodeOpus(pcm:AudioBuffer,signal:AbortSignal){
+export async function encodeOpus(pcm:AudioBuffer,signal:AbortSignal){
  const config:AudioEncoderConfig={codec:'opus',sampleRate:48000,numberOfChannels:2,bitrate:128000,opus:{format:'opus',frameDuration:20000,usedtx:false}};
  if(!(await bounded(AudioEncoder.isConfigSupported(config),signal,'Native Opus capability')).supported)throw Error('Native Opus encoding unavailable.');
  let head:Uint8Array|undefined,fatal:unknown,total=0;const packets:EncodedOpusPacket[]=[];
@@ -77,7 +88,7 @@ async function encodeOpus(pcm:AudioBuffer,signal:AbortSignal){
   await bounded(encoder.flush(),signal,'Native Opus flush');if(fatal)throw fatal;if(!head)throw Error('Native encoder did not report actual OpusHead metadata.');return {head,packets,targetSamples:pcm.length};
  }finally{if(encoder.state!=='closed')encoder.close()}
 }
-async function verifyFrames(packets:readonly EncodedVideoPacket[],width:number,height:number,signal:AbortSignal){
+export async function verifyFrames(packets:readonly EncodedVideoPacket[],width:number,height:number,signal:AbortSignal){
  const config:VideoDecoderConfig={codec:'vp8',codedWidth:width,codedHeight:height,hardwareAcceleration:'prefer-software'};
  if(!(await bounded(VideoDecoder.isConfigSupported(config),signal,'Native VP8 decoder')).supported)throw Error('Cannot verify native VP8 output.');
  const remaining=new Set(packets.map(p=>p.timestampUs));let fatal:unknown;

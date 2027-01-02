@@ -10,7 +10,7 @@
 
 /* A lightweight capture surface: keep project state mounted, but avoid repainting
    the full timeline/monitor while the browser records and verifies local frames. */
-.editor[data-exporting=true]>.topbar,.editor[data-exporting=true]>.workspace,.editor[data-exporting=true]>.timelinePanel,.editor[data-exporting=true]>.details,.editor[data-exporting=true]>.bottom>.panel:first-child{display:none!important}.editor[data-exporting=true]>.bottom{display:block;max-width:620px;width:100%;margin:16px auto}.editor[data-exporting=true]>.status{max-width:620px;margin:8px auto}.editor[data-exporting=true]>.header{margin-bottom:0}@media(max-width:620px){.editor[data-exporting=true]>.workspace>.panel{display:none!important}.editor[data-exporting=true]>.bottom{margin:8px auto}}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.topbar,:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.workspace,:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.timelinePanel,:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.details,:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.bottom>.panel:first-child{display:none!important}:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.bottom{display:block;max-width:620px;width:100%;margin:16px auto}:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.status{max-width:620px;margin:8px auto}:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.header{margin-bottom:0}@media(max-width:620px){:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.workspace>.panel{display:none!important}:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.bottom{margin:8px auto}}
 /* Compact, device-local workstation. */
 .editor{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;outline:none}
 .editor:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
@@ -59,9 +59,9 @@
  .status,.error{order:7}.details{order:8}.panel{padding:8px}.editor .clip{min-height:52px}.asset strong{white-space:nowrap}
 }
 .editor[data-exporting=true]{display:block}
-.editor[data-exporting=true]>.workspace>.panel{display:none!important}
-.editor[data-exporting=true]>.header{padding:0;display:flex}
-.editor[data-exporting=true]>.bottom{margin:10px auto}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.workspace>.panel{display:none!important}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.header{padding:0;display:flex}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.bottom{margin:10px auto}
 
 /* Device-first project landing view: metadata only, no decoder or source upload. */
 .projectGallery{padding:clamp(14px,2vw,24px);border:1px solid var(--edge);border-radius:12px;background:linear-gradient(145deg,#161119,#100e12);min-width:0}
@@ -79,7 +79,7 @@
 .projectLibrary{display:flex;flex-direction:column;gap:6px;min-width:0;background:#110f14;border:1px solid var(--edge);border-radius:8px;padding:8px}
 .libraryControls,.libraryStatus{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}.libraryName{flex:1;min-width:100px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-size:11px}.editor .saveReturn{background:#e8d3ed;color:#201625;font-weight:600}.editor .saveReturn:hover:not(:disabled){background:#f2dff7;color:#201625}
 .libraryStatus>p{flex:1;min-width:min(220px,100%);font-size:10px;color:var(--muted);margin:0}.libraryStatus>button{font-size:10px;min-height:28px;padding:4px 7px}
-.editor[data-exporting=true]>.projectLibrary{display:none!important}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>.projectLibrary{display:none!important}
 @media(max-width:620px){.projectGallery{order:1;padding:11px}.galleryTitle{align-items:center}.galleryTitle h2{font-size:21px}.galleryTitle p{font-size:11px}.editor .projectGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.editor button.newProject{min-height:150px;padding:8px}.projectArtwork{height:83px}.projectArtwork>span{height:51px}.projectMeta{padding:8px;min-height:80px}.projectMeta strong{font-size:12px}.projectLibrary{order:1}.libraryControls>.actions{flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr}.libraryName{text-align:right}.libraryStatus>p{flex-basis:100%}}
 @media(max-width:320px){.editor .projectGrid{grid-template-columns:minmax(0,1fr)}}
 
@@ -96,7 +96,7 @@
 .timelineScroll:has(.extraTracks){max-height:clamp(180px,34vh,330px)}
 .assetName>svg{display:inline;vertical-align:middle;margin-right:3px}
 @media(max-width:620px){.editor .extraBlock{min-height:0;font-size:10px;padding:2px 3px}.timelineScroll:has(.extraTracks){max-height:290px}.editor [data-editor-asset-assistant]{order:4}}
-.editor[data-exporting=true]>[data-editor-asset-assistant]{display:none!important}
+:is(.editor[data-exporting=true],.editor[data-exporting=true]>.boundaryBase)>[data-editor-asset-assistant]{display:none!important}
 
 .pendingAsset{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#211c28;border:1px solid var(--edge);border-radius:9px;padding:10px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
 .pendingAsset>div:first-child{flex:1 1 220px;min-width:0}.pendingAsset p{font-size:11px;color:var(--muted);margin:4px 0}.assetCredit{font-size:10px;color:var(--muted);overflow-wrap:anywhere}.assetCredit summary{cursor:pointer}.assetCredit p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.assetCredit a{display:block;color:inherit;text-decoration:underline}
@@ -210,3 +210,6 @@
 .captionEmpty{font-size:10px;color:var(--muted);align-self:center;padding-left:8px}
 .captionGestureHint{position:absolute;z-index:6;bottom:0;left:4px;max-width:calc(100% - 8px);pointer-events:none;font-size:9px;line-height:14px;color:#fff2d2;background:#342717;border-radius:3px;padding:0 4px;white-space:nowrap}
 @media(max-width:620px){.captionTimeline{min-height:46px}.editor .captionDrag,.editor .captionEdge{height:38px;min-height:38px}.editor .captionEdge{width:15px;max-width:15px}}
+
+/* Keep the existing editor layout and reduced recording surface when its separate boundary draft is open or closed. */
+.boundaryBase{display:contents}.boundaryBase[hidden]{display:none!important}
