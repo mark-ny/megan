@@ -1,0 +1,9 @@
+# Direct caption timing and duplication
+
+The single CC lane supports body drag to move captions between valid gaps, start/end trim handles on the selected cue, and live timing/snapping feedback. Drag snapping uses actual playhead, video cut, neighboring cue edges and timeline boundaries with a zoom-aware 6px tolerance capped at 200ms; hold Shift while dragging to bypass it. Timing remains within the base sequence, cues cannot overlap, and each gesture has one undoable commit. Escape or a cancelled touch leaves the project unchanged. A selected caption or handle uses Left/Right for exact 50ms nudges (Shift 500ms), Home/End for admissible boundaries, and Delete removes only that caption, never base footage. Narrow mobile and desktop share the same model logic.
+
+Select a caption then choose **Duplicate caption** in Caption editor to clone its text, duration, editable style and Blood animation into the first following full-duration free gap. The original remains unchanged; if no following gap fits or the 20-caption limit is reached, the operation visibly refuses rather than overlap, truncate or create a fake copy. Editing caption timing keeps its style; undo/redo refreshes the selected timing fields. Existing device project persistence, JSON validation and shared native preview/export are reused.
+
+This closes the direct CC timing/duplication piece of the title UX gap; independent overlapping multiple title lanes, freeform canvas text dragging, custom aspect/aspect presets, freeform video crop and SRT/import/transcription remain separate work. No additional model calls, uploads, remote asset access or server functions.
+
+Model tests: `node --import tsx --test tests/manual-editor-caption-timeline.test.ts`. Native actual UI fixture: `MEGAN_MANUAL_QA_URL=http://127.0.0.1:PORT MEGAN_CAPTION_WIDTHS=1440,390 MEGAN_CAPTION_EXPORT=1 python tests/manual-editor-caption-timeline-browser.py`. Native proof pending.

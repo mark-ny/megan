@@ -193,3 +193,20 @@
 .editor .audioKeyMarker[aria-pressed=true]{background:#d9edbb;color:#1b2812}
 .audioKeyRail>i{position:absolute;top:0;bottom:0;width:1px;background:#effadc;pointer-events:none}
 @media(max-width:620px){.editor .audioKeyMarker{width:28px;min-height:28px;top:2px}}
+
+/* Independent, single-lane caption timing gestures. Position percentages
+   refer to the lane's timeline content box, not the sidebar or viewport. */
+.captionTimeline{min-height:42px;touch-action:pan-y;isolation:isolate}
+.captionTimelineGroup{display:contents}
+.editor .captionDrag{height:34px;top:3px;cursor:grab;touch-action:none;user-select:none;min-width:2px;max-width:100%;overflow:hidden;white-space:nowrap}
+.editor .captionDrag:active{cursor:grabbing}
+.editor .captionDrag[aria-pressed=true]{background:#705832;border:2px solid #f1ce86;color:#fff2d2;z-index:2}
+.editor .captionEdge{position:absolute;z-index:4;top:3px;width:12px;max-width:12px;min-width:0;height:34px;min-height:34px;padding:0;background:#f2d28e;border:1px solid #a77e3d;border-radius:3px;cursor:ew-resize;touch-action:none;user-select:none}
+.editor .captionStart{transform:translateX(-100%)}
+.editor .captionStart[data-boundary=true]{transform:none}
+.editor .captionEnd[data-boundary=true]{transform:translateX(-100%)}
+.editor .captionEdge::after{content:'';position:absolute;top:8px;bottom:8px;left:4px;right:4px;border-inline:1px solid #886126}
+.editor .captionDrag:focus-visible,.editor .captionEdge:focus-visible{outline:2px solid #fff;outline-offset:1px;z-index:5}
+.captionEmpty{font-size:10px;color:var(--muted);align-self:center;padding-left:8px}
+.captionGestureHint{position:absolute;z-index:6;bottom:0;left:4px;max-width:calc(100% - 8px);pointer-events:none;font-size:9px;line-height:14px;color:#fff2d2;background:#342717;border-radius:3px;padding:0 4px;white-space:nowrap}
+@media(max-width:620px){.captionTimeline{min-height:46px}.editor .captionDrag,.editor .captionEdge{height:38px;min-height:38px}.editor .captionEdge{width:15px;max-width:15px}}
