@@ -1,8 +1,12 @@
 /** Pure, immutable, source-only manual video timeline. No network or executable inputs. */
 export type Aspect='9:16'|'16:9'|'1:1';
 export type Speed=0.5|1|1.5|2;
-export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number};
-export type Caption={id:string;text:string;startMs:number;endMs:number};
+export type ClipVisual={fit:'contain'|'cover';scale:number;x:number;y:number;rotation:number;opacity:number;brightness:number;contrast:number;saturation:number};
+export type CaptionStyle={fontScale:number;position:'top'|'center'|'bottom';color:string;background:string;backgroundOpacity:number};
+export const DEFAULT_CLIP_VISUAL:Readonly<ClipVisual>=Object.freeze({fit:'contain',scale:1,x:0,y:0,rotation:0,opacity:1,brightness:1,contrast:1,saturation:1});
+export const DEFAULT_CAPTION_STYLE:Readonly<CaptionStyle>=Object.freeze({fontScale:1,position:'bottom',color:'#ffffff',background:'#080a0f',backgroundOpacity:.88});
+export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual};
+export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
@@ -13,10 +17,10 @@ export const ASPECTS=['9:16','16:9','1:1'] as const;
 export const SPEEDS=[0.5,1,1.5,2] as const;
 type Located={clip:Clip;index:number;startMs:number;endMs:number;sourceMs:number};
 const fail=(message:string):never=>{throw Error(message)};
-function record(value:unknown,keys:readonly string[]):Record<string,unknown>{
+function record(value:unknown,keys:readonly string[],optional:readonly string[]=[]):Record<string,unknown>{
  if(!value||typeof value!=='object'||Array.isArray(value))return fail('Expected a valid local project object.');
  const v=value as Record<string,unknown>;
- if(Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))return fail('Unexpected or missing project fields.');
+ if(Object.keys(v).some(k=>!keys.includes(k)&&!optional.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))return fail('Unexpected or missing project fields.');
  return v;
 }
 function id(value:unknown):string{
@@ -40,6 +44,28 @@ function integer(value:unknown,min:number,max:number):number{
 function member<T extends string|number>(value:unknown,choices:readonly T[]):T{
  if(!choices.includes(value as T))return fail('Unsupported editing option.');
  return value as T;
+}
+function boundedNumber(value:unknown,min:number,max:number):number{
+ if(typeof value!=='number'||!Number.isFinite(value)||value<min||value>max)return fail('Visual adjustment outside its supported bounds.');
+ return value;
+}
+function rgbHex(value:unknown):string{
+ if(typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value))return fail('Choose a six-digit RGB hex color.');
+ return value.toLowerCase();
+}
+export function validateClipVisual(value:unknown):ClipVisual{
+ const v=record(value,Object.keys(DEFAULT_CLIP_VISUAL));
+ return {fit:member(v.fit,['contain','cover']),scale:boundedNumber(v.scale,.25,3),x:boundedNumber(v.x,-1,1),y:boundedNumber(v.y,-1,1),
+  rotation:boundedNumber(v.rotation,-180,180),opacity:boundedNumber(v.opacity,0,1),brightness:boundedNumber(v.brightness,0,2),contrast:boundedNumber(v.contrast,0,2),saturation:boundedNumber(v.saturation,0,2)};
+}
+export function validateCaptionStyle(value:unknown):CaptionStyle{
+ const s=record(value,Object.keys(DEFAULT_CAPTION_STYLE));
+ return {fontScale:boundedNumber(s.fontScale,.5,2),position:member(s.position,['top','center','bottom']),color:rgbHex(s.color),background:rgbHex(s.background),backgroundOpacity:boundedNumber(s.backgroundOpacity,0,1)};
+}
+function visualPatch<T extends object>(value:unknown,defaults:T):Partial<T>{
+ const supplied=record(value,[],Object.keys(defaults));
+ if(Object.values(supplied).some(v=>v===undefined))return fail('Visual adjustment must have a value.');
+ return supplied as Partial<T>;
 }
 export function validateAssetMetadata(value:unknown):AssetMetadata{
  const a=record(value,['id','name','durationMs','width','height','mime','size']);
@@ -72,12 +98,12 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  if(p.version!==1)return fail('Unsupported local project version.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
  const clips:Clip[]=p.clips.map(c=>{
-  const v=record(c,['id','assetId','inMs','outMs','speed','volume']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset)return fail('A clip refers to a missing local video. Attach its original media first.');
   const inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
   if(outMs-inMs<MIN_CLIP_MS)return fail('Every clip needs at least 100 ms of source video.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Volume must be between zero and one.');
-  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume};
+  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{})};
  });
  if(new Set(clips.map(c=>c.id)).size!==clips.length)return fail('Duplicate clip identifiers.');
  const total=clips.reduce((sum,c)=>sum+clipDuration(c),0);
@@ -85,9 +111,9 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  if(!Array.isArray(p.captions)||p.captions.length>MAX_CAPTIONS)return fail('A project supports up to 20 captions.');
  const maxCaption=Math.floor(total+1e-8);
  const captions:Caption[]=p.captions.map(c=>{
-  const v=record(c,['id','text','startMs','endMs']),startMs=integer(v.startMs,0,maxCaption),endMs=integer(v.endMs,0,maxCaption);
+  const v=record(c,['id','text','startMs','endMs'],['style']),startMs=integer(v.startMs,0,maxCaption),endMs=integer(v.endMs,0,maxCaption);
   if(endMs-startMs<MIN_CLIP_MS)return fail('Captions need at least 100 ms of output time.');
-  return {id:id(v.id),text:captionText(v.text),startMs,endMs};
+  return {id:id(v.id),text:captionText(v.text),startMs,endMs,...(Object.hasOwn(v,'style')?{style:validateCaptionStyle(v.style)}:{})};
  }).sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
  if(new Set(captions.map(c=>c.id)).size!==captions.length)return fail('Duplicate caption identifiers.');
  for(let i=1;i<captions.length;i++)if(captions[i].startMs<captions[i-1].endMs)return fail('Captions cannot overlap in the single caption lane.');
@@ -155,9 +181,23 @@ export function updateClip(project:Project,clipId:string,patch:{speed?:Speed;vol
  if(!patch||Object.keys(patch).some(k=>k!=='speed'&&k!=='volume'))return fail('Unsupported clip adjustment.');
  return changeClips(p,p.clips.map((c,n)=>n===i?{...c,...(patch.speed===undefined?{}:{speed:patch.speed}),...(patch.volume===undefined?{}:{volume:patch.volume})}:c),assets);
 }
+export function updateClipVisual(project:Project,clipId:string,patch:Partial<ClipVisual>,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId);
+ const visual=validateClipVisual({...DEFAULT_CLIP_VISUAL,...p.clips[i].visual,...visualPatch(patch,DEFAULT_CLIP_VISUAL)});
+ return changeClips(p,p.clips.map((c,n)=>n===i?{...c,visual}:c),assets);
+}
 export function upsertCaption(project:Project,caption:Caption,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
- return validateProject({...p,captions:[...p.captions.filter(c=>c.id!==caption.id),caption]},assets);
+ const previous=p.captions.find(c=>c.id===caption.id);
+ // Editing timing or text with the legacy caption interface preserves style.
+ const next=previous?.style&&!Object.hasOwn(caption,'style')?{...caption,style:previous.style}:caption;
+ return validateProject({...p,captions:[...p.captions.filter(c=>c.id!==caption.id),next]},assets);
+}
+export function updateCaptionStyle(project:Project,captionId:string,patch:Partial<CaptionStyle>,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),caption=p.captions.find(c=>c.id===captionId);
+ if(!caption)return fail('Caption is no longer on the timeline.');
+ const style=validateCaptionStyle({...DEFAULT_CAPTION_STYLE,...caption.style,...visualPatch(patch,DEFAULT_CAPTION_STYLE)});
+ return upsertCaption(p,{...caption,style},assets);
 }
 export function removeCaption(project:Project,captionId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);

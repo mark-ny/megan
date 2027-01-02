@@ -69,7 +69,10 @@ with tempfile.TemporaryDirectory() as td:
                     else:assert not d.get('frames') and not d.get('visualConsent')
                     assert [a['id'] for a in d['assets']]==[SOURCE,REF]
                     if d['mode']=='plan':
-                        calls.append('plan');route.fulfill(json={'plan':plan(),'model':'fixture/free-model'})
+                        calls.append('plan')
+                        if scenario=='railway' and calls.count('plan')==1:
+                            route.fulfill(status=503,json={'error':'Verified free editing models are temporarily unavailable.'})
+                        else:route.fulfill(json={'plan':plan(),'model':'fixture/free-model'})
                     else:
                         reviews.append(d['preview']['id']);assert d['preview']['role']=='preview'
                         route.fulfill(json={'plan':plan(3000),'model':'fixture/free-reviewer','review':{'verdict':'revise' if len(reviews)==1 else 'pass','issues':['Lengthen'] if len(reviews)==1 else []}})
@@ -123,8 +126,14 @@ with tempfile.TemporaryDirectory() as td:
             pg.get_by_label('Allow one automatic revision',exact=False).check()
             if visual:pg.get_by_label('Optional: also share',exact=False).check()
             expect(start).to_be_enabled(timeout=12000);start.click()
+            if scenario=='railway':
+                pg.get_by_role('alert').filter(has_text='Verified free editing models are temporarily unavailable').wait_for(timeout=20000)
+                assert len(calls)==3 and len(sessions)==1,(calls,sessions)
+                # Retrying the already analyzed source/reference must not reupload.
+                retry=pg.get_by_role('button',name='Retry free edit plan (no upload)')
+                expect(retry).to_be_enabled();retry.click()
             pg.get_by_text('2.00s proposed timeline').wait_for(timeout=20000)
-            assert len(calls)==3 and len(sessions)==1,(calls,sessions)
+            assert len(calls)==(4 if scenario=='railway' else 3) and len(sessions)==1,(calls,sessions)
             assert pg.get_by_role('radio',name='Standard',exact=False).is_disabled()
             if poison:pg.evaluate("const original=Date.now; Date.now=()=>original()+61000")
             pg.get_by_role('button',name='Render 360p preview').click()

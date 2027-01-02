@@ -160,13 +160,13 @@ function safeError(error:unknown){
     const safe:Record<number,string>={
       400:'Invalid edit plan request. Check the brief, asset observations and consent.',
       401:'Your saved OpenRouter key was not accepted. Check Connections.',
-      403:'Your saved OpenRouter key cannot access the selected free model.',
+      403:'OpenRouter requires account authorization or credit. No paid model was called; check Connections or retry later.',
       413:'Edit plan request exceeds allowed size.',
       422:'The free model did not produce a valid bounded edit decision.',
-      429:'Free-model quota or rate limit reached. Try again later.',
-      502:'The free model did not produce a valid bounded edit decision.',
-      503:'A verified free editing model is temporarily unavailable.',
-      504:'The free editing model timed out. Try again.'
+      429:'Free-model quota or rate limit reached. Retry using the existing analysis when quota resets.',
+      502:'No verified free editing model produced a valid timeline. Retry without reuploading.',
+      503:'Verified free editing models are temporarily unavailable. Retry without reuploading; no paid fallback was used.',
+      504:'Free editing models timed out. Retry using the existing analysis.'
     };
     const status=Object.prototype.hasOwnProperty.call(safe,error.status)?error.status:503;
     return Response.json({error:safe[status]},{status,headers:JSON_HEADERS});

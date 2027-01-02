@@ -84,3 +84,60 @@ test('review requires actual preview observation and preserves or changes timeli
   await assert.rejects(createEditDecision(reviewInput,'key',bad),{status:502});
   await assert.rejects(createEditDecision(reviewInput,'key',mock(FREE_TEXT_MODEL,{plan,review:{verdict:'revise',issues:['Shorten opening.']}})),{status:502});
 });
+
+test('live compatible free routes rotate on quota, outage or invalid result; no provider fallback',async()=>{
+  const models=[FREE_TEXT_MODEL,'prime-intellect/intellect-4:free','particle-ai/particle-1:free'];
+  const observed:string[]=[];
+  const fetcher:typeof fetch=async(url,init)=>{
+    if(String(url).endsWith('/models'))return Response.json({data:[
+      ...models.map(m=>catalogEntry(m)),catalogEntry('paid/model',{pricing:{prompt:'1',completion:'1'}}),
+      catalogEntry('unknown/new-model:free'),catalogEntry(FREE_VISION_MODEL,{pricing:{prompt:'0.01',completion:'0'}})]});
+    const body=JSON.parse(String(init?.body));observed.push(body.model);
+    assert.deepEqual(body.provider.max_price,{prompt:0,completion:0,image:0,request:0});
+    assert.equal(body.provider.require_parameters,true);assert.equal(body.provider.allow_fallbacks,false);
+    assert.doesNotMatch(String(init?.body),/private-account|fake-key/);
+    if(observed.length===1)return new Response('rate limited',{status:429});
+    if(observed.length===2)return new Response('provider unavailable',{status:503});
+    return Response.json({model:body.model,choices:[{finish_reason:'stop',message:{content:JSON.stringify({plan})}}]});
+  };
+  assert.deepEqual(await createEditDecision(input,'fake-key',{fetcher}),{plan,model:models[2]});
+  assert.deepEqual(observed,models);
+});
+test('vision rotates only to an image-capable free structured-output model; never silently drops frames',async()=>{
+  const fallback='particle-ai/particle-1:free',observed:string[]=[];
+  const visual=catalogEntry(fallback,{architecture:{input_modalities:['text','image'],output_modalities:['text']}});
+  const fetcher:typeof fetch=async(url,init)=>{
+    if(String(url).endsWith('/models'))return Response.json({data:[catalogEntry(FREE_VISION_MODEL),catalogEntry(FREE_TEXT_MODEL),visual]});
+    const body=JSON.parse(String(init?.body));observed.push(body.model);
+    assert.equal(body.messages[1].content[2].image_url.url,fakeJpeg);
+    if(observed.length===1)return new Response('provider unavailable',{status:503});
+    return Response.json({model:body.model,choices:[{finish_reason:'stop',message:{content:JSON.stringify({plan})}}]});
+  };
+  assert.equal((await createEditDecision({...input,visualConsent:true,frames:[{id:ref.id,dataUrl:fakeJpeg}]},'key',{fetcher})).model,fallback);
+  assert.deepEqual(observed,[FREE_VISION_MODEL,fallback]);
+});
+test('rejected key/payment gate and explicit cancel never rotate',async()=>{
+  for(const status of [401,403,402,499]){
+    let requests=0;
+    const cancel=new AbortController();
+    const fetcher:typeof fetch=async(url)=>{
+      if(String(url).endsWith('/models'))return Response.json({data:[catalogEntry(FREE_TEXT_MODEL),catalogEntry('prime-intellect/intellect-4:free')]});
+      requests++;
+      if(status===499){cancel.abort();throw new Error('cancelled');}
+      return new Response('',{status});
+    };
+    await assert.rejects(createEditDecision(input,'key',{fetcher,signal:cancel.signal}),{status:status===402?403:status===499?504:401});
+    assert.equal(requests,1);
+  }
+});
+test('structured model response failure rotates to exact second verified free model',async()=>{
+  const fallback='prime-intellect/intellect-4:free';
+  let requests=0;
+  const fetcher:typeof fetch=async(url,init)=>{
+    if(String(url).endsWith('/models'))return Response.json({data:[catalogEntry(FREE_TEXT_MODEL),catalogEntry(fallback)]});
+    const body=JSON.parse(String(init?.body));requests++;
+    return Response.json({model:body.model,choices:[{finish_reason:'stop',message:{content:JSON.stringify({plan:requests===1?{...plan,sourceId:ref.id}:plan})}}]});
+  };
+  assert.equal((await createEditDecision(input,'key',{fetcher})).model,fallback);
+  assert.equal(requests,2);
+});

@@ -11,13 +11,13 @@ function boundedTree(x:unknown,depth=0):boolean{if(depth>16)return false;if(Arra
 export function collectTools(result:unknown):RemoteTool[]{
  if(!object(result)||!Array.isArray(result.tools))throw Error('The server did not return a tool inventory.');
  const counts=new Map<string,number>();for(const raw of result.tools){if(object(raw)&&safeName(raw.name))counts.set(raw.name,(counts.get(raw.name)||0)+1)}
- const seen=new Set<string>();return result.tools.slice(0,40).flatMap((raw)=>{
+ const seen=new Set<string>();return result.tools.flatMap((raw)=>{
  if(!object(raw)||!safeName(raw.name)||seen.has(raw.name)||counts.get(raw.name)!==1||!object(raw.inputSchema)||raw.inputSchema.type!=='object'||!boundedTree(raw.inputSchema))return [];
  const schema=raw.inputSchema;const serial=canonical(schema);if(serial.length>6000||serial.includes('"x-mcp-header"')||serial.includes('"$ref"'))return []; // unsupported dynamic or header-mirrored contracts are not callable
  const fullDescription=plain(raw.description,4000),description=fullDescription.slice(0,1000),readOnlyHint=object(raw.annotations)&&raw.annotations.readOnlyHint===true;
  const fingerprint=createHash('sha256').update(canonical({name:raw.name,description:fullDescription,inputSchema:schema,readOnlyHint})).digest('hex');seen.add(raw.name);
  return [{name:raw.name,description,inputSchema:schema,readOnlyHint,fingerprint}]
- });
+ }).slice(0,40);
 }
 export function argsFor(tool:RemoteTool,args:unknown){
  if(!object(args)||!boundedTree(args)||JSON.stringify(args).length>10000)throw Error('Provide a bounded JSON object of tool arguments.');
@@ -52,7 +52,20 @@ async function connection(server:RemoteServer,token:string,signal:AbortSignal,tr
  let useLegacy=server.protocol==='legacy';
  if(!useLegacy){const discovery=await send('server/discover');if(discovery.status<300&&object(discovery.rpc?.result)){const d=discovery.rpc!.result as Record<string,unknown>;if(!Array.isArray(d.supportedVersions)||!d.supportedVersions.includes(modern)){if(server.protocol==='auto'&&Array.isArray(d.supportedVersions)&&d.supportedVersions.some(x=>['2025-11-25','2025-06-18','2025-03-26'].includes(String(x))))useLegacy=true;else throw Error('MCP protocol version not supported.')}}else if(server.protocol==='auto'&&[400,404,405,406,415,422].includes(discovery.status)||server.protocol==='auto'&&object(discovery.rpc?.error))useLegacy=true;else throw Error('Modern MCP discovery failed. Choose legacy Streamable HTTP if supported.')}
  if(useLegacy){version=legacy;const init=result(await send('initialize',{protocolVersion:version,capabilities:{},clientInfo:{name:'Megan',version:'1.0.0'}},false,true));if(!['2025-11-25','2025-06-18','2025-03-26'].includes(String(init.protocolVersion))||!object(init.capabilities)||!Object.hasOwn(init.capabilities,'tools'))throw Error('Server does not support legacy Streamable HTTP tools.');version=String(init.protocolVersion);const n=await send('notifications/initialized',{},true,true);if(n.status>=300)throw Error('MCP initialization notification was rejected.')}
- const items=collectTools(result(await send('tools/list',{},false,useLegacy)));
+ // List pagination is opaque and bounded; never accept a cyclic cursor or an
+ // incomplete inventory silently. Duplicate tool names across pages stay excluded.
+ const rawTools:unknown[]=[],seenCursors=new Set<string>();let cursor:string|undefined;
+ for(let page=0;page<4;page++){
+  signal.throwIfAborted();
+  const list=result(await send('tools/list',cursor?{cursor}:{},false,useLegacy));
+  if(!Array.isArray(list.tools)||list.tools.length>200||rawTools.length+list.tools.length>240)throw Error('MCP tool inventory exceeds the supported discovery limit.');
+  rawTools.push(...list.tools);
+  if(list.nextCursor===undefined||list.nextCursor===null){cursor=undefined;break}
+  if(typeof list.nextCursor!=='string'||!list.nextCursor||list.nextCursor.length>1024||/[\x00-\x1f\x7f]/.test(list.nextCursor)||seenCursors.has(list.nextCursor))throw Error('Invalid or repeated MCP tools pagination cursor.');
+  cursor=list.nextCursor;seenCursors.add(cursor);
+ }
+ if(cursor)throw Error('MCP tool inventory has more than four pages; use a narrower server or tool set.');
+ const items=collectTools({tools:rawTools});
  return {items,call:async(tool:RemoteTool,args:Record<string,unknown>)=>result(await send('tools/call',{name:tool.name,arguments:args},false,useLegacy))};
 }
 export async function remoteTools(server:RemoteServer,token:string,signal:AbortSignal,transport=postRemote){return (await connection(server,token,signal,transport)).items}

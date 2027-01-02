@@ -11,3 +11,54 @@
 /* A lightweight capture surface: keep project state mounted, but avoid repainting
    the full timeline/monitor while the browser records and verifies local frames. */
 .editor[data-exporting=true]>.topbar,.editor[data-exporting=true]>.workspace,.editor[data-exporting=true]>.timelinePanel,.editor[data-exporting=true]>.details,.editor[data-exporting=true]>.bottom>.panel:first-child{display:none!important}.editor[data-exporting=true]>.bottom{display:block;max-width:620px;width:100%;margin:16px auto}.editor[data-exporting=true]>.status{max-width:620px;margin:8px auto}.editor[data-exporting=true]>.header{margin-bottom:0}@media(max-width:620px){.editor[data-exporting=true]>.workspace>.panel{display:none!important}.editor[data-exporting=true]>.bottom{margin:8px auto}}
+/* Compact, device-local workstation. */
+.editor{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;outline:none}
+.editor:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.header{display:flex;align-items:center;gap:12px;flex-direction:row;padding:0 2px 4px;margin:0}
+.header h1{font-size:clamp(22px,3vw,34px);line-height:1.1;letter-spacing:-.055em;margin:3px 0;font-weight:500}
+.header p{font-size:12px;margin:2px 0 0;line-height:1.45}
+.eyebrow{font-size:10px;letter-spacing:.12em}
+.private{padding:6px 9px;gap:4px;font-size:11px;border-radius:6px;align-self:center}
+.private small{font-size:10px}
+.topbar{padding:7px 9px;margin-bottom:0;border-radius:8px;align-items:center}
+.projectName{display:flex;align-items:center;gap:8px;flex:1;width:auto;max-width:360px}
+.projectName label{flex:none}.projectName input{margin:0!important}
+.editor .jumpExport{background:#dfc6e8;color:#24192a;border-color:#dfc6e8;font-weight:600}
+.editor .jumpExport:hover:not(:disabled){background:#f3e7f7;color:#24192a}
+.workspace{grid-template-columns:minmax(165px,.88fr) minmax(0,2.25fr) minmax(184px,1fr);gap:6px;align-items:stretch}
+.panel{border-radius:7px;padding:9px;gap:7px;background:#111014}
+.panelHead{padding-bottom:6px;min-height:24px}.monitorPanel{min-width:0}
+.monitor{height:clamp(230px,37vh,390px);min-height:200px;border-radius:4px}
+.transport button{min-height:30px}
+.bin,.inspector{min-height:0;max-height:clamp(330px,50vh,490px);overflow:auto;scrollbar-width:thin}
+.addMedia{min-height:48px!important}.asset{padding:5px;gap:5px}
+.assetThumb{width:42px;height:25px;object-fit:contain;flex:none;border-radius:3px;background:#08070a}
+.timelinePanel{margin:0;min-width:0}.timelinePanel>.panelHead .actions{justify-content:flex-end}
+.timelineScroll{padding:8px 9px 4px;border-radius:4px;max-height:180px;overflow:auto;scrollbar-width:thin}
+.timelineBody{box-sizing:border-box;min-width:100%}
+.ruler{cursor:ew-resize;touch-action:none;user-select:none;min-height:28px;height:28px}.ruler span{pointer-events:none}
+.track,.captionTrack{gap:0;border-inline:0}.track{min-height:56px;flex-wrap:nowrap}
+.editor .clip{box-sizing:border-box;flex-shrink:0;gap:2px;justify-content:flex-end;position:relative;min-height:56px;cursor:grab;background:#28213c}
+.editor .clip:active{cursor:grabbing}.editor .clip[draggable=true]{user-select:none}
+.editor .clip>img,.editor .clip>svg,.editor .clip>span,.editor .clip>small{pointer-events:none}
+.editor .clipThumb{display:block;width:100%;height:28px;object-fit:cover;object-position:center;border-radius:2px;background:#08070a;min-height:0}
+.editor .clip[data-drop=before]{box-shadow:inset 3px 0 #f2d4ff}.editor .clip[data-drop=after]{box-shadow:inset -3px 0 #f2d4ff}
+.editor .clip[aria-pressed=true]{border-width:2px}.bottom{margin:0;gap:6px}
+.resultHead{display:flex;align-items:center;justify-content:space-between;gap:8px}.resultHead strong{font-weight:600;color:var(--accent);font-size:12px}.resultHead button{min-height:28px;padding:4px 7px}
+.status,.error,.details{margin:0;padding:8px;line-height:1.45}.editor [aria-label="Local export"]{scroll-margin-top:12px}
+@media(max-width:950px){.workspace{grid-template-columns:minmax(140px,.72fr) minmax(0,1.8fr)}.inspector{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));max-height:none;overflow:visible}.monitor{height:clamp(220px,36vh,320px)}}
+@media(max-width:620px){
+ .editor{display:flex;flex-direction:column;gap:7px}.editor .workspace{display:contents}
+ .editor .header{order:0;align-items:center;gap:8px;flex-wrap:wrap}.editor .header h1{font-size:25px;margin:2px 0}.editor .header p{font-size:12px}
+ .private{font-size:11px;padding:4px 6px;white-space:normal}.private small{font-size:10px}
+ .topbar{order:1;align-items:stretch;flex-direction:column;gap:5px;padding:7px}.projectName{width:100%;max-width:none}
+ .topbar .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.topbar .actions button{min-height:36px;padding:4px 5px;font-size:12px}.topbar .jumpExport{grid-column:1/-1}
+ .monitorPanel{order:2}.monitor{height:clamp(190px,34vh,300px);min-height:180px}.timelinePanel{order:3}
+ .timelinePanel .panelHead .actions{justify-content:flex-start;width:100%}.timelinePanel .panelHead .actions small{width:auto}.timelinePanel .panelHead .actions button{font-size:11px;padding:5px 6px}.timelinePanel .panelHead .actions select{max-width:90px}
+ .ruler{height:31px;min-height:31px}.bin{order:4;max-height:none;overflow:visible}.inspector{order:5;display:flex;max-height:none;overflow:visible}.bottom{order:6;display:flex;flex-direction:column}
+ .status,.error{order:7}.details{order:8}.panel{padding:8px}.editor .clip{min-height:52px}.asset strong{white-space:nowrap}
+}
+.editor[data-exporting=true]{display:block}
+.editor[data-exporting=true]>.workspace>.panel{display:none!important}
+.editor[data-exporting=true]>.header{padding:0;display:flex}
+.editor[data-exporting=true]>.bottom{margin:10px auto}

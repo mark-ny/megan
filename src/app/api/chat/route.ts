@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     if(request.autoTools&&request.accountId&&request.provider==='openrouter'){
       const accountId=request.accountId;
       const [local,external,connected]=await Promise.allSettled([listPlugins(accountId),readExternal(accountId),connectorStatus(accountId)]);
-      inventory={installed:local.status==='fulfilled'?local.value:[],servers:external.status==='fulfilled'?external.value.plugins.flatMap(p=>p.servers.map(s=>({pluginId:p.id,serverId:s.id}))):[],connectors:connected.status==='fulfilled'?connected.value.filter(c=>c!=='google-drive-save'):[]};
+      inventory={installed:local.status==='fulfilled'?local.value:[],servers:external.status==='fulfilled'?external.value.plugins.flatMap(p=>p.servers.map(s=>({pluginId:p.id,serverId:s.id,label:p.name}))):[],connectors:connected.status==='fulfilled'?connected.value.filter(c=>c!=='google-drive-save'):[]};
     }
 
     access = resolveChatAccess({

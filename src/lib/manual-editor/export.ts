@@ -1,5 +1,5 @@
 /** Browser-local playback/canvas export. No provider, worker, URL fetch or server path. */
-import {clipDuration,projectDuration,validateProject,type Project,type Clip} from './timeline';
+import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,type Project,type Clip} from './timeline';
 import {inspectMedia,disposeMedia,type LocalAsset} from './media';
 
 export type ManualExportExtension='mp4'|'webm';
@@ -23,6 +23,11 @@ function supportedFormats(){
 export function manualExportSupport():ManualExportSupport{
   const format=typeof HTMLVideoElement!=='undefined'&&typeof HTMLVideoElement.prototype.requestVideoFrameCallback==='function'?supportedFormats()[0]:undefined;
   return format?{supported:true,...format,experimental720:typeof HTMLVideoElement!=='undefined'&&typeof HTMLVideoElement.prototype.requestVideoFrameCallback==='function'}:{supported:false,mime:null,extension:null,experimental720:false,reason:'This browser does not support the required canvas/audio recording formats. Use a supported desktop browser or download the project and edit locally.'};
+}
+/** Some browsers advertise canvas recording yet lack the Canvas 2D filter API. */
+export function manualColorAdjustmentsSupported():boolean{
+ if(typeof document==='undefined')return false;
+ try{const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d');if(!ctx||!('filter' in ctx))return false;ctx.filter='brightness(0.5)';return ctx.filter!=='none';}catch{return false;}
 }
 export function manualDimensions(aspect:Project['aspect'],height:360|720){
   if(height!==360&&height!==720)throw Error('Select 360p or 720p export.');
@@ -51,18 +56,33 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
   try{
     ctx.setTransform(1,0,0,1,0,0);
     ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+    if('filter' in ctx)ctx.filter='none';
     ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
     if(video&&video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0){
-      const scale=Math.min(w/video.videoWidth,h/video.videoHeight);
+      // Clip visual settings use output-relative coordinates and the same frame graph
+      // for preview and export, so changing resolution does not change framing.
+      const visual=locatePlayhead(project,outputMs)?.clip.visual??DEFAULT_CLIP_VISUAL;
+      const scale=(visual.fit==='cover'?Math.max(w/video.videoWidth,h/video.videoHeight):Math.min(w/video.videoWidth,h/video.videoHeight))*visual.scale;
       const vw=video.videoWidth*scale,vh=video.videoHeight*scale;
-      ctx.drawImage(video,(w-vw)/2,(h-vh)/2,vw,vh);
+      ctx.save();
+      try{
+        ctx.translate(w/2+visual.x*w,h/2+visual.y*h);
+        if(visual.rotation)ctx.rotate(visual.rotation*Math.PI/180);
+        ctx.globalAlpha=visual.opacity;
+        if(visual.brightness!==1||visual.contrast!==1||visual.saturation!==1){
+          // All values originate in bounded numeric project fields, not CSS supplied by users.
+          if(!('filter' in ctx))throw Error('This browser does not support clip color adjustments. Reset color adjustments or use a supported browser.');
+          ctx.filter='brightness('+visual.brightness+') contrast('+visual.contrast+') saturate('+visual.saturation+')';
+        }
+        ctx.drawImage(video,-vw/2,-vh/2,vw,vh);
+      }finally{ctx.restore();}
     }
     const active=project.captions.filter(c=>c.startMs<=outputMs&&outputMs<c.endMs);
     if(!active.length)return;
-    const text=active.map(c=>c.text).join(' ');
+    const text=active.map(c=>c.text).join(' '),style=active[0].style??DEFAULT_CAPTION_STYLE;
     const short=Math.min(w,h), margin=Math.ceil(short*.075);
     const maxWidth=w-margin*2;
-    let fontSize=Math.max(12,Math.round(short*.061)), lines:string[]=[];
+    let fontSize=Math.max(12,Math.round(short*.061*style.fontScale)), lines:string[]=[];
     const maxPanelHeight=h*.36;
     for(;;){
       ctx.font='600 '+fontSize+'px Arial, sans-serif';
@@ -83,9 +103,9 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
     }
     const panelH=shown.length*lineHeight+padding*2;
     const panelW=Math.min(maxWidth,Math.ceil(Math.max(...shown.map(l=>ctx.measureText(l).width))+padding*2));
-    const x=(w-panelW)/2,y=h-Math.ceil(h*.12)-panelH;
-    ctx.fillStyle='rgba(8,10,15,0.88)';ctx.fillRect(x,y,panelW,panelH);
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';
+    const x=(w-panelW)/2,y=style.position==='top'?Math.ceil(h*.12):style.position==='center'?(h-panelH)/2:h-Math.ceil(h*.12)-panelH;
+    ctx.fillStyle=style.background;ctx.globalAlpha=style.backgroundOpacity;ctx.fillRect(x,y,panelW,panelH);ctx.globalAlpha=1;
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=style.color;
     for(let i=0;i<shown.length;i++)ctx.fillText(shown[i],w/2,y+padding+lineHeight*(i+.5),maxWidth-padding*2);
   }finally{ctx.restore();}
 }

@@ -88,6 +88,8 @@ export default function ReferenceEditor({accountId,keyAvailable,active,onJobStat
  const features=pinInfo?.features,canUseV2=Boolean(features?.editPlanVersions.includes(2)),hasRamp=Boolean(features?.speedRamps&&quality==='standard');
  const valid:boolean=validPlan(plan,sourceObservation,aspect,limits,planVersion,features,quality),unchanged=samePlan(plan,previewed);
  const locked=Boolean(busy||job&&pending(job)),hasUpload=uploaded.length>0,canPlan=Boolean(accountId&&keyAvailable&&source&&refs.length&&rights&&providerConsent&&brief.trim()&&!locked&&!lost&&!ambiguous&&selectedWorker&&(!capabilityLoading||pinInfo)&&inspected&&!inspecting&&!localIssue&&(!unknownMetadata||quality==='standard'&&unknownAck));
+ const allAnalysed=Boolean(source&&uploaded.length===1+refs.length&&uploaded.some(x=>x.file===source&&x.asset.role==='source')&&refs.every(f=>uploaded.some(x=>x.file===f&&x.asset.role==='reference')));
+ const canRetryPlan=Boolean(allAnalysed&&accountId&&keyAvailable&&providerConsent&&rights&&brief.trim()&&!locked&&!lost&&!ambiguous&&pinInfo?.features.editPlanVersions.includes(planVersion));
  const canFinal=Boolean(valid&&unchanged&&media&&job?.status==='completed'&&job.mode==='preview'&&review&&(review.verdict==='pass'||acceptIssues)&&!locked&&!lost&&!ambiguous);
  function clearMedia(){if(mediaUrl.current)URL.revokeObjectURL(mediaUrl.current);mediaUrl.current='';setMedia('');}
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort();session.current=null;if(mediaUrl.current)URL.revokeObjectURL(mediaUrl.current);};},[]);
@@ -172,8 +174,13 @@ export default function ReferenceEditor({accountId,keyAvailable,active,onJobStat
   if(mode==='review'&&data.review?.verdict==='pass'&&!samePlan(data.plan,previousPlan))throw Error('Review changed the approved timeline on a PASS. Existing preview preserved; request another review.');
   return data;
  }
+ function retryPlan(){if(!canRetryPlan||!allAnalysed)return;void perform('Retrying verified free model timeline',async signal=>{
+  // A completed analysis already has the worker asset IDs. Do not touch the
+  // upload path, switch workers, or invalidate the existing media receipts.
+  const decision=await decide('plan',uploaded,signal);setPlan(decision.plan);setModel(decision.model);
+ });}
  function start(){void perform('Connecting to selected worker (free hosts can take up to 90 seconds)',async signal=>{
-  if(!canPlan||!source)return;invalidate();setPlan(null);setJob(null);setModel('');
+  if(!canPlan||!source||allAnalysed)return;invalidate();setPlan(null);setJob(null);setModel('');
   const all=[...uploaded],files=[source,...refs];
   const c=await connection(signal);
   if(!c.features.editPlanVersions.includes(planVersion))throw Error('Professional creative features are unavailable on the pinned worker. Select Basic explicitly before uploading.');
@@ -187,7 +194,7 @@ export default function ReferenceEditor({accountId,keyAvailable,active,onJobStat
    let asset:Observation;try{asset=checkObservation(data.asset,role)}catch(e){setAmbiguous(true);throw Error('Upload receipt was invalid. No automatic retry. '+message(e));}all.push({file:files[i],asset});setUploaded([...all]);
    const issue=assetBounds({bytes:files[i].size,...asset},c.limits);if(issue){setAmbiguous(true);throw Error('The uploaded footage exceeds the selected worker limits. Discard the edit. '+issue);}
   }
-  setBusy('Requesting free model timeline');
+  setBusy('Requesting timeline from verified free models');
   const decision=await decide('plan',all,signal);setPlan(decision.plan);setModel(decision.model);
  });}
  async function submit(p:EditPlan,mode:Job['mode'],signal:AbortSignal){
@@ -263,15 +270,15 @@ export default function ReferenceEditor({accountId,keyAvailable,active,onJobStat
  <label htmlFor="edit-aspect">Output format</label><select id="edit-aspect" value={aspect} onChange={e=>setAspect(e.target.value as Aspect)}><option>9:16</option><option>16:9</option><option>1:1</option></select></fieldset>
  <div className={styles.consent}><p><ShieldCheck size={15}/> <strong>Private processing & consent</strong></p>
  <label><input type="checkbox" checked={rights} disabled={locked||hasUpload||Boolean(pinInfo)} onChange={e=>setRights(e.target.checked)}/> I have permission to edit the source and study the references. Upload these files to the selected private editing worker for analysis and rendering.</label>
- <label><input type="checkbox" checked={providerConsent} disabled={locked||Boolean(plan)} onChange={e=>{setProviderConsent(e.target.checked);if(!e.target.checked)setVisualConsent(false);}}/> Send my brief and timing/format metadata to a verified free OpenRouter model for planning and review.</label>
- <label><input type="checkbox" checked={visualConsent} disabled={locked||!providerConsent||Boolean(plan)} onChange={e=>setVisualConsent(e.target.checked)}/> Optional: also share bounded sampled JPEG contact sheets with a free vision model; never full video. Without this, review is metadata-only.</label>
+ <label><input type="checkbox" checked={providerConsent} disabled={locked||Boolean(plan)} onChange={e=>{setProviderConsent(e.target.checked);if(!e.target.checked)setVisualConsent(false);}}/> Send my brief and timing/format metadata to compatible verified free OpenRouter models for planning and review. If one is unavailable, the next verified free model may be tried.</label>
+ <label><input type="checkbox" checked={visualConsent} disabled={locked||!providerConsent||Boolean(plan)} onChange={e=>setVisualConsent(e.target.checked)}/> Optional: also share bounded sampled JPEG contact sheets with compatible verified free vision models; never full video. Without this, review is metadata-only.</label>
  <label><input type="checkbox" checked={autoRevision} disabled={locked||Boolean(plan)} onChange={e=>setAutoRevision(e.target.checked)}/> Allow one automatic revision and a second review if the first preview needs improvement.</label>
  <p className={styles.micro}>No automatic music, posting or paid generation. Provider quotas and private worker storage limits apply. Download before leaving; edit jobs are tab-scoped.</p>
  </div>
  <p className={styles.micro}>OpenRouter: {keyAvailable?'Saved key available':'Saved key required'}. <WorkspaceToolLink href="/workspace?connections=1">Connections ↗</WorkspaceToolLink></p>
  {error&&<p className={styles.notice} role="alert">{error}</p>}
  {!plan&&<div className={styles.info}><strong>Creative timeline</strong>{!pinInfo?<><small>Basic v1 is available by default. Check the selected worker before choosing captions or discrete speed ramps. Checking creates a private editing session but uploads no footage.</small><button type="button" className={styles.subtle} disabled={!canPlan} onClick={checkCreative}>Check professional features</button></>:<><fieldset disabled={locked||lost||ambiguous}><label><input type="radio" name="edit-version" checked={planVersion===1} onChange={()=>{setPlanVersion(1);setError('')}}/> Basic cut · v1</label><label><input type="radio" name="edit-version" checked={planVersion===2} disabled={!canUseV2} onChange={()=>{setPlanVersion(2);setError('')}}/> Professional timeline · v2</label></fieldset><small>{canUseV2?(hasRamp?'Captions and one 3–4 step speed ramp available.':'Captions available; this worker has not advertised speed ramps.'):'Professional creative features are unavailable on this worker. You can explicitly continue with Basic v1; no automatic downgrade.'}</small></>}</div>}
- {!plan&&<button className={styles.primary} disabled={!canPlan||Boolean(pinInfo&&!features?.editPlanVersions.includes(planVersion))} onClick={start}><Upload size={16}/> Analyse & plan edit</button>}
+ {!plan&&(allAnalysed?<><p className={styles.micro}>Analysis is ready on the pinned worker. Retry planning without uploading footage again. Keep this tab open; files are available only until worker retention expires.</p><button className={styles.primary} disabled={!canRetryPlan} onClick={retryPlan}><Scissors size={16}/> Retry free edit plan (no upload)</button></>:<button className={styles.primary} disabled={!canPlan||Boolean(pinInfo&&!features?.editPlanVersions.includes(planVersion))} onClick={start}><Upload size={16}/> Analyse & plan edit</button>)}
  {uploaded.length>0&&<><h4>Actual worker observations</h4>{uploaded.map(item=><Analysis key={item.asset.id} item={item}/>)}</>}
  {(source||pinInfo)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={discard}><Trash2 size={14}/> Discard private edit</button>}
  {(pinInfo||lost||ambiguous)&&<button className={styles.subtle} disabled={Boolean(busy)} onClick={forget}>Clear local receipt (does not delete remote files)</button>}

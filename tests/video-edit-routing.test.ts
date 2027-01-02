@@ -165,3 +165,30 @@ test('actual local HTTP routing proof with provider/account and profile endpoint
     const denied=await post('plan',{...input,workerId:'render',workerToken:x.token});assert.equal(denied.status,401);
   }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test('same pinned receipt supports retry after all models return 503; successful route can return rotated verified free model',async()=>{
+ const fallback='prime-intellect/intellect-4:free';
+ const requested:string[]=[];
+ let available=false;
+ const catalog=(id:string)=>({id,pricing:{prompt:'0',completion:'0'},architecture:{input_modalities:['text'],output_modalities:['text']},supported_parameters:['response_format','structured_outputs','tools']});
+ const f=fixture({decide:(v,k,o)=>createEditDecision(v,k,{...o,fetcher:async(url,init)=>{
+    if(String(url).endsWith('/models'))return Response.json({data:[catalog(FREE_TEXT_MODEL),catalog(fallback)]});
+    const body=JSON.parse(String(init?.body));
+    requested.push(body.model);
+    assert.deepEqual(JSON.parse(body.messages[1].content).assets,[source,ref]);
+    assert.doesNotMatch(String(init?.body),/workerToken|account-a/);
+    if(body.model===FREE_TEXT_MODEL)return new Response('',{status:429});
+    if(!available)return new Response('',{status:503});
+    return Response.json({model:fallback,choices:[{finish_reason:'stop',message:{content:JSON.stringify({plan})}}]});
+ }})});
+ const receipt=await session(f.routes,{quality:'standard',assets:declare});
+ const body={...input,workerId:receipt.workerId,workerToken:receipt.token};
+ const unavailable=await f.routes.plan(request(body));
+ assert.equal(unavailable.status,503);
+ assert.match((await unavailable.json()).error,/Retry without reuploading/);
+ available=true;
+ const retried=await f.routes.plan(request(body));
+ assert.equal(retried.status,200);assert.deepEqual(await retried.json(),{plan,model:fallback});
+ assert.deepEqual(requested,[FREE_TEXT_MODEL,fallback,FREE_TEXT_MODEL,fallback]);
+ assert.deepEqual(f.calls.workers.map(x=>x.url),[railUrl+'/v1/capabilities']);
+});

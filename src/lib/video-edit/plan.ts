@@ -4,6 +4,11 @@ import {fitsDimensions,type WorkerProfile} from "./profiles";
 import type {EditFeatures,EditPlanVersion} from "./features";
 export const FREE_TEXT_MODEL = 'z-ai/glm-5.3:free';
 export const FREE_VISION_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
+// Exact provider-qualified IDs, in preference order. Each must additionally pass
+// the live catalog price, modality and structured-output checks before any call.
+export const FREE_EDIT_TEXT_MODELS = [FREE_TEXT_MODEL, 'prime-intellect/intellect-4:free', FREE_VISION_MODEL, 'particle-ai/particle-1:free', 'liquid/lfm-3-1.7b:free'] as const;
+export const FREE_EDIT_VISION_MODELS = [FREE_VISION_MODEL, 'particle-ai/particle-1:free'] as const;
+const candidates = (vision:boolean):readonly string[] => vision?FREE_EDIT_VISION_MODELS:FREE_EDIT_TEXT_MODELS;
 export type Aspect = '9:16' | '16:9' | '1:1';
 export type AssetObservation = {
   id: string; role: 'source' | 'reference' | 'preview'; durationMs: number;
@@ -197,7 +202,7 @@ export function validateEditDecisionInput(input:unknown,profile?:WorkerProfile,f
 
 export function validateEditDecision(value:unknown,input:EditDecisionInput,profile?:WorkerProfile,features?:EditFeatures):EditDecision {
   const v=record(value,['plan','model','review'],input.mode==='review'?['plan','model','review']:['plan','model']);
-  const model=member(v.model,[input.frames?.length?FREE_VISION_MODEL:FREE_TEXT_MODEL]);
+  const model=member(v.model,candidates(!!input.frames?.length));
   const plan=validateEditPlan(v.plan,input.assets.find(a=>a.role==='source')!,input.aspect,profile,input.planVersion??1,features);
   if(input.mode==='plan'){
     if(v.review!==undefined) return fail('Unexpected review.');
@@ -238,26 +243,33 @@ async function responseJson(res:Response,maxBytes:number):Promise<unknown> {
 }
 function httpError(res:Response):never {
   if([401,403].includes(res.status)) throw new EditDecisionError(401,'The saved OpenRouter key was rejected.');
+  if(res.status===402) throw new EditDecisionError(403,'The provider requires account credit or authorization. No model requiring payment will be used.');
   if(res.status===429) throw new EditDecisionError(429,'Free model quota is currently exhausted. Please try later.');
   throw new EditDecisionError(503,'The verified free model is temporarily unavailable. No paid fallback was used.');
 }
 function object(value:unknown): Record<string,unknown>|undefined {
   return value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
 }
-async function verifyFree(model:string,vision:boolean,fetcher:typeof fetch,signal:AbortSignal):Promise<void>{
+async function verifiedFreeModels(vision:boolean,fetcher:typeof fetch,signal:AbortSignal):Promise<string[]>{
   const res=await fetcher(api+'/models',{method:'GET',redirect:'error',cache:'no-store',signal});
   if (!res.ok) httpError(res);
   const data=object(await responseJson(res,8*1024*1024))?.data;
   if(!Array.isArray(data)) throw new EditDecisionError(503,'Live free-model catalog is unavailable.');
-  const entry=data.map(object).find(x=>x?.id===model);
-  const prices=object(entry?.pricing), arch=object(entry?.architecture);
+  const entries=data.map(object);
   const zero=(x:unknown)=>typeof x==='string' && /^0(?:\.0+)?(?:e[+-]?\d+)?$/i.test(x);
-  const supports=entry?.supported_parameters;
-  if(!prices||!zero(prices.prompt)||!zero(prices.completion)||!Object.values(prices).every(zero)||
-    !Array.isArray(supports)||!supports.includes('response_format')||!supports.includes('structured_outputs')||
-    !supports.includes('tools') || !Array.isArray(arch?.input_modalities) || !arch.input_modalities.includes(vision?'image':'text')||
-    !Array.isArray(arch.output_modalities)||!arch.output_modalities.includes('text'))
-    throw new EditDecisionError(503,'Selected model is no longer verified free and capable. No paid fallback was used.');
+  const checked=candidates(vision).filter(model=>{
+    // Ambiguous duplicate catalog entries fail closed.
+    const matches=entries.filter(x=>x?.id===model);
+    if(matches.length!==1)return false;
+    const entry=matches[0],prices=object(entry?.pricing),arch=object(entry?.architecture);
+    const supports=entry?.supported_parameters;
+    return !!prices&&zero(prices.prompt)&&zero(prices.completion)&&Object.values(prices).every(zero)&&
+      Array.isArray(supports)&&supports.includes('response_format')&&supports.includes('structured_outputs')&&
+      Array.isArray(arch?.input_modalities)&&arch.input_modalities.includes('text')&&(!vision||arch.input_modalities.includes('image'))&&
+      Array.isArray(arch.output_modalities)&&arch.output_modalities.includes('text');
+  });
+  if(!checked.length)throw new EditDecisionError(503,'No compatible editing model is currently verified free. No paid fallback was used.');
+  return checked;
 }
 const stringSchema={type:'string'};
 const planSchema={
@@ -293,11 +305,11 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
   const verified=validateEditDecisionInput(input,options?.profile,options?.features);
   const professional=verified.planVersion===2;
   if(typeof apiKey!=='string'||!apiKey.trim()||apiKey.length>4000) throw new EditDecisionError(401,'Connect an OpenRouter key first.');
-  const vision=!!verified.frames?.length, model=vision?FREE_VISION_MODEL:FREE_TEXT_MODEL;
+  const vision=!!verified.frames?.length;
   const fetcher=options?.fetcher??fetch;
-  const signal=AbortSignal.any([AbortSignal.timeout(45000), ...(options?.signal?[options.signal]:[])]);
+  const signal=AbortSignal.any([AbortSignal.timeout(50000), ...(options?.signal?[options.signal]:[])]);
   try{
-    await verifyFree(model,vision,fetcher,signal);
+    const models=await verifiedFreeModels(vision,fetcher,AbortSignal.any([signal,AbortSignal.timeout(8000)]));
     const metadata={mode:verified.mode,brief:verified.brief,aspect:verified.aspect,assets:verified.assets,
       ...(professional?{planVersion:2,professionalLimits:{maxRamps:options?.features?.speedRamps&&options.profile?.workerId!=='render'?1:0,maxCaptions:options?.profile?.workerId==='render'?2:3,rampStepMinMs:300,captionMinMs:400,captionMaxCharacters:36}}:{}),
       previousPlan:verified.previousPlan,preview:verified.preview,
@@ -310,7 +322,15 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
     const schema={type:'object',additionalProperties:false,required:verified.mode==='review'?['plan','review']:['plan'],
       properties:{plan:professional?professionalSchema(options?.profile,options?.features):planSchema,...(verified.mode==='review'?{review:reviewSchema}:{})}};
     const guidance=creativeGuidance(verified.brief,verified.mode==='review'?'edit-review':'edit-plan',4000);
-    const res=await fetcher(api+'/chat/completions',{method:'POST',redirect:'error',cache:'no-store',signal,
+    // The route has a 120s limit and v2 can take up to 60s to check its worker.
+    // A shared 50s planning budget plus 22s per candidate allows rotation even
+    // if a provider stalls. Account/auth errors and cancellation stop promptly.
+    const failures:EditDecisionError[]=[];
+    for(const model of models){
+      if(signal.aborted)break;
+      const attempt=AbortSignal.any([signal,AbortSignal.timeout(22000)]);
+      try{
+      const res=await fetcher(api+'/chat/completions',{method:'POST',redirect:'error',cache:'no-store',signal:attempt,
       headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
       body:JSON.stringify({model,
         provider:{allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0,image:0,request:0}},
@@ -332,6 +352,19 @@ export async function createEditDecision(input:unknown,apiKey:string,options?:Fe
     }catch{
       throw new EditDecisionError(502,'Free model produced an invalid or incomplete edit decision. No edit was rendered.');
     }
+      }catch(e){
+        // Never retry invalid credentials, account/payment requirements, or a
+        // user cancellation. All other attempts remain bounded and free-only.
+        if(signal.aborted)break;
+        if(e instanceof EditDecisionError && (e.status===401||e.status===403))throw e;
+        failures.push(e instanceof EditDecisionError?e:new EditDecisionError(attempt.aborted?504:503,'Free editing model failed.'));
+      }
+    }
+    if(signal.aborted)throw new EditDecisionError(504,'Free edit decision timed out or was cancelled.');
+    // Preserve a useful status when all compatible models failed identically;
+    // mixed service failures are reported as a temporary retryable outage.
+    const status=failures.length&&failures.every(f=>f.status===failures[0].status)?failures[0].status:503;
+    throw new EditDecisionError(status,'No verified free model completed the editing decision. No paid fallback was used.');
   }catch(e){
     if(e instanceof EditDecisionError) throw e;
     if(signal.aborted) throw new EditDecisionError(504,'Free edit decision timed out or was cancelled.');
