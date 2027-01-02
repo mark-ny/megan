@@ -3,6 +3,7 @@ import {validateAssetAttribution,type AssetAttribution} from "./asset-attributio
 import {validateAudioVolumeKeys,validateAudioVolumeKey,audioVolumeTick,type AudioVolumeKey} from "./audio-volume-keyframes";
 import {validateMotionKeys,splitMotionKeys,motionTransformAt,motionTick,MOTION_FIELDS,MAX_PROJECT_MOTION_KEYS,type MotionKeyframe} from "./motion-keyframes";
 import {DEFAULT_CAPTION_EXTRAS,CAPTION_FONTS,CAPTION_WEIGHTS,CAPTION_ALIGNMENTS,CAPTION_ANIMATIONS,CAPTION_EASINGS,type CaptionExtras} from './caption-style';
+import {validateChromaKey,type ChromaKey} from './chroma-key';
 export type Aspect='9:16'|'16:9'|'1:1';
 export type Speed=0.5|1|1.5|2;
 export type ClipVisual={fit:'contain'|'cover';scale:number;x:number;y:number;rotation:number;opacity:number;brightness:number;contrast:number;saturation:number};
@@ -21,7 +22,7 @@ export type ImageCrop={left:number;top:number;right:number;bottom:number};
 export const MIN_IMAGE_OVERLAY_SCALE=.1,MAX_IMAGE_OVERLAY_SCALE=5;
 export const DEFAULT_IMAGE_CROP:Readonly<ImageCrop>=Object.freeze({left:0,top:0,right:0,bottom:0});
 export type ImageOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual;crop?:ImageCrop;motionKeys?:MotionKeyframe[]};
-export type VideoOverlay={crop?:ImageCrop;hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
+export type VideoOverlay={chromaKey?:ChromaKey;crop?:ImageCrop;hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
 export type AudioTrack={volumeKeys?:AudioVolumeKey[];muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
@@ -254,16 +255,23 @@ function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:num
 function validateVideoOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:number):VideoOverlay[]{
  if(!Array.isArray(value)||value.length>MAX_VIDEO_OVERLAYS)return fail('A project supports one independent video overlay.');
  return value.map(o=>{
-  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual','hidden','locked','crop']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual','hidden','locked','crop','chromaKey']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='video')return fail('Video overlay requires an attached local video.');
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs),span=outMs-inMs;
   if(span<MIN_CLIP_MS||span>MAX_VIDEO_OVERLAY_MS||startMs+span>limit)return fail('Video overlay must span 0.1–6 seconds within the base video timeline.');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'crop')?{crop:validateVideoCrop(v.crop)}:{}),...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
+  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'chromaKey')?{chromaKey:validateChromaKey(v.chromaKey)}:{}),...(Object.hasOwn(v,'crop')?{crop:validateVideoCrop(v.crop)}:{}),...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
 }
 export function upsertVideoOverlay(project:Project,layer:VideoOverlay,assets:readonly AssetMetadata[]):Project{
- const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=preserveLayerFlags({...layer,...(previous?.visual&&!Object.hasOwn(layer,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(layer,'crop')?{crop:previous.crop}:{})},previous);
+ const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=preserveLayerFlags({...layer,...(previous?.visual&&!Object.hasOwn(layer,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(layer,'crop')?{crop:previous.crop}:{}),...(previous?.chromaKey&&!Object.hasOwn(layer,'chromaKey')?{chromaKey:previous.chromaKey}:{})},previous);
  return validateProject({...p,videoOverlays:previous?layers.map(o=>o.id===layer.id?next:o):[...layers,next]},assets);
+}
+export function updateVideoOverlayChromaKey(project:Project,layerId:string,key:ChromaKey|null,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),layer=p.videoOverlays?.find(o=>o.id===layerId);
+ if(!layer)return fail('Video overlay is no longer on the timeline.');
+ assertLayerUnlocked(layer);
+ const {chromaKey:_,...rest}=layer,next=key===null?rest:{...rest,chromaKey:validateChromaKey(key)};
+ return validateProject({...p,videoOverlays:p.videoOverlays?.map(o=>o.id===layerId?next:o)},assets);
 }
 /** Cropping is static source geometry, independent of timing or motion keys. */
 export function updateVideoOverlayCrop(project:Project,layerId:string,crop:ImageCrop|null,assets:readonly AssetMetadata[]):Project{

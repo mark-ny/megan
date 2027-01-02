@@ -4,9 +4,11 @@
 import {videoCropGeometry} from './video-crop-geometry';
 import {DEFAULT_CLIP_VISUAL,MAX_VIDEO_OVERLAY_MS,assetKind,videoOverlayDuration,type Project,type VideoOverlay} from './timeline';
 import type {LocalAsset} from './media';
+import {createChromaProcessor,chromaSettingsKey,type ChromaProcessor} from './chroma-key';
+import {loadCreativeBloodKernel} from './creative-blood';
 export const VIDEO_OVERLAY_FPS=24,VIDEO_OVERLAY_CACHE_BYTES=48*1024*1024,VIDEO_OVERLAY_LONG_EDGE=480;
-export type VideoOverlayFrames={key:string;frames:ImageBitmap[];width:number;height:number};
-export function videoOverlayKey(layer:VideoOverlay){return [layer.assetId,layer.inMs,layer.outMs].join(':')}
+export type VideoOverlayFrames={key:string;frames:ImageBitmap[];width:number;height:number;chromaEngine?:ChromaProcessor['engine']};
+export function videoOverlayKey(layer:VideoOverlay){return [layer.assetId,layer.inMs,layer.outMs,...(layer.chromaKey?['chroma',chromaSettingsKey(layer.chromaKey)]:[])].join(':')}
 export function videoOverlayFrameIndex(layer:VideoOverlay,outputMs:number,count:number):number{
  if(!Number.isFinite(outputMs)||count<1||outputMs<layer.startMs||outputMs>=layer.startMs+videoOverlayDuration(layer))return -1;
  return Math.min(count-1,Math.floor((outputMs-layer.startMs)*VIDEO_OVERLAY_FPS/1000));
@@ -55,20 +57,32 @@ export async function loadVideoOverlayFrames(project:Project,assets:ReadonlyMap<
   if(!Number.isFinite(actual)||Math.abs(actual-asset.meta.durationMs)>100||video.videoWidth!==asset.meta.width||video.videoHeight!==asset.meta.height||layer.outMs>actual+1)throw Error('Video overlay native metadata does not match the selected trim.');
   const plan=videoOverlayCachePlan(video.videoWidth,video.videoHeight,videoOverlayDuration(layer));
   canvas.width=plan.width;canvas.height=plan.height;
-  const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Video overlay canvas is unavailable.');
+  // Keyed frames cache their alpha once before preview/recording. The
+  // ordinary opaque path retains its exact context and native draw.
+  const ctx=canvas.getContext('2d',layer.chromaKey?{alpha:true,willReadFrequently:true}:{alpha:false});if(!ctx)throw Error('Video overlay canvas is unavailable.');
+  let chroma:ChromaProcessor|undefined;
+  if(layer.chromaKey){
+   const kernel=await loadCreativeBloodKernel(signal).catch(()=>undefined);
+   check(signal);
+   chroma=createChromaProcessor(layer.chromaKey,kernel);
+  }
   for(let i=0;i<plan.count;i++){
    check(signal);
    // Sample at the center of each output frame interval, never beyond trim.
    const at=(Math.min(layer.outMs-1,layer.inMs+(i+.5)*1000/VIDEO_OVERLAY_FPS))/1000;
    if(Math.abs(video.currentTime-at)>.001||video.seeking)await wait(video,'seeked',signal,()=>{video.currentTime=at});
    if(video.readyState<2||video.seeking||Math.abs(video.currentTime-at)>.08)throw Error('Video overlay trim could not be decoded accurately.');
+   // A decoded video frame may already contain transparent pixels. Never
+   // composite those against the prior keyed cache frame.
+   if(chroma)ctx.clearRect(0,0,plan.width,plan.height);
    ctx.drawImage(video,0,0,plan.width,plan.height);
+   if(chroma){const data=ctx.getImageData(0,0,plan.width,plan.height);chroma.apply(data.data);ctx.putImageData(data,0,0);}
    const bitmap=await snapshot(canvas,signal);
    if(signal.aborted){bitmap.close();check(signal)}
    frames.push(bitmap);
    if(i%8===7)await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
-  check(signal);return {key:videoOverlayKey(layer),frames,width:plan.width,height:plan.height};
+  check(signal);return {key:videoOverlayKey(layer),frames,width:plan.width,height:plan.height,...(chroma?{chromaEngine:chroma.engine}:{})};
  }catch(error){for(const frame of frames)frame.close();throw error}
  finally{clearTimeout(deadline);parent?.removeEventListener('abort',abort);video.pause();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);canvas.width=0;canvas.height=0}
 }

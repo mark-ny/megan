@@ -1,12 +1,14 @@
 'use client';
 import VideoCropControls from './VideoCropControls';
+import ChromaKeyControls from './ChromaKeyControls';
+import type {ChromaKey,ChromaProcessor} from '@/lib/manual-editor/chroma-key';
 import {useEffect,useState} from 'react';
 import {Film,Trash2} from 'lucide-react';
 import {DEFAULT_CLIP_VISUAL,videoOverlayDuration,MAX_VIDEO_OVERLAY_MS,MIN_CLIP_MS,moveVideoOverlay,type AssetMetadata,type ClipVisual,type Project,type VideoOverlay,type ImageCrop} from '@/lib/manual-editor/timeline';
 import styles from './manual-editor.module.css';
 const seconds=(ms:number)=>(ms/1000).toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
 const millis=(s:string)=>{if(!s.trim()||!Number.isFinite(Number(s)))throw Error('Enter valid seconds.');return Math.round(Number(s)*1000)};
-export function VideoOverlayInspector({layer,asset,duration,disabled,onApply,onCrop,onRemove,onError}:{layer:VideoOverlay;asset:AssetMetadata;duration:number;disabled:boolean;onApply:(next:VideoOverlay)=>void;onCrop:(crop:ImageCrop|null)=>void;onRemove:()=>void;onError:(error:unknown)=>void}){
+export function VideoOverlayInspector({layer,asset,duration,disabled,onApply,onCrop,onChroma,chromaEngine,onRemove,onError}:{layer:VideoOverlay;asset:AssetMetadata;duration:number;disabled:boolean;onApply:(next:VideoOverlay)=>void;onCrop:(crop:ImageCrop|null)=>void;onChroma:(key:ChromaKey|null)=>void;chromaEngine?:ChromaProcessor['engine'];onRemove:()=>void;onError:(error:unknown)=>void}){
  const [start,setStart]=useState(seconds(layer.startMs)),[sourceIn,setIn]=useState(seconds(layer.inMs)),[sourceOut,setOut]=useState(seconds(layer.outMs)),[visual,setVisual]=useState<ClipVisual>(layer.visual??DEFAULT_CLIP_VISUAL);
  useEffect(()=>{setStart(seconds(layer.startMs));setIn(seconds(layer.inMs));setOut(seconds(layer.outMs));setVisual(layer.visual??DEFAULT_CLIP_VISUAL)},[layer]);
  function apply(){try{onApply({...layer,startMs:millis(start),inMs:millis(sourceIn),outMs:millis(sourceOut),visual})}catch(e){onError(e)}}
@@ -20,6 +22,7 @@ export function VideoOverlayInspector({layer,asset,duration,disabled,onApply,onC
   <button type="button" disabled={disabled} onClick={()=>setVisual({...DEFAULT_CLIP_VISUAL,scale:.5})}>Reset V2 transform</button>
   <button type="button" disabled={disabled} onClick={apply}>Apply video overlay settings</button>
   <VideoCropControls kind="overlay" crop={layer.crop} disabled={disabled} onApply={onCrop} onError={onError}/>
+  <ChromaKeyControls value={layer.chromaKey} hidden={!!layer.hidden} disabled={disabled} engine={chromaEngine} onApply={onChroma} onError={onError}/>
   <small className={styles.micro}>Output {seconds(layer.startMs)}–{seconds(layer.startMs+videoOverlayDuration(layer))}s · source trim max {MAX_VIDEO_OVERLAY_MS/1000}s. Apply changes to preview them; arrow keys on the V2 clip adjust placement.</small>
   <button type="button" disabled={disabled} onClick={onRemove}><Trash2 size={14}/> Remove video overlay</button>
  </>
