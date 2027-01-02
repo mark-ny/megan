@@ -38,7 +38,7 @@ export function disposeOverlayImages(images:OverlayImages){for(const image of im
  * by scrub and export, and is disposed on scope change or abort. */
 export async function loadOverlayImages(project:Project,assets:ReadonlyMap<string,LocalAsset>,signal?:AbortSignal):Promise<Map<string,ImageBitmap>>{
  check(signal);
- const ids=[...new Set((project.overlays??[]).map(t=>t.assetId))],images=new Map<string,ImageBitmap>();
+ const ids=[...new Set((project.overlays??[]).filter(t=>!t.hidden).map(t=>t.assetId))],images=new Map<string,ImageBitmap>();
  if(!ids.length)return images;
  if(typeof createImageBitmap!=='function')throw Error('This browser cannot decode still-image overlays. Use a compatible browser.');
  const sources=ids.map(id=>localAsset(assets,id,'image'));
@@ -79,7 +79,7 @@ function drawOverlay(ctx:CanvasRenderingContext2D,image:ImageBitmap,overlay:Imag
 }
 export function drawImageOverlays(ctx:CanvasRenderingContext2D,project:Project,outputMs:number,images?:OverlayImages){
  for(const overlay of project.overlays??[]){
-  if(outputMs<overlay.startMs||outputMs>=overlay.endMs)continue;
+  if(overlay.hidden||outputMs<overlay.startMs||outputMs>=overlay.endMs)continue;
   const image=images?.get(overlay.assetId);
   if(!image||image.width<=0||image.height<=0)throw Error('A selected image overlay is not decoded.');
   drawOverlay(ctx,image,{...overlay,visual:motionVisualAt(overlay.visual??DEFAULT_CLIP_VISUAL,overlay.motionKeys,outputMs-overlay.startMs,overlay.endMs-overlay.startMs)});
@@ -108,7 +108,7 @@ async function observeAudioDuration(asset:LocalAsset,signal?:AbortSignal):Promis
  * with preflight aggregate metadata limits and actual decoded PCM byte limit. */
 export async function loadTrackAudio(project:Project,assets:ReadonlyMap<string,LocalAsset>,context:AudioContext,signal?:AbortSignal):Promise<Map<string,AudioBuffer>>{
  check(signal);
- const ids=[...new Set((project.audioTracks??[]).map(t=>t.assetId))],buffers=new Map<string,AudioBuffer>();
+ const ids=[...new Set((project.audioTracks??[]).filter(t=>!t.muted&&t.volume>0).map(t=>t.assetId))],buffers=new Map<string,AudioBuffer>();
  if(!ids.length)return buffers;
  const sources=ids.map(id=>localAsset(assets,id,'audio'));
  if(sources.reduce((sum,a)=>sum+a.meta.durationMs,0)>MAX_USED_AUDIO_SOURCE_MS)throw Error('Selected audio tracks exceed the decoded audio memory budget.');
@@ -145,7 +145,7 @@ export type AudioSchedule={assetId:string;whenMs:number;sourceMs:number;duration
 export function planTrackAudio(track:AudioTrack,outputStart:number,outputEnd:number):AudioSchedule|null{
  const trackEnd=track.startMs+audioTrackDuration(track),rate=audioTrackRate(track);
  const start=Math.max(track.startMs,outputStart),end=Math.min(trackEnd,outputEnd);
- if(end<=start||track.volume===0)return null;
+ if(end<=start||track.muted||track.volume===0)return null;
  const envelope=(t:number)=>track.volume*Math.min(1,
   track.fadeInMs?Math.max(0,(t-track.startMs)/track.fadeInMs):1,
   track.fadeOutMs?Math.max(0,(trackEnd-t)/track.fadeOutMs):1);
@@ -191,7 +191,7 @@ export type ManualTrackPreview={sync:(outputMs:number,segmentEndMs:number)=>void
  * clips. A scrub alone never creates an AudioContext or starts sound. */
 export async function createManualTrackPreview(project:Project,assets:ReadonlyMap<string,LocalAsset>,signal?:AbortSignal):Promise<ManualTrackPreview|null>{
  check(signal);
- if(!(project.audioTracks??[]).length)return null;
+ if(!(project.audioTracks??[]).some(t=>!t.muted&&t.volume>0))return null;
  if(typeof AudioContext==='undefined')throw Error('Independent local audio preview is unavailable in this browser.');
  const context=new AudioContext();
  let closed=false,mix:TrackMix|null=null,anchor:number|null=null,anchorClock=0,limit=0,decoded:Map<string,AudioBuffer>|undefined;

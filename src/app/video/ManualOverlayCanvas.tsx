@@ -22,7 +22,7 @@ export default function ManualOverlayCanvas({project,assets,position,selectedId,
   measure();const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);observer?.observe(element);window.addEventListener('resize',measure);
   return()=>{observer?.disconnect();window.removeEventListener('resize',measure)}
  },[frameWidth,frameHeight]);
- useEffect(()=>{const g=gesture.current;if(g&&(disabled||project!==g.project||selectedId!==g.id||Math.abs(g.width-rect.width)>.1||Math.abs(g.height-rect.height)>.1||!project.overlays?.some(o=>o.id===g.id&&position>=o.startMs&&position<o.endMs)))cancel()},[disabled,project,selectedId,rect.width,rect.height,position]);
+ useEffect(()=>{const g=gesture.current;if(g&&(disabled||project!==g.project||selectedId!==g.id||Math.abs(g.width-rect.width)>.1||Math.abs(g.height-rect.height)>.1||!project.overlays?.some(o=>o.id===g.id&&!o.hidden&&!o.locked&&position>=o.startMs&&position<o.endMs)))cancel()},[disabled,project,selectedId,rect.width,rect.height,position]);
  useEffect(()=>{const key=(e:globalThis.KeyboardEvent)=>{if(e.key==='Escape'&&gesture.current){e.preventDefault();e.stopPropagation();cancel()}};window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('keydown',key,true);const g=gesture.current;gesture.current=null;if(g){if(g.target.hasPointerCapture(g.pointerId))g.target.releasePointerCapture(g.pointerId);callbacks.current.onCancel()}}},[]);
  const point=(e:PointerEvent<HTMLButtonElement>)=>{const r=stage.current?.getBoundingClientRect();return r?{x:e.clientX-r.left,y:e.clientY-r.top}:{x:0,y:0}};
  function start(e:PointerEvent<HTMLButtonElement>,overlay:ImageOverlay,asset:AssetMetadata,mode:CanvasGestureMode){
@@ -54,7 +54,7 @@ export default function ManualOverlayCanvas({project,assets,position,selectedId,
   if(!next)return;e.preventDefault();e.stopPropagation();onSelect(overlay.id);if(!sameOverlayVisual(visual,next))onCommit(overlay.id,next)
  }
  const events=(overlay:ImageOverlay,asset:AssetMetadata,mode:CanvasGestureMode)=>({onPointerDown:(e:PointerEvent<HTMLButtonElement>)=>start(e,overlay,asset,mode),onPointerMove:move,onPointerUp:finish,onPointerCancel:cancel,onLostPointerCapture:()=>{if(gesture.current?.id===overlay.id)cancel()},onClick:(e:React.MouseEvent<HTMLButtonElement>)=>{e.stopPropagation();if(e.detail===0)onSelect(overlay.id)},onKeyDown:(e:KeyboardEvent<HTMLButtonElement>)=>keys(e,overlay,mode),draggable:false});
- const overlays=(project.overlays??[]).filter(o=>position>=o.startMs&&position<o.endMs);
+ const overlays=(project.overlays??[]).filter(o=>!o.hidden&&!o.locked&&position>=o.startMs&&position<o.endMs);
  return <div ref={root} className={styles.overlayCanvasRoot} aria-label="Image overlay canvas controls" role="group">
   {enabled&&<div ref={stage} className={styles.overlayCanvasStage} data-overlay-stage="" style={rect}>
    {overlays.map(overlay=>{

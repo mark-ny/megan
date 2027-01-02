@@ -62,9 +62,9 @@ export function ImageTrackInspector({overlay,displayVisual,asset,duration,disabl
 
 export function AudioTrackInspector({track,asset,duration,disabled,onApply,onRemove,onError,mode,onMode,project,assets,onProject}:AudioProps){
  const [start,setStart]=useState(sec(track.startMs)),[inMs,setIn]=useState(sec(track.inMs)),[outMs,setOut]=useState(sec(track.outMs)),[volume,setVolume]=useState(track.volume),[fadeIn,setFadeIn]=useState(sec(track.fadeInMs)),[fadeOut,setFadeOut]=useState(sec(track.fadeOutMs)),[length,setLength]=useState(sec(audioTrackDuration(track)));
- const dragVolume=useRef<{pointer:number;last:number}|null>(null),lastAudible=useRef(track.volume||1);
+ const dragVolume=useRef<{pointer:number;last:number}|null>(null);
  useEffect(()=>{setStart(sec(track.startMs));setIn(sec(track.inMs));setOut(sec(track.outMs));setFadeIn(sec(track.fadeInMs));setFadeOut(sec(track.fadeOutMs));setLength(sec(audioTrackDuration(track)))},[track.id,track.startMs,track.inMs,track.outMs,track.fadeInMs,track.fadeOutMs,track.outputDurationMs]);
- useEffect(()=>{setVolume(track.volume);if(track.volume>0)lastAudible.current=track.volume},[track.id,track.volume]);
+ useEffect(()=>{setVolume(track.volume)},[track.id,track.volume]);
  const commitVolume=(next:number)=>{if(next===track.volume)return;try{onApply({...track,volume:next})}catch(e){setVolume(track.volume);onError(e)}};
  const apply=()=>{try{
   const sourceIn=ms(inMs),sourceOut=ms(outMs),next={...track,startMs:ms(start),inMs:sourceIn,outMs:sourceOut,volume:track.volume,fadeInMs:ms(fadeIn),fadeOutMs:ms(fadeOut)};
@@ -85,7 +85,7 @@ export function AudioTrackInspector({track,asset,duration,disabled,onApply,onRem
    <label>Source out (s)<input aria-label="Audio source out seconds" type="number" min={.1} max={sec(asset.durationMs)} step=".001" value={outMs} disabled={disabled} onChange={e=>setOut(e.target.value)}/></label>
   </div>
   <label>Volume · {Math.round(volume*100)}%<input aria-label="Audio layer volume" type="range" min={0} max={MAX_AUDIO_TRACK_VOLUME} step=".05" value={volume} disabled={disabled} onPointerDown={e=>{dragVolume.current={pointer:e.pointerId,last:volume};e.currentTarget.setPointerCapture(e.pointerId)}} onPointerUp={endVolume} onPointerCancel={cancelVolume} onLostPointerCapture={()=>{if(dragVolume.current)cancelVolume()}} onKeyDown={e=>{if(e.key==='Escape'&&dragVolume.current){e.preventDefault();cancelVolume()}}} onChange={e=>{const next=Number(e.target.value);setVolume(next);if(dragVolume.current)dragVolume.current.last=next;else commitVolume(next)}}/></label>
-  <button type="button" disabled={disabled} onClick={()=>{const next=track.volume===0?lastAudible.current:0;if(track.volume>0)lastAudible.current=track.volume;setVolume(next);commitVolume(next)}}>{track.volume===0?'Restore audio volume':'Mute audio layer'}</button>
+
   <small className={styles.micro}>Gain above 100% may clip when mixed with other audio.</small>
   <div className={styles.trimFields}>
    <label>Fade in (s)<input aria-label="Audio fade in seconds" type="number" min={0} max={sec(duration)} step=".001" value={fadeIn} disabled={disabled} onChange={e=>setFadeIn(e.target.value)}/></label>

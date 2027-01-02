@@ -38,7 +38,7 @@ function snapshot(canvas:HTMLCanvasElement,signal:AbortSignal):Promise<ImageBitm
 /** Decode only the selected 0.1–6s trim. Max 144 bitmaps, nominal RGBA
  * aggregate <=48MiB; one native decoder at preparation, not while recording. */
 export async function loadVideoOverlayFrames(project:Project,assets:ReadonlyMap<string,LocalAsset>,parent?:AbortSignal):Promise<VideoOverlayFrames|null>{
- const layer=project.videoOverlays?.[0];if(!layer)return null;
+ const layer=project.videoOverlays?.[0];if(!layer||layer.hidden)return null;
  if(typeof createImageBitmap!=='function')throw Error('This browser cannot prepare native video overlays.');
  const asset=assets.get(layer.assetId);
  if(!asset||asset.meta.id!==layer.assetId||assetKind(asset.meta)!=='video'||!(asset.blob instanceof Blob)||asset.blob.type!==asset.meta.mime||asset.blob.size!==asset.meta.size)throw Error('Video overlay source is unavailable or changed.');
@@ -72,7 +72,7 @@ export async function loadVideoOverlayFrames(project:Project,assets:ReadonlyMap<
  finally{clearTimeout(deadline);parent?.removeEventListener('abort',abort);video.pause();video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);canvas.width=0;canvas.height=0}
 }
 export function drawVideoOverlay(ctx:CanvasRenderingContext2D,project:Project,outputMs:number,cache?:VideoOverlayFrames|null){
- const layer=project.videoOverlays?.[0];if(!layer||outputMs<layer.startMs||outputMs>=layer.startMs+videoOverlayDuration(layer))return;
+ const layer=project.videoOverlays?.[0];if(!layer||layer.hidden||outputMs<layer.startMs||outputMs>=layer.startMs+videoOverlayDuration(layer))return;
  if(!cache||cache.key!==videoOverlayKey(layer))throw Error('Video overlay frames are not prepared.');
  const frame=cache.frames[videoOverlayFrameIndex(layer,outputMs,cache.frames.length)];if(!frame)throw Error('Video overlay frame is unavailable.');
  const v=layer.visual??DEFAULT_CLIP_VISUAL,{width:w,height:h}=ctx.canvas;

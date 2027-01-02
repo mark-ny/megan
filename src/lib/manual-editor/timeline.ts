@@ -18,11 +18,11 @@ export type Caption={id:string;text:string;startMs:number;endMs:number;style?:Ca
 export type ImageCrop={left:number;top:number;right:number;bottom:number};
 export const MIN_IMAGE_OVERLAY_SCALE=.1,MAX_IMAGE_OVERLAY_SCALE=5;
 export const DEFAULT_IMAGE_CROP:Readonly<ImageCrop>=Object.freeze({left:0,top:0,right:0,bottom:0});
-export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual;crop?:ImageCrop;motionKeys?:MotionKeyframe[]};
-export type VideoOverlay={id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
+export type ImageOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual;crop?:ImageCrop;motionKeys?:MotionKeyframe[]};
+export type VideoOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
-export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
+export type AudioTrack={muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
@@ -179,16 +179,50 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
 }
 /** Array order is the image compositing order. Independent elements may
  * overlap each other, but they must fit on the base video sequence. */
+/** Optional flags are absent in legacy records and canonicalize false to
+ * absence. Locks protect edits, not visibility/mute toggles or explicit undo. */
+function layerFlag(value:Record<string,unknown>,key:'locked'|'hidden'|'muted'):boolean{
+ if(!Object.hasOwn(value,key))return false;
+ if(typeof value[key]!=='boolean')return fail('Invalid independent layer flag.');
+ return value[key]===true;
+}
+function assertLayerUnlocked(layer?:{locked?:boolean}){if(layer?.locked)return fail('Unlock this layer before editing it.')}
+function preserveLayerFlags<T extends {locked?:boolean;hidden?:boolean;muted?:boolean}>(next:T,previous?:T):T{
+ if(!previous)return next;
+ assertLayerUnlocked(previous);
+ const result={...next};delete result.locked;delete result.hidden;delete result.muted;
+ if(previous.hidden)result.hidden=true;if(previous.muted)result.muted=true;
+ return result;
+}
+export type IndependentLayerKind='image'|'video'|'audio';
+export type IndependentLayerFlag='locked'|'hidden'|'muted';
+export function setIndependentLayerFlag(project:Project,kind:IndependentLayerKind,layerId:string,flag:IndependentLayerFlag,value:boolean,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ if(!['image','video','audio'].includes(kind)||typeof value!=='boolean'||flag!=='locked'&&flag!==(kind==='audio'?'muted':'hidden'))return fail('Invalid independent layer control.');
+ const key=kind==='image'?'overlays':kind==='video'?'videoOverlays':'audioTracks',layers=p[key]??[];
+ if(!layers.some(t=>t.id===layerId))return fail('The independent layer no longer exists.');
+ return validateProject({...p,[key]:layers.map(t=>{if(t.id!==layerId)return t;const next={...t};if(value)Object.assign(next,{[flag]:true});else delete (next as Record<string,unknown>)[flag];return next})},assets);
+}
+/** Image compositing order follows array order. Swaps cannot cross a locked
+ * layer, and never move the V2 base/CC/audio lanes or alter timing. */
+export function moveImageOverlayStack(project:Project,layerId:string,direction:-1|1,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),layers=[...(p.overlays??[])],index=layers.findIndex(t=>t.id===layerId);
+ if(index<0||![-1,1].includes(direction))return fail('Invalid image stack move.');
+ assertLayerUnlocked(layers[index]);const target=index+direction;if(target<0||target>=layers.length)return p;
+ assertLayerUnlocked(layers[target]);
+ [layers[index],layers[target]]=[layers[target],layers[index]];
+ return validateProject({...p,overlays:layers},assets);
+}
 function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:number):ImageOverlay[]{
  if(!Array.isArray(value)||value.length>MAX_IMAGE_OVERLAYS)return fail('A project supports up to four image overlays.');
  const used=new Set<string>();let pixels=0;
  const overlays=value.map(o=>{
-  const v=record(o,['id','assetId','startMs','endMs'],['visual','crop','motionKeys']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(o,['id','assetId','startMs','endMs'],['visual','crop','motionKeys','hidden','locked']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='image')return fail('An overlay requires an attached local image.');
   if(!used.has(assetId)){used.add(assetId);pixels+=asset.width*asset.height;}
   const startMs=integer(v.startMs,0,limit),endMs=integer(v.endMs,0,limit);
   if(endMs-startMs<MIN_CLIP_MS)return fail('Image overlays need at least 100 ms of output time.');
-  return {id:id(v.id),assetId,startMs,endMs,...(Object.hasOwn(v,'visual')?{visual:validateImageOverlayVisual(v.visual)}:{}),...(Object.hasOwn(v,'crop')?{crop:validateImageCrop(v.crop)}:{}),...(Object.hasOwn(v,'motionKeys')?{motionKeys:validateMotionKeys(v.motionKeys,MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE)}:{})};
+  return {id:id(v.id),assetId,startMs,endMs,...(Object.hasOwn(v,'visual')?{visual:validateImageOverlayVisual(v.visual)}:{}),...(Object.hasOwn(v,'crop')?{crop:validateImageCrop(v.crop)}:{}),...(Object.hasOwn(v,'motionKeys')?{motionKeys:validateMotionKeys(v.motionKeys,MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
  if(pixels>MAX_USED_IMAGE_PIXELS)return fail('Used image sources exceed the 16-million-pixel rendering budget.');
  if(new Set(overlays.map(o=>o.id)).size!==overlays.length)return fail('Duplicate image overlay identifiers.');
@@ -197,19 +231,20 @@ function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:num
 function validateVideoOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:number):VideoOverlay[]{
  if(!Array.isArray(value)||value.length>MAX_VIDEO_OVERLAYS)return fail('A project supports one independent video overlay.');
  return value.map(o=>{
-  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual','hidden','locked']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='video')return fail('Video overlay requires an attached local video.');
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs),span=outMs-inMs;
   if(span<MIN_CLIP_MS||span>MAX_VIDEO_OVERLAY_MS||startMs+span>limit)return fail('Video overlay must span 0.1–6 seconds within the base video timeline.');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{})};
+  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
 }
 export function upsertVideoOverlay(project:Project,layer:VideoOverlay,assets:readonly AssetMetadata[]):Project{
- const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=previous?.visual&&!Object.hasOwn(layer,'visual')?{...layer,visual:previous.visual}:layer;
+ const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=preserveLayerFlags(previous?.visual&&!Object.hasOwn(layer,'visual')?{...layer,visual:previous.visual}:layer,previous);
  return validateProject({...p,videoOverlays:previous?layers.map(o=>o.id===layer.id?next:o):[...layers,next]},assets);
 }
 export function removeVideoOverlay(project:Project,layerId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
+ assertLayerUnlocked(p.videoOverlays?.find(o=>o.id===layerId));
  return validateProject({...p,videoOverlays:(p.videoOverlays??[]).filter(o=>o.id!==layerId)},assets);
 }
 export function moveVideoOverlay(project:Project,layerId:string,startMs:number,assets:readonly AssetMetadata[]):Project{
@@ -222,7 +257,7 @@ function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:
  if(!Array.isArray(value)||value.length>MAX_AUDIO_TRACKS)return fail('A project supports up to four independent audio clips.');
  const used=new Set<string>();let sourceMs=0;
  const tracks=value.map(t=>{
-  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs'],['outputDurationMs']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs'],['outputDurationMs','muted','locked']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='audio')return fail('An independent audio clip requires an attached local sound.');
   if(!used.has(assetId)){used.add(assetId);sourceMs+=asset.durationMs;}
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
@@ -233,7 +268,7 @@ function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:
   const fadeInMs=integer(v.fadeInMs,0,duration),fadeOutMs=integer(v.fadeOutMs,0,duration);
   if(fadeInMs+fadeOutMs>duration)return fail('Audio fades cannot overlap or exceed the audio clip.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>MAX_AUDIO_TRACK_VOLUME)return fail('Audio volume must be between zero and two (0–200%).');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs,...(Object.hasOwn(v,'outputDurationMs')?{outputDurationMs:duration}:{})};
+  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs,...(Object.hasOwn(v,'outputDurationMs')?{outputDurationMs:duration}:{}),...(layerFlag(v,'muted')?{muted:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
  if(sourceMs>MAX_USED_AUDIO_SOURCE_MS)return fail('Used audio sources exceed the three-minute decoded-source budget.');
  if(new Set(tracks.map(t=>t.id)).size!==tracks.length)return fail('Duplicate independent audio identifiers.');
@@ -343,7 +378,7 @@ export function removeCaption(project:Project,captionId:string,assets:readonly A
  * order and existing visual adjustments unless explicitly changed. */
 export function upsertImageOverlay(project:Project,overlay:ImageOverlay,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),overlays=p.overlays??[],previous=overlays.find(o=>o.id===overlay.id);
- const next={...overlay,...(previous?.visual&&!Object.hasOwn(overlay,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(overlay,'crop')?{crop:previous.crop}:{}),...(previous?.motionKeys&&!Object.hasOwn(overlay,'motionKeys')?{motionKeys:previous.motionKeys}:{})};
+ const next=preserveLayerFlags({...overlay,...(previous?.visual&&!Object.hasOwn(overlay,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(overlay,'crop')?{crop:previous.crop}:{}),...(previous?.motionKeys&&!Object.hasOwn(overlay,'motionKeys')?{motionKeys:previous.motionKeys}:{})},previous);
  return validateProject({...p,overlays:previous?overlays.map(o=>o.id===overlay.id?next:o):[...overlays,next]},assets);
 }
 /** A still has no source trim: extend or shorten its output interval without
@@ -387,6 +422,7 @@ function motionLayer(project:Project,kind:MotionLayerKind,layerId:string,assets:
  if(kind!=='video'&&kind!=='image')return fail('Unsupported motion layer.');
  const layer=kind==='video'?p.clips.find(c=>c.id===layerId):p.overlays?.find(o=>o.id===layerId);
  if(!layer)return fail('The motion layer no longer exists.');
+ if('endMs'in layer)assertLayerUnlocked(layer);
  return {p,layer,duration:'speed' in layer?clipDuration(layer):layer.endMs-layer.startMs};
 }
 function replaceMotionLayer(p:Project,kind:MotionLayerKind,id:string,layer:Clip|ImageOverlay,assets:readonly AssetMetadata[]):Project{
@@ -428,14 +464,16 @@ export function editMotionVisualAt(project:Project,kind:MotionLayerKind,layerId:
 }
 export function removeImageOverlay(project:Project,overlayId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
+ assertLayerUnlocked(p.overlays?.find(o=>o.id===overlayId));
  return validateProject({...p,overlays:(p.overlays??[]).filter(o=>o.id!==overlayId)},assets);
 }
 export function upsertAudioTrack(project:Project,track:AudioTrack,assets:readonly AssetMetadata[]):Project{
- const p=validateProject(project,assets),tracks=p.audioTracks??[];
- return validateProject({...p,audioTracks:tracks.some(t=>t.id===track.id)?tracks.map(t=>t.id===track.id?track:t):[...tracks,track]},assets);
+ const p=validateProject(project,assets),tracks=p.audioTracks??[],previous=tracks.find(t=>t.id===track.id),next=preserveLayerFlags(track,previous);
+ return validateProject({...p,audioTracks:previous?tracks.map(t=>t.id===track.id?next:t):[...tracks,next]},assets);
 }
 export function removeAudioTrack(project:Project,trackId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
+ assertLayerUnlocked(p.audioTracks?.find(t=>t.id===trackId));
  return validateProject({...p,audioTracks:(p.audioTracks??[]).filter(t=>t.id!==trackId)},assets);
 }
 

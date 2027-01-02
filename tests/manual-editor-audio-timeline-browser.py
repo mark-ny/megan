@@ -91,8 +91,8 @@ with tempfile.TemporaryDirectory() as td,sync_playwright() as p:
   e.get_by_role('button',name='Redo',exact=True).click();first.click();near(num(ins,'Audio output length seconds'),.8)
   first.focus();first.press('ArrowRight');near(num(ins,'Audio timeline start seconds'),1.55)
   slider=ins.get_by_label('Audio layer volume');slider.fill('1.5');expect(slider).to_have_value('1.5');expect(first).to_contain_text('150%')
-  ins.get_by_role('button',name='Mute audio layer').click();expect(slider).to_have_value('0')
-  ins.get_by_role('button',name='Restore audio volume').click();expect(slider).to_have_value('1.5')
+  ins.get_by_role('button',name='Mute audio layer',exact=True).click();expect(slider).to_have_value('1.5');expect(first).to_contain_text('Muted')
+  ins.get_by_role('button',name='Unmute audio layer',exact=True).click();expect(slider).to_have_value('1.5')
   after=project_json(e);a=after['audioTracks'][0];assert a['volume']==1.5 and abs(a['startMs']-1550)<80 and abs(a['outputDurationMs']-800)<80 and abs(a['outMs']-400)<80,a
   assert after['audioTracks'][1]==before['audioTracks'][1] and after['clips']==before['clips']
   e.get_by_label('Device project library').get_by_role('button',name='Save & return').click()

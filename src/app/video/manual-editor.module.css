@@ -173,3 +173,13 @@
 .editor .videoOverlayRow .extraBlock[aria-pressed=true]{outline:2px solid #d5bbf9;outline-offset:-2px}
 .editor .videoOverlayPlace{min-width:28px;padding:4px;font-size:10px}
 .editor .overlayImport{min-height:30px;padding:5px;font-size:11px}
+
+/* Independent layer flags are visible in the selected inspector and timeline;
+   timing coordinates are unchanged by control layout. */
+.layerControls{display:grid;gap:5px;padding:7px;border:1px solid #4b3c53;border-radius:5px;background:#17121c;min-width:0}
+.layerControlActions{display:flex;gap:4px;flex-wrap:wrap}
+.layerControlActions>button{flex:1 1 90px;font-size:10px;min-width:0}
+.editor .layerControlActions>button[aria-pressed=true]{background:#382a43;border-color:#ab8ac0;color:#ead7f4}
+.editor .extraBlock[data-layer-inactive=true]{opacity:.58;border-style:dashed}
+.editor .extraBlock[data-layer-locked=true]{cursor:default;border-style:double}
+.editor .extraBlock small{font-size:9px;white-space:nowrap}
