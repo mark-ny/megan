@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {ArrowLeft,Film,Plus,Save,Trash2,RefreshCw} from 'lucide-react';
-import {listLocalProjects,saveLocalProject,loadLocalProject,deleteLocalProject,getLocalRecovery,saveLocalRecovery,loadLocalRecovery,clearLocalRecovery,loadProject,MAX_SAVED_LOCAL_PROJECTS,type LocalProjectSummary,type SavedProject} from '@/lib/manual-editor/storage';
+import {ArrowLeft,Copy,Film,Plus,Save,Trash2,RefreshCw} from 'lucide-react';
+import {listLocalProjects,saveLocalProject,loadLocalProject,deleteLocalProject,duplicateLocalProject,getLocalRecovery,saveLocalRecovery,loadLocalRecovery,clearLocalRecovery,loadProject,MAX_SAVED_LOCAL_PROJECTS,type LocalProjectSummary,type SavedProject} from '@/lib/manual-editor/storage';
 import {projectDuration,type Project} from '@/lib/manual-editor/timeline';
 import type {LocalAsset,StoredAsset} from '@/lib/manual-editor/media';
 import styles from './manual-editor.module.css';
@@ -13,12 +13,13 @@ function snapshot(project:Project,assets:readonly StoredAsset[]):Snapshot{return
 function matches(a:Snapshot|null,b:Snapshot){return !!a&&a.json===b.json&&a.blobs.length===b.blobs.length&&a.blobs.every((v,i)=>v===b.blobs[i])}
 const failure=(e:unknown)=>e instanceof Error?e.message:'Device project storage unavailable.';
 const duration=(ms:number)=>{const n=Math.max(0,Math.round(ms/1000));return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')};
-function ProjectCard({name,aspect,durationMs,assetCount,updatedAt,kind,onOpen,onDelete,disabled}:{name:string;aspect:Project['aspect'];durationMs:number;assetCount:number;updatedAt?:number;kind:'Saved project'|'Recovery draft'|'Legacy copy';onOpen:()=>void;onDelete?:()=>void;disabled:boolean}){
+function ProjectCard({name,aspect,durationMs,assetCount,updatedAt,kind,onOpen,onDelete,onDuplicate,duplicateDisabled,disabled}:{name:string;aspect:Project['aspect'];durationMs:number;assetCount:number;updatedAt?:number;kind:'Saved project'|'Recovery draft'|'Legacy copy';onOpen:()=>void;onDelete?:()=>void;onDuplicate?:()=>void;duplicateDisabled?:boolean;disabled:boolean}){
  return <article className={styles.projectCard}>
   <button type="button" className={styles.projectOpen} aria-label={kind==='Recovery draft'?'Resume draft '+name:kind==='Legacy copy'?'Open earlier device copy '+name:'Open '+name} disabled={disabled} onClick={onOpen}>
    <div className={styles.projectArtwork} aria-hidden="true"><span style={{aspectRatio:aspect.replace(':',' / ')}}><Film size={23}/></span><small>{aspect}</small><b>{duration(durationMs)}</b></div>
    <div className={styles.projectMeta}><small>{kind}</small><strong>{name}</strong><span>{assetCount} {assetCount===1?'media file':'media files'}{updatedAt?' · '+new Date(updatedAt).toLocaleString():''}</span></div>
   </button>{onDelete&&<button type="button" className={styles.projectDelete} aria-label={(kind==='Recovery draft'?'Discard draft ':'Delete project ')+name} title={kind==='Recovery draft'?'Discard draft':'Delete saved project'} disabled={disabled} onClick={onDelete}><Trash2 size={15}/></button>}
+  {onDuplicate&&<button type="button" className={styles.projectDuplicate} aria-label={'Duplicate project '+name} title={duplicateDisabled?'Six named slots are full. Delete a project to free a slot.':'Create an independent copy of this saved edit'} disabled={disabled||duplicateDisabled} onClick={onDuplicate}><Copy size={13}/> Duplicate</button>}
  </article>
 }
 export default function ManualProjectLibrary({accountId,project,assets,disabled,active,gallery,onRestore,onNew,onClose,onBusy,onAutoBusy}:Props){
@@ -77,7 +78,7 @@ export default function ManualProjectLibrary({accountId,project,assets,disabled,
   try{await readGallery(scope);if(still(scope))setStatus(message)}
   catch(e){if(still(scope)){setReady(false);setError(failure(e))}}
  }
- async function action(kind:'save'|'save-copy'|'save-close'|'back'|'discard-edit'|'open'|'legacy'|'delete'|'recover'|'discard'|'refresh'|'new',slot?:LocalProjectSummary){
+ async function action(kind:'save'|'save-copy'|'save-close'|'back'|'discard-edit'|'open'|'legacy'|'delete'|'duplicate'|'recover'|'discard'|'refresh'|'new',slot?:LocalProjectSummary){
   if(disabled||workingRef.current||loading)return;
   const explicitEditorAction=['save','save-copy','save-close','back','discard-edit'].includes(kind);
   if(auto.current&&!explicitEditorAction){setStatus('Recovery save in progress. Try again when it finishes.');return}
@@ -111,6 +112,7 @@ export default function ManualProjectLibrary({accountId,project,assets,disabled,
    else if(kind==='open'&&slot){const result=await loadLocalProject(scope,slot.id);if(!result)throw Error('This project no longer exists. Refresh library.');if(still(scope)){onRestore(result);setSelected(result.summary);saved.current=snapshot(result.project,result.assets);draft.current=null;setStatus(resolved?'Saved project opened.':'Saved project opened. Earlier recovery is protected; autosave paused.')}}
    else if(kind==='legacy'){const result=await loadProject(scope);if(!result)throw Error('The earlier device copy no longer exists.');if(still(scope)){onRestore(result);setSelected(null);saved.current=snapshot(result.project,result.assets);draft.current=null;setStatus('Earlier device copy opened. Save as a named project to add it to this gallery.')}}
    else if(kind==='recover'){const result=await loadLocalRecovery(scope);if(!result)throw Error('Recovery is no longer available. Refresh library.');if(still(scope)){onRestore(result);setSelected(null);saved.current=null;revision.current=result.summary.revision;draft.current=snapshot(result.project,result.assets);setRecovery(result.summary);markResolved(true);setStatus('Recovery draft restored. Save as a named project to keep it.')}}
+   else if(kind==='duplicate'&&slot){setStatus('Duplicating saved project…');const result=await duplicateLocalProject(scope,slot.id,slot.revision);if(still(scope)){setSlots(v=>[result,...v]);setStatus('Project duplicated as '+result.name+'. Original, media and recovery kept unchanged.')}}
    else if(kind==='delete'&&slot){await deleteLocalProject(scope,slot.id,slot.revision);if(still(scope)){setSlots(v=>v.filter(s=>s.id!==slot.id));setStatus('Saved project removed.')}}
    else if(kind==='discard'&&recovery){await clearLocalRecovery(scope,recovery.revision);if(still(scope)){revision.current=null;setRecovery(null);draft.current=null;markResolved(true);setStatus('Recovery discarded. Saved projects unchanged.')}}
    else if(kind==='refresh'){await readGallery(scope)}
@@ -123,11 +125,12 @@ export default function ManualProjectLibrary({accountId,project,assets,disabled,
   <div className={styles.projectGrid}>
    <button type="button" className={styles.newProject} aria-label="New project" onClick={()=>void action('new')} disabled={locked}><span><Plus size={29}/></span><strong>New project</strong><small>Open an empty timeline</small></button>
    {recovery&&<ProjectCard {...recovery} kind="Recovery draft" disabled={locked||!ready} onOpen={()=>void action('recover')} onDelete={()=>void action('discard')}/>}
-   {slots.map(s=><ProjectCard key={s.id} {...s} kind="Saved project" disabled={locked||!ready} onOpen={()=>void action('open',s)} onDelete={()=>void action('delete',s)}/>)}
+   {slots.map(s=><ProjectCard key={s.id} {...s} kind="Saved project" disabled={locked||!ready} onOpen={()=>void action('open',s)} onDelete={()=>void action('delete',s)} onDuplicate={()=>void action('duplicate',s)} duplicateDisabled={slots.length>=MAX_SAVED_LOCAL_PROJECTS}/>)}
    {legacy&&<ProjectCard {...legacy} kind="Legacy copy" disabled={locked||!ready} onOpen={()=>void action('legacy')}/>}
   </div>
   <p className={styles.galleryStatus} aria-live="polite">{loading?'Reading device projects…':status}</p>{error&&<p className={styles.error} role="alert">{error}</p>}
   {!loading&&!slots.length&&!recovery&&!legacy&&ready&&<p className={styles.galleryEmpty}>No saved projects yet. Create a project and save it to see it here.</p>}
+  {slots.length>=MAX_SAVED_LOCAL_PROJECTS&&<p className={styles.micro}>Six named slots are full. Delete a saved project to create or duplicate another named edit. Your current saves remain intact.</p>}
   <p className={styles.micro}>Device only · {slots.length}/{MAX_SAVED_LOCAL_PROJECTS} saved projects and one recovery draft in this browser and {accountId?'account':'guest'} scope. Nothing is uploaded. Download finished videos separately; clearing browser data can remove saved edits.</p>
  </div>;
  return <div className={styles.projectLibrary} aria-label="Device project library">

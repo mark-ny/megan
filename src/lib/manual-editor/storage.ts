@@ -1,4 +1,5 @@
 import {validateStoredAssets,type StoredAsset} from './media';
+import {duplicateProjectName} from './media-bin';
 import {ALL_MEDIA_MIMES,newId,projectDuration,validateAssetMetadata,validateProject,type Aspect,type AssetMetadata,type Project} from './timeline';
 
 const DATABASE='megan-manual-editor-local-v1',STORE='projects';
@@ -196,6 +197,43 @@ export async function listLocalProjects(scope:string|null):Promise<LocalProjectS
 /** Omit options to create; updating requires exact observed revision. */
 export async function saveLocalProject(scope:string|null,project:Project,assets:readonly StoredAsset[],options?:{id:string;expectedRevision:number}):Promise<LocalProjectSummary>{
  return writeSlot(scopeKey(scope),options?projectId(options.id):newId(),'project',project,assets,options?revision(options.expectedRevision):null);
+}
+/** Duplicate the exact saved revision, not the editor's unsaved working state.
+ * The new snapshot shares immutable content-addressed bytes within its existing
+ * scope. Ref counts and the independent slot are committed together, without
+ * rehashing or rewriting media. All errors leave the original and recovery intact. */
+export async function duplicateLocalProject(scope:string|null,id:string,expectedRevision:number):Promise<LocalProjectSummary>{
+ const key=scopeKey(scope),sourceId=projectId(id),expected=revision(expectedRevision),targetId=newId();
+ return libraryTransaction([SLOT_STORE,REF_STORE,BLOB_STORE],'readwrite',async tx=>{
+  const slots=tx.objectStore(SLOT_STORE),refs=tx.objectStore(REF_STORE),blobs=tx.objectStore(BLOB_STORE);
+  const raw=await req<unknown>(slots.get([key,sourceId])),source=raw===undefined?undefined:validSlot(raw,key);
+  expectRevision(source,expected);
+  if(!source||source.kind!=='project')return fail('Saved project is unavailable. Refresh the library.');
+  const siblings=(await req<unknown[]>(slots.index('scope').getAll(key))).map(s=>validSlot(s,key)).filter(s=>s.kind==='project');
+  if(siblings.length>=MAX_SAVED_LOCAL_PROJECTS)return fail('The device library has six saved projects. Delete a project before adding another.');
+  if(await req(slots.get([key,targetId]))!==undefined)return fail('Could not create a unique saved project. Try again.');
+  const name=duplicateProjectName(source.project.name,siblings.map(s=>s.project.name));
+  const project=validateProject({...source.project,name},source.assets.map(a=>a.meta));
+  // Validate every pointer before increasing references. Loading Blob handles
+  // here checks size/type and existence without allocating a decoded byte copy.
+  const checked:StoredAsset[]=[],cache=new Map<string,Blob>();
+  for(const pointer of source.assets){
+   let blob=cache.get(pointer.key);
+   if(!blob){const record=await req<SourceBlob|undefined>(blobs.get([key,pointer.key]));
+    if(!record||record.scope!==key||record.key!==pointer.key||!(record.blob instanceof Blob))return fail('A saved local media file is missing.');
+    blob=record.blob;cache.set(pointer.key,blob);
+   }
+   checked.push({meta:pointer.meta,blob});
+  }
+  validateStoredAssets(checked);
+  for(const [pointerKey,size] of uniquePointers(source.assets)){
+   const ref=validRef(await req(refs.get([key,pointerKey])),key);
+   if(ref.key!==pointerKey||ref.size!==size||!Number.isSafeInteger(ref.count+1))return fail('Saved project media index is incomplete.');
+   await req(refs.put({...ref,count:ref.count+1}));
+  }
+  const copy:Slot={scope:key,id:targetId,kind:'project',version:1,updatedAt:Date.now(),revision:1,project,assets:source.assets};
+  await req(slots.add(copy));return slotSummary(copy);
+ });
 }
 export async function loadLocalProject(scope:string|null,id:string):Promise<LocalProjectLoad|null>{return readSlot(scopeKey(scope),projectId(id));}
 export async function deleteLocalProject(scope:string|null,id:string,expectedRevision:number):Promise<void>{await deleteSlot(scopeKey(scope),projectId(id),revision(expectedRevision));}

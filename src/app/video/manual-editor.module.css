@@ -228,3 +228,7 @@
 .primaryTrimGhost{position:absolute;z-index:5;top:2px;bottom:2px;border:2px dashed #e7d2f7;background:#d6b6ed29;pointer-events:none;border-radius:4px}
 .primaryTrimHint{position:absolute;z-index:8;left:4px;bottom:0;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:14px;color:#f5e4ff;background:#392a44;padding:0 4px;border-radius:3px;pointer-events:none}
 @media(max-width:620px){.editor .primaryTrimHandle{width:15px;max-width:15px;height:48px;min-height:48px}.editor .primaryTrimHandle[data-short=true]{height:24px;min-height:24px}.editor .primaryTrimEnd[data-short=true]{top:30px}}
+
+/* Independent named-project copy action; keep Open/Delete as separate controls. */
+.editor button.projectDuplicate{width:calc(100% - 16px);min-height:30px;margin:0 8px 8px;padding:4px 8px;font-size:11px}
+@media(max-width:620px){.editor button.projectDuplicate{min-height:36px}}

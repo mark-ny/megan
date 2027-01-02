@@ -1,0 +1,10 @@
+.controls{display:grid;gap:6px;border-bottom:1px solid var(--edge);padding:1px 0 7px;min-width:0}
+.search{position:relative;display:flex;align-items:center}
+.search>svg{position:absolute;left:8px;color:var(--muted);pointer-events:none}
+.controls .search input[type=search]{padding-left:28px!important;width:100%;min-width:0}
+.selectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.selectors label,.selectors select{min-width:0}
+.count{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);flex-wrap:wrap}
+.count button{font-size:10px;min-height:26px;padding:3px 7px}
+.empty{margin:0;padding:10px 4px;color:var(--muted);font-size:11px}
+@media(max-width:620px){.count button{min-height:32px}}

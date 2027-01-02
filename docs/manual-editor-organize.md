@@ -1,0 +1,9 @@
+# Manual edit: organize media and duplicate local projects
+
+The media bin adds case-insensitive filename search, actual video/audio/image type filters, and stable name/size/import ordering. These are view-only controls: timeline placement, sequence order and media IDs are unchanged. Search handles Unicode normalization, sort treats numbered names naturally, and Reset makes all media visible again.
+
+The saved-project gallery now has Duplicate. It copies the saved revision, not unsaved work in memory. The new slot has its own generated ID, revision 1 and an available recognizable copy name. It can be edited or deleted independently. The original and recovery draft remain unchanged. The six named-project limit still applies, and browser quota/concurrent-revision errors leave every old snapshot intact. Existing account scope, media validation, and transactional reference counting are preserved. Duplicate does not allocate another copy of media bytes or rehash them: source blob existence/size/type is checked, then references are incremented and the new slot added atomically. Deleting either project doesn't remove bytes while any project or recovery references them.
+
+This remains a same-device, account-scoped workflow. It adds no server route, API key, upload, paid dependency or cloud synchronization. Sorting is a temporary view and does not change the stored import order.
+
+Tests: `node --import tsx --test tests/manual-editor-media-bin.test.ts`; `python tests/manual-editor-project-duplicate-browser.py` for real IndexedDB; and `MEGAN_MANUAL_QA_URL=http://127.0.0.1:4187 python tests/manual-editor-organize-ui-browser.py` for actual editor and native fixture media at desktop / narrow widths. Native tests use generated silent video, still image and non-musical calibration audio only.
