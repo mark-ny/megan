@@ -9,7 +9,7 @@ import {assetKind,MAX_ASSETS,MAX_TOTAL_BYTES,MAX_TRACK_ASSET_BYTES,sanitizeName,
 
 export const STILL_MAX_DIMENSION=720,STILL_MAX_BYTES=25*1024*1024,STILL_MAX_DURATION_MS=60000;
 const PRIMARY_FPS=24,FALLBACK_FPS=12,MAX_ENCODE_MS=15000,MAX_CODEC_WALL_MS=45000;
-type Options={signal?:AbortSignal;onProgress?:(fraction:number)=>void};
+type Options={signal?:AbortSignal;onProgress?:(fraction:number)=>void;transient?:boolean};
 const aborted=()=>new DOMException('Photo conversion cancelled.','AbortError');
 function check(signal?:AbortSignal){if(signal?.aborted)throw aborted()}
 function timed<T>(start:(done:(value:T)=>void,fail:(error:Error)=>void)=>void,signal:AbortSignal|undefined,message:string):Promise<T>{
@@ -197,7 +197,7 @@ export async function convertTemplateStill(image:LocalAsset,durationMs:number,as
  if(!['9:16','16:9','1:1'].includes(aspect))throw Error('Invalid template canvas.');
  const current=validateAssets(existing),[source]=validateStoredAssets([image]);
  if(assetKind(source.meta)!=='image')throw Error('Choose a local PNG, JPEG or WebP image.');
- if(!current.some(a=>a.id===source.meta.id&&JSON.stringify(a)===JSON.stringify(source.meta)))throw Error('Keep the original photo in the local media bin before conversion.');
+ if(!options.transient&&!current.some(a=>a.id===source.meta.id&&JSON.stringify(a)===JSON.stringify(source.meta)))throw Error('Keep the original photo in the local media bin before conversion.');
  if(current.length>=MAX_ASSETS)throw Error('The editor supports eight local media files. Free a slot for the derived photo clip.');
  const budget=MAX_TOTAL_BYTES-current.reduce((n,a)=>n+a.size,0);
  if(budget<=65536)throw Error('The editor has no remaining space for this photo clip.');

@@ -1,0 +1,10 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {normalizeOpus,muxOfflineWebM} from '../src/lib/manual-editor/offline/webm';
+import {inspectAudioPresence} from '../src/lib/manual-editor/offline/audio-presence';
+import {planFrames} from '../src/lib/manual-editor/offline/plan';
+const head=new Uint8Array([79,112,117,115,72,101,97,100,1,2,56,1,128,187,0,0,0,0,0]);
+const packets=Array.from({length:51},(_,i)=>({timestampUs:i*20000-6500,durationUs:20000,data:new Uint8Array([1,2,3])}));
+test('native preskip and final pad exactly account for total samples',()=>{const x=normalizeOpus(head,packets,48000);assert.equal(x.preskip,312);assert.equal(x.packets.length,51);assert.equal(x.discardPaddingNs,13500000);assert.throws(()=>normalizeOpus(head,packets.slice(0,50),48000));});
+test('whole trailing padding packet removed without dropping authored PCM',()=>{const x=normalizeOpus(head,[...packets,{timestampUs:1013500,durationUs:20000,data:new Uint8Array([1])}],48000);assert.equal(x.packets.length,51);});
+test('finite native packets mux track metadata, exact duration and reject missing frames',async()=>{const plan=planFrames([{assetId:'s',inMs:0,outMs:1000,speed:1,volume:1}]);const video=plan.map(f=>({...f,key:f.index===0,data:new Uint8Array(f.index===0?[16,0,0,157,1,42,64,1,180,0]:[17,0,0])}));const x=muxOfflineWebM(320,180,plan,video,{head,packets,targetSamples:48000});assert.equal(x.durationUs,1000000);assert.equal(inspectAudioPresence(new Uint8Array(await x.blob.arrayBuffer()),'video/webm'),'present');assert.throws(()=>muxOfflineWebM(320,180,plan,video.slice(1),{head,packets,targetSamples:48000}));});
+test('malformed container is unknown, never presumed silence',()=>{assert.equal(inspectAudioPresence(new Uint8Array(100),'video/webm'),'unknown');assert.equal(inspectAudioPresence(new Uint8Array(100),'video/mp4'),'unknown');});

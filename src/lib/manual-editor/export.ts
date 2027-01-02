@@ -224,6 +224,7 @@ function releaseVideo(video:HTMLVideoElement){
 /** Real-time 24fps target. At most one video element plays and contributes to
  * one audio track. Pause recording while seeking trims; no source upload/fetch. */
 export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,LocalAsset>,options:ManualExportOptions):Promise<ManualExportResult>{
+  if(input.localExportMode==='offline-timing')throw Error('Advanced timing requires deterministic local export; real-time fallback is not permitted.');
   const support=manualExportSupport();
   if(!support.supported)throw Error(support.reason);
   if(options.height===720&&!support.experimental720)throw Error('720p verification is unavailable in this browser. Select 360p.');

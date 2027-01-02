@@ -25,7 +25,7 @@ export type VideoOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:stri
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
 export type AudioTrack={volumeKeys?:AudioVolumeKey[];muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
-export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
+export type Project={version:1;localExportMode?:'offline-timing';name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
   MAX_CLIPS=24,MAX_DURATION_MS=60000,MAX_CAPTIONS=20,MIN_CLIP_MS=100;
@@ -163,8 +163,9 @@ function captionText(value:unknown):string{
 }
 export function validateProject(value:unknown,assetInput:readonly AssetMetadata[]):Project{
  const assets=validateAssets(assetInput),byId=new Map(assets.map(a=>[a.id,a]));
- const p=record(value,['version','name','aspect','clips','captions'],['overlays','audioTracks','videoOverlays']);
+ const p=record(value,['version','name','aspect','clips','captions'],['overlays','audioTracks','videoOverlays','localExportMode']);
  if(p.version!==1)return fail('Unsupported local project version.');
+ if(Object.hasOwn(p,'localExportMode')&&p.localExportMode!=='offline-timing')return fail('Unsupported local export mode.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
  const clips:Clip[]=p.clips.map(c=>{
   const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual','templateStyle','motionKeys']),assetId=id(v.assetId),asset=byId.get(assetId);
@@ -190,7 +191,7 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  const videoOverlays:VideoOverlay[]|undefined=Object.hasOwn(p,'videoOverlays')?validateVideoOverlays(p.videoOverlays,byId,maxCaption):undefined;
  const audioTracks:AudioTrack[]|undefined=Object.hasOwn(p,'audioTracks')?validateAudioTracks(p.audioTracks,byId,maxCaption):undefined;
  if([...clips,...(overlays??[])].reduce((n,c)=>n+(c.motionKeys?.length??0),0)>MAX_PROJECT_MOTION_KEYS)return fail('A project supports up to 96 motion keyframes.');
- return {version:1,name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions,
+ return {version:1,...(p.localExportMode==='offline-timing'?{localExportMode:'offline-timing' as const}:{}),name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions,
   ...(overlays===undefined?{}:{overlays}),...(audioTracks===undefined?{}:{audioTracks}),...(videoOverlays===undefined?{}:{videoOverlays})};
 }
 /** Array order is the image compositing order. Independent elements may
