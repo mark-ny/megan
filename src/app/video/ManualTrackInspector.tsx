@@ -6,21 +6,21 @@ import styles from './manual-editor.module.css';
 import CreativeLookPresets from './CreativeLookPresets';
 import type {AudioEditMode} from './ManualTrackRows';
 
-export type TrackSelection={kind:'image'|'audio';id:string};
+export type TrackSelection={kind:'image'|'audio'|'video';id:string};
 const sec=(v:number)=>(v/1000).toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
 const ms=(v:string)=>{
  if(!v.trim()||!Number.isFinite(Number(v)))throw Error('Enter valid seconds.');
  return Math.round(Number(v)*1000);
 };
 type Common={asset:AssetMetadata;duration:number;disabled:boolean;onRemove:()=>void;onError:(error:unknown)=>void};
-type OverlayProps=Common&{overlay:ImageOverlay;onApply:(next:ImageOverlay)=>void;onVisual:(patch:Partial<ClipVisual>)=>void;colorSupported:boolean};
+type OverlayProps=Common&{overlay:ImageOverlay;displayVisual?:ClipVisual;onApply:(next:ImageOverlay)=>void;onVisual:(patch:Partial<ClipVisual>)=>void;colorSupported:boolean};
 type AudioProps=Common&{track:AudioTrack;onApply:(next:AudioTrack)=>void;mode:AudioEditMode;onMode:(mode:AudioEditMode)=>void;project:Project;assets:readonly AssetMetadata[];onProject:(project:Project)=>void};
 const visualControls=([['scale','Scale',MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE,.05],['x','Horizontal position',-1,1,.05],['y','Vertical position',-1,1,.05],['rotation','Rotation',-180,180,5],['opacity','Opacity',0,1,.05],['brightness','Brightness',0,2,.05],['contrast','Contrast',0,2,.05],['saturation','Saturation',0,2,.05]] as const);
 
-export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onVisual,colorSupported,onRemove,onError}:OverlayProps){
+export function ImageTrackInspector({overlay,displayVisual,asset,duration,disabled,onApply,onVisual,colorSupported,onRemove,onError}:OverlayProps){
  const [start,setStart]=useState(sec(overlay.startMs)),[end,setEnd]=useState(sec(overlay.endMs));
  useEffect(()=>{setStart(sec(overlay.startMs));setEnd(sec(overlay.endMs))},[overlay.id,overlay.startMs,overlay.endMs]);
- const visual=overlay.visual??DEFAULT_CLIP_VISUAL;
+ const visual=displayVisual??overlay.visual??DEFAULT_CLIP_VISUAL;
  const crop=overlay.crop??DEFAULT_IMAGE_CROP;
  const cropText=(c:Readonly<ImageCrop>)=>({left:String(Math.round(c.left*10000)/100),top:String(Math.round(c.top*10000)/100),right:String(Math.round(c.right*10000)/100),bottom:String(Math.round(c.bottom*10000)/100)});
  const [cropDraft,setCropDraft]=useState(()=>cropText(crop));
@@ -54,7 +54,7 @@ export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onV
   {visualControls.map(([k,label,min,max,step])=><label key={k}>{label} · {visual[k]}<input aria-label={'Overlay '+label.toLowerCase()} type="range" min={min} max={max} step={step} value={visual[k]} disabled={disabled||!colorSupported&&['brightness','contrast','saturation'].includes(k)} onChange={e=>onVisual({[k]:Number(e.target.value)})}/></label>)}
   <CreativeLookPresets key={overlay.id} disabled={disabled} colorSupported={colorSupported} onApply={onVisual} onError={onError}/>
   {!colorSupported&&<small>Color controls need Canvas filter support in this browser.</small>}
-  <button disabled={disabled} onClick={()=>onVisual({...DEFAULT_CLIP_VISUAL})}>Reset overlay transform</button>
+  <button disabled={disabled} onClick={()=>onVisual({...DEFAULT_CLIP_VISUAL})}>{overlay.motionKeys?.length?'Reset pose at playhead':'Reset overlay transform'}</button>
   <small className={styles.micro}>Output {sec(overlay.startMs)}–{sec(overlay.endMs)}s · independent of the video cuts</small>
   <button disabled={disabled} onClick={onRemove}><Trash2 size={14}/> Remove overlay</button>
  </>;

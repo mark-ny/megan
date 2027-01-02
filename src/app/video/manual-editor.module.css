@@ -151,3 +151,25 @@
 .editor .canvasOverlayRotate svg,.editor .canvasOverlayMove svg{pointer-events:none}
 .editor .canvasOverlayCorner:focus-visible,.editor .canvasOverlayRotate:focus-visible,.editor .canvasOverlayMove:focus-visible{outline:2px solid white;outline-offset:2px;z-index:3}
 @media(max-width:620px){.editor .canvasOverlayCorner,.editor .canvasOverlayRotate,.editor .canvasOverlayMove{width:30px;height:30px}.editor .canvasOverlayCorner span{width:11px;height:11px}}
+
+.motionInspector{display:grid;gap:6px;padding:8px;border:1px solid #4e425d;background:#19141f;border-radius:5px;min-width:0}
+.motionInspector header{display:flex;justify-content:space-between;gap:5px;align-items:center;font-size:12px}
+.motionInspector header span{font-size:10px;color:#cab6db}
+.motionInspector p{margin:0;line-height:1.4}
+.motionRail{position:relative;height:34px;margin:4px 10px;border-block:1px solid #493b58;background:#0d0a12;border-radius:4px}
+.motionRail>span{display:block;text-align:center;font-size:10px;color:#afa0bc;padding:8px}
+.editor .motionMarker{position:absolute;top:5px;transform:translateX(-50%);padding:0;min-width:0;min-height:0;width:23px;height:23px;line-height:1;color:#e7d2f4;background:#3b2751;border:1px solid #8f6da9;z-index:2;font-size:12px}
+.editor .motionMarker[aria-pressed=true]{background:#e3c7f5;color:#21182c}
+.motionRail>i{position:absolute;top:0;bottom:0;width:1px;background:#fff;pointer-events:none}
+.motionKeyList{display:flex;flex-wrap:wrap;gap:4px;max-height:110px;overflow:auto}
+.editor .motionKeyList button{padding:4px 6px;min-height:27px;font-size:11px}
+.editor .motionKeyList button[aria-pressed=true]{color:#f4e8fb;background:#48305f;border-color:#be9ed5}
+@media(max-width:620px){.editor .motionMarker{width:28px;height:28px;top:2px}.motionKeyList{max-height:140px}}
+
+/* Independent local V2 picture-in-picture (one bounded muted layer). */
+.editor .videoOverlayRow{min-height:34px;border-block-color:#504269}
+.editor .videoOverlayRow .extraBlock{top:3px;height:26px;background:#392d54;border:1px solid #9477c0;color:#e8dcf9}
+.editor .videoOverlayRow .extraBlock small{font-size:9px;color:#d1bde9;margin-left:auto}
+.editor .videoOverlayRow .extraBlock[aria-pressed=true]{outline:2px solid #d5bbf9;outline-offset:-2px}
+.editor .videoOverlayPlace{min-width:28px;padding:4px;font-size:10px}
+.editor .overlayImport{min-height:30px;padding:5px;font-size:11px}

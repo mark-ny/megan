@@ -3,6 +3,7 @@ import {useEffect,useRef,useState,type PointerEvent,type KeyboardEvent} from 're
 import {Move,RotateCw} from 'lucide-react';
 import {DEFAULT_CLIP_VISUAL,type Project,type ClipVisual,type ImageOverlay,type AssetMetadata} from '@/lib/manual-editor/timeline';
 import {imageOverlayGeometry} from '@/lib/manual-editor/image-overlay-geometry';
+import {motionVisualAt} from '@/lib/manual-editor/motion-keyframes';
 import {contentRect,rotatedPoint,safeHandle,gestureVisual,keyboardVisual,sameOverlayVisual,type CanvasGestureMode,type Point,type CanvasRect} from './overlay-canvas-motion';
 import styles from './manual-editor.module.css';
 
@@ -58,18 +59,18 @@ export default function ManualOverlayCanvas({project,assets,position,selectedId,
   {enabled&&<div ref={stage} className={styles.overlayCanvasStage} data-overlay-stage="" style={rect}>
    {overlays.map(overlay=>{
     const asset=assets.find(a=>a.id===overlay.assetId);if(!asset)return null;
-    const chosen=selectedId===overlay.id,shown=draft?.id===overlay.id?{...overlay,visual:draft.visual}:overlay;
+    const chosen=selectedId===overlay.id,effective={...overlay,visual:motionVisualAt(overlay.visual??DEFAULT_CLIP_VISUAL,overlay.motionKeys,position-overlay.startMs,overlay.endMs-overlay.startMs)},shown=draft?.id===overlay.id?{...effective,visual:draft.visual}:effective;
     const geometry=imageOverlayGeometry(shown,asset.width,asset.height,rect.width,rect.height);
     if(!geometry||geometry.width<=0||geometry.height<=0)return null;
     const {cx,cy,width,height,rotation}=geometry;
     const pos=(p:Point)=>{const a=safeHandle(p,rect.width,rect.height);return {left:a.x,top:a.y}};
     const bodyLabel=chosen?'Move image overlay '+asset.name:'Select image overlay on canvas '+asset.name;
     return <div className={styles.canvasOverlayGroup} key={overlay.id} data-selected={chosen?'true':'false'}>
-     <button type="button" className={styles.canvasOverlayBody} style={{left:cx,top:cy,width,height,transform:'translate(-50%, -50%) rotate('+rotation+'deg)'}} aria-label={bodyLabel} aria-pressed={chosen} title={chosen?'Drag to move · arrows nudge · +/- resize':'Select or drag image'} {...events(overlay,asset,'move')}/>
+     <button type="button" className={styles.canvasOverlayBody} style={{left:cx,top:cy,width,height,transform:'translate(-50%, -50%) rotate('+rotation+'deg)'}} aria-label={bodyLabel} aria-pressed={chosen} title={chosen?'Drag to move · arrows nudge · +/- resize':'Select or drag image'} {...events(effective,asset,'move')}/>
      {chosen&&<>
-      {cornerDefs.map(([name,x,y])=><button type="button" key={name} className={styles.canvasOverlayCorner} style={pos(rotatedPoint(cx,cy,Math.max(width/2,25)*x,Math.max(height/2,25)*y,rotation))} aria-label={'Resize image overlay '+name+' handle'} title="Drag to resize around the image center" {...events(overlay,asset,'resize')}><span/></button>)}
-      <button type="button" className={styles.canvasOverlayRotate} style={pos(rotatedPoint(cx,cy,0,-Math.max(height/2,25)-25,rotation))} aria-label="Rotate image overlay handle" title="Drag around the center to rotate" {...events(overlay,asset,'rotate')}><RotateCw size={16}/></button>
-      <button type="button" className={styles.canvasOverlayMove} style={pos({x:cx,y:cy})} aria-label="Move selected image overlay handle" title="Drag to move" {...events(overlay,asset,'move')}><Move size={15}/></button>
+      {cornerDefs.map(([name,x,y])=><button type="button" key={name} className={styles.canvasOverlayCorner} style={pos(rotatedPoint(cx,cy,Math.max(width/2,25)*x,Math.max(height/2,25)*y,rotation))} aria-label={'Resize image overlay '+name+' handle'} title="Drag to resize around the image center" {...events(effective,asset,'resize')}><span/></button>)}
+      <button type="button" className={styles.canvasOverlayRotate} style={pos(rotatedPoint(cx,cy,0,-Math.max(height/2,25)-25,rotation))} aria-label="Rotate image overlay handle" title="Drag around the center to rotate" {...events(effective,asset,'rotate')}><RotateCw size={16}/></button>
+      <button type="button" className={styles.canvasOverlayMove} style={pos({x:cx,y:cy})} aria-label="Move selected image overlay handle" title="Drag to move" {...events(effective,asset,'move')}><Move size={15}/></button>
      </>}
     </div>
    })}

@@ -12,8 +12,14 @@ Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded
 ## Phase 2.2 production: reusable visual templates
 Real Blood WASM estimates cut, fade, flash, directional wipe and apparent motion signatures. Editable original zoom, pan, shake, single-source fades and wipes share the native preview/export graph. Auto-fill local photo/video slots; silent derived native 24fps still clips and source reuse are bounded. No arbitrary original effect-stack recovery, cross-dissolve overlap, masks, 3D reconstruction, music extraction or proprietary template clone. Existing v1 cut-only recipes remain valid.
 
-## Phase 2.3 candidate: guided template workflow and direct image editing
-Original animated recipe cards and a device/account-scoped template gallery, ordered media slots, slot crop/effect settings, native pre-apply rendered preview, explicit Apply and reversible timeline editing. Image Studio gains a standalone browser-only still editor with direct manipulation, export and local editable draft; Video Studio image overlays gain pointer/touch/keyboard move and timing handles. See [CapCut Desktop functional audit](capcut-desktop-functional-audit.md) for 128 documented capability families, including limitations. Candidate status is not a live release claim.
+## Phase 2.3 production: guided template workflow and direct image editing
+Original animated recipe cards and a device/account-scoped template gallery, ordered media slots, slot crop/effect settings, native pre-apply rendered preview, explicit Apply and reversible timeline editing. Image Studio gains a standalone browser-only still editor with direct manipulation, export and local editable draft; Video Studio image overlays gain pointer/touch/keyboard move and timing handles. See [CapCut Desktop functional audit](capcut-desktop-functional-audit.md) for 128 documented capability families, including limitations. The guided template workflow and direct placed-image manipulation were released and verified.
+
+## Four-agent Phase 2.4 production: original color looks and local creative math
+Production 29b113a8cfff63327447cd19fa1b5bc34d06297d adds original bounded local color looks and validated, reproducible Blood WASM easing/math. Manual freeze frames and stepped speed ramps are held back while strict native recording synchronization is repaired; there are no enabled controls for these unreleased features. See [four-lane roadmap](capcut-four-lane-roadmap.md) and [Blood creative math](creative-blood.md).
+
+## Four-agent Phase 2.5 candidate: motion keyframes and V2
+Staged integration adds editable transform/opacity keyframes for V1 clips and image overlays (up to 12 per layer, 96 per project), easing through the validated Blood kernel or explicitly labeled deterministic fallback, and one static independent V2 picture-in-picture video layer with source trim, placement, scale, position, rotation and opacity. V2 is limited to 0.1–6 seconds, source audio muted, native 24 fps cache at up to 480px long edge/48 MiB. Original local bytes, save/reopen and undo remain intact. Ordinary native V1 speed and trim preserve V2 absolute output time; shortening past V2 is rejected. See [motion keyframes](manual-editor-motion-keys.md) and [local V2](manual-editor-v2.md). Independent native lane tests passed; combined native and production checks still required. Manual freeze/ramp, more video/text/effect layers, arbitrary overlap transitions, continuous speed, reverse and other CapCut families remain pending.
 
 ## 1. Core timeline / edit
 | Owner's requested feature | Baseline | Implementation milestone |
@@ -22,8 +28,8 @@ Original animated recipe cards and a device/account-scoped template gallery, ord
 | Speed 0.1×–100× | Partial: 0.5×, 1×, 1.5×, 2× | Phase 2: wider safe ranges, benchmark browser decode/audio; extreme speed conditional |
 | Speed curves | Later | Phase 2: editable time remap/easing; exact output duration |
 | Optical flow slow motion | Later/conditional | Phase 5: actual interpolation with device/worker benchmarks |
-| Position/scale/rotation/opacity keyframes | Partial: static transform and bounded template motion interpolation | Phase 2: bounded keyframes/easing, preview/export parity |
-| Multitrack video/audio/text/effects | Partial: V1+CC with independent image/audio within base | Phase 1 then Phase 2–3: editable independent video/effect/text tracks, gaps, z/order, locks |
+| Position/scale/rotation/opacity keyframes | Phase 2.5 candidate: V1/image keyframes and bounded easing | Combined native verification required; additional tracks/effect parameter keys later |
+| Multitrack video/audio/text/effects | Phase 2.5 candidate: V1+CC, independent image/audio, one bounded muted V2 | More video/effect/text tracks, gaps, z/order, locks later |
 | Chroma key | Later | Phase 3: real pixel mask, color/spill control |
 | Stabilization | Later/conditional | Phase 5: motion-estimation implementation, measured quality |
 | Freeze frame | Later | Phase 2: exact validated freeze frame duration |

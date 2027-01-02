@@ -3,6 +3,7 @@
  * Time is measured on the edited output clock, not source video milliseconds. */
 import {audioTrackDuration,audioTrackRate,assetKind,DEFAULT_CLIP_VISUAL,projectDuration,MAX_USED_IMAGE_PIXELS,MAX_USED_AUDIO_SOURCE_MS,MAX_AUDIO_SOURCE_DURATION_MS,MAX_TRACK_ASSET_BYTES,type AudioTrack,type ImageOverlay,type Project} from './timeline';
 import {inspectStillRaster,type LocalAsset} from './media';
+import {motionVisualAt} from './motion-keyframes';
 import {imageOverlayGeometry} from './image-overlay-geometry';
 
 export type OverlayImages=ReadonlyMap<string,ImageBitmap>;
@@ -81,7 +82,7 @@ export function drawImageOverlays(ctx:CanvasRenderingContext2D,project:Project,o
   if(outputMs<overlay.startMs||outputMs>=overlay.endMs)continue;
   const image=images?.get(overlay.assetId);
   if(!image||image.width<=0||image.height<=0)throw Error('A selected image overlay is not decoded.');
-  drawOverlay(ctx,image,overlay);
+  drawOverlay(ctx,image,{...overlay,visual:motionVisualAt(overlay.visual??DEFAULT_CLIP_VISUAL,overlay.motionKeys,outputMs-overlay.startMs,overlay.endMs-overlay.startMs)});
  }
 }
 
