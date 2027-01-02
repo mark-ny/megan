@@ -100,3 +100,20 @@
 
 .pendingAsset{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#211c28;border:1px solid var(--edge);border-radius:9px;padding:10px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
 .pendingAsset>div:first-child{flex:1 1 220px;min-width:0}.pendingAsset p{font-size:11px;color:var(--muted);margin:4px 0}.assetCredit{font-size:10px;color:var(--muted);overflow-wrap:anywhere}.assetCredit summary{cursor:pointer}.assetCredit p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.assetCredit a{display:block;color:inherit;text-decoration:underline}
+
+/* Audio clips use pointer capture, so native touch scrolling remains available on blank timeline space. */
+.editor .audioTrack{min-height:44px;border-block-color:#333b2e;overflow:visible}
+.editor .audioDrag{top:6px;height:32px;cursor:grab;touch-action:none;user-select:none;min-width:4px}
+.editor .audioDrag:active{cursor:grabbing}
+.editor .audioDrag small{font-size:9px;white-space:nowrap;color:#d1dfca;margin-left:auto}
+.editor .audioDrag[aria-pressed=true]{outline:2px solid #e1f7bf;outline-offset:-2px}
+.editor .audioEdge{position:absolute;z-index:4;top:4px;width:12px;max-width:12px;min-width:0;min-height:35px;height:35px;border:1px solid #bfdb9c;border-radius:3px;padding:0;background:#e1f7bf;color:#182218;cursor:ew-resize;touch-action:none;user-select:none}
+.editor .audioStart{transform:translateX(-100%)}
+.editor .audioEnd{transform:translateX(0)}
+.editor .audioEdge::after{content:'';position:absolute;top:9px;bottom:9px;left:4px;right:4px;border-inline:1px solid #566c40}
+.editor .audioEdge:focus-visible,.editor .audioDrag:focus-visible{outline:2px solid white;outline-offset:2px;z-index:5}
+.editor .audioGestureHint{position:sticky;left:0;width:max-content;max-width:100%;padding:3px 8px;font-size:10px;color:#e1f7bf;background:#202c18;border:1px solid #617a49;border-radius:4px}
+.editor .audioEditModes{display:flex;gap:5px;flex-wrap:wrap}
+.editor .audioEditModes button{flex:1 1 auto}
+.editor .audioEditModes button[aria-pressed=true]{color:#e1f7bf;border-color:#9dba78;background:#26361c}
+@media(max-width:620px){.editor .audioDrag{height:35px;top:4px}.editor .audioEdge{min-height:40px;height:40px;top:1px;width:15px;max-width:15px}.editor .audioTrack{min-height:46px}}

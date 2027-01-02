@@ -1,10 +1,13 @@
 # Megan Manual edit — CapCut capability tracker
-Based on the owner's supplied Jan 2 2027 feature checklist. Features vary by platform and subscription; this is an original implementation roadmap, not a copy of CapCut, a promise of identical proprietary features, or a guarantee on low-memory devices. Manual editing remains device-local and usable without an AI subscription. Existing progress is verified at main 41729afb4fa4f59b050278f248b1b080608aa080. Each release requires passing regression tests, actual browser media proof, and a production check; no unimplemented control should be presented as working.
+Based on the owner's supplied Jan 2 2027 feature checklist. Features vary by platform and subscription; this is an original implementation roadmap, not a copy of CapCut, a promise of identical proprietary features, or a guarantee on low-memory devices. Manual editing remains device-local and usable without an AI subscription. Prior production baseline includes Phase 1, the dedicated Drive folder, and direct reusable asset placement (main d42fa05499a6b0dbcb02b2c3a059b99e0ad477f9). Each release requires passing regression tests, actual browser media proof, and a production check; no unimplemented control should be presented as working.
 
 Legend: **Verified** = implemented in production baseline; **Partial** = subset; **Build** = current planned release, not complete until verified; **Later** = future engineering; **Conditional** = may require hardware, user credentials, external approval, rights or paid capacity, never silently enabled. Update statuses with evidence.
 
-## Phase 1 candidate
-Independent image overlays and audio/SFX layers implemented in this candidate: up to four of each, within base video time; actual local media import, Saved asset placement at playhead, trim/timing/fades/gain, image transforms, undo and device gallery persistence, shared preview/export proof. Multiple independent video/effect tracks, gaps and full multitrack transitions are still pending. Production verification is required.
+## Phase 1 production
+Independent image overlays and audio/SFX layers verified in production: up to four of each, within base video time; actual local media import, Saved asset placement at playhead, trim/timing/fades/gain, image transforms, undo and device gallery persistence, shared preview/export proof. Multiple independent video/effect tracks, gaps and full multitrack transitions are still pending. 
+
+## Phase 2.1 candidate: direct audio manipulation
+Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded to 0.25×–4× resampling, live 0–200% gain, output fades, unchanged source and backwards compatibility. Stretch changes pitch; boosted mixes can clip. This candidate needs native preview/export verification before release. No general video keyframes, speed curves, transitions or pitch-preserving stretching yet.
 
 ## 1. Core timeline / edit
 | Owner's requested feature | Baseline | Implementation milestone |
@@ -14,7 +17,7 @@ Independent image overlays and audio/SFX layers implemented in this candidate: u
 | Speed curves | Later | Phase 2: editable time remap/easing; exact output duration |
 | Optical flow slow motion | Later/conditional | Phase 5: actual interpolation with device/worker benchmarks |
 | Position/scale/rotation/opacity keyframes | Partial: static transform | Phase 2: bounded keyframes/easing, preview/export parity |
-| Multitrack video/audio/text/effects | Build: V1+CC baseline; independent image+audio within base | Phase 1 then Phase 2–3: editable independent video/effect/text tracks, gaps, z/order, locks |
+| Multitrack video/audio/text/effects | Partial: V1+CC with independent image/audio within base | Phase 1 then Phase 2–3: editable independent video/effect/text tracks, gaps, z/order, locks |
 | Chroma key | Later | Phase 3: real pixel mask, color/spill control |
 | Stabilization | Later/conditional | Phase 5: motion-estimation implementation, measured quality |
 | Freeze frame | Later | Phase 2: exact validated freeze frame duration |
@@ -41,12 +44,12 @@ Independent image overlays and audio/SFX layers implemented in this candidate: u
 | Feature | Baseline | Milestone |
 |---|---|---|
 | Music library | Conditional | Phase 4: original, user-provided or independently permitted/public-domain material only; never fetch protected songs |
-| SFX library | Verified discovery/saved assets with rights confirmation | Phase 1: direct placement of selected compatible stored SFX |
+| SFX library | Verified discovery, direct use and private browser saved assets with rights confirmation | Phase 1 complete |
 | Extract audio from video | Later | Phase 2: actual local decoded audio extraction with consent |
-| Volume/fades | Partial: source volume; Build: track gain/fades | Phase 1 |
+| Volume/fades | Verified: source volume, independent track gain/fades; new candidate adds live gain to 200% | Phase 1 |
 | Volume keyframes | Later | Phase 2: editable gain envelopes |
 | Voiceover recording | Later | Phase 3: explicit mic permission, local recording |
-| Audio import | Build | Phase 1: actual local audio decode and independent track |
+| Audio import | Verified | Phase 1: actual local audio decode and independent track |
 
 ## 4. Effects/color
 | Feature | Baseline | Milestone |
@@ -65,7 +68,7 @@ Independent image overlays and audio/SFX layers implemented in this candidate: u
 | Text/font controls | Partial: text captions, size/colors/background/position | Phase 3: independent text tracks and richer text layout |
 | Local font import | Later | Phase 3: bounded local fonts; license and sandbox validation |
 | Text templates/animated styles | Later | Phase 3: original presets/keyframes and editable text |
-| Stickers library | Build image overlays; no dedicated sticker library | Phase 3: original/authorized reusable stickers |
+| Stickers library | Partial: image overlays; no dedicated sticker library | Phase 3: original/authorized reusable stickers |
 | Subtitle editing/placement | Partial: timed captions, top/center/bottom | Phase 3–4: draggable per-caption styles, actual subtitle import/export |
 
 ## 6. Templates/assets/aspect
@@ -81,7 +84,7 @@ Independent image overlays and audio/SFX layers implemented in this candidate: u
 | Single-editor collaboration / transfer permissions | Later | Phase 6: revision/lock server, verified owner boundaries |
 | Share for Review/comment | Later | Phase 6: opt-in media/share scope, revocation, moderation |
 | Duplicate projects | Partial: named Save as new, local | Phase 4: gallery duplicate exact media/reference reuse |
-| Cloud storage/cross-device sync | Partial: Megan cloud account history/images; editor local | Phase 6: explicit authorized sync, quotas, encryption; Drive OAuth admin setup pending |
+| Cloud storage/cross-device sync | Partial: Megan cloud account history/images; editor local | Phase 6: explicit authorized sync, quotas, encryption; Drive folder save implemented; owner live authorization test pending |
 | Free/paid tiers | Conditional | Phase 6: bounded free storage; no paid tier activation without separate approval |
 
 ## 8. Export/sharing

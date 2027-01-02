@@ -49,11 +49,12 @@ with tempfile.TemporaryDirectory(dir=ROOT/'tests') as td,sync_playwright() as p:
  assert calls==[{'kind':'image','query':'road scene','license':'cc0'}]
  mount('alice',req);expect(page.get_by_role('heading',name='Fixture road scene')).to_be_visible();assert len(calls)==1
  # Dismiss confirmation: no transfer; then simulate denied direct transfer and prove nothing saved.
- consent[0]=False;page.get_by_role('button',name='Download image PNG').click();assert not external
- consent[0]=True;failure[0]=True;page.get_by_role('button',name='Download image PNG').click();expect(page.get_by_text('Direct transfer unavailable',exact=False)).to_be_visible()
+ page.get_by_role('button',name='Download image PNG').click();page.get_by_role('button',name='Cancel transfer').click();assert not external
+ failure[0]=True;page.get_by_role('button',name='Download image PNG').click();page.get_by_role('button',name='Confirm download').click();expect(page.get_by_text('source declined access',exact=False)).to_be_visible()
  saved();expect(page.get_by_text('No saved assets yet.',exact=False)).to_be_visible()
  page.get_by_role('button',name='Find assets',exact=True).click();failure[0]=False
- with page.expect_download() as event:page.get_by_role('button',name='Download image PNG').click()
+ page.get_by_role('button',name='Download image PNG').click()
+ with page.expect_download() as event:page.get_by_role('button',name='Confirm download').click()
  assert event.value.path().read_bytes()==PNG
  expect(page.get_by_text('Download started and saved to your device asset library',exact=False)).to_be_visible()
  saved();expect(page.get_by_role('heading',name='Fixture road scene')).to_be_visible()

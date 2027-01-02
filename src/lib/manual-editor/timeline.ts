@@ -9,7 +9,7 @@ export const DEFAULT_CAPTION_STYLE:Readonly<CaptionStyle>=Object.freeze({fontSca
 export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual};
 export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
 export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual};
-export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number};
+export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
@@ -30,7 +30,10 @@ export function assetKind(meta:Pick<AssetMetadata,'mime'>):'video'|'image'|'audi
  if((AUDIO_MIMES as readonly string[]).includes(meta.mime))return 'audio';
  return fail('Unsupported local media type.');
 }
-export function audioTrackDuration(track:AudioTrack):number{return track.outMs-track.inMs}
+export const MIN_AUDIO_TRACK_RATE=.25,MAX_AUDIO_TRACK_RATE=4,MAX_AUDIO_TRACK_VOLUME=2;
+export function audioTrackDuration(track:AudioTrack):number{return track.outputDurationMs??track.outMs-track.inMs}
+/** Source milliseconds per output millisecond (resampling changes pitch). */
+export function audioTrackRate(track:AudioTrack):number{return (track.outMs-track.inMs)/audioTrackDuration(track)}
 export function assetIsUsed(project:Project,assetId:string):boolean{
  return project.clips.some(c=>c.assetId===assetId)||!!project.overlays?.some(o=>o.assetId===assetId)||!!project.audioTracks?.some(t=>t.assetId===assetId);
 }
@@ -168,16 +171,18 @@ function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:
  if(!Array.isArray(value)||value.length>MAX_AUDIO_TRACKS)return fail('A project supports up to four independent audio clips.');
  const used=new Set<string>();let sourceMs=0;
  const tracks=value.map(t=>{
-  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs'],['outputDurationMs']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='audio')return fail('An independent audio clip requires an attached local sound.');
   if(!used.has(assetId)){used.add(assetId);sourceMs+=asset.durationMs;}
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
   const span=outMs-inMs;
-  if(span<MIN_CLIP_MS||startMs+span>limit)return fail('Audio clips need at least 100 ms and must fit inside the video timeline.');
-  const fadeInMs=integer(v.fadeInMs,0,span),fadeOutMs=integer(v.fadeOutMs,0,span);
-  if(fadeInMs+fadeOutMs>span)return fail('Audio fades cannot overlap or exceed the audio clip.');
-  if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Audio volume must be between zero and one.');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs};
+  const duration=Object.hasOwn(v,'outputDurationMs')?integer(v.outputDurationMs,MIN_CLIP_MS,MAX_DURATION_MS):span;
+  if(span<MIN_CLIP_MS||duration<MIN_CLIP_MS||startMs+duration>limit)return fail('Audio clips need at least 100 ms and must fit inside the video timeline.');
+  if(span/duration<MIN_AUDIO_TRACK_RATE||span/duration>MAX_AUDIO_TRACK_RATE)return fail('Audio stretch rate must be between 0.25× and 4×.');
+  const fadeInMs=integer(v.fadeInMs,0,duration),fadeOutMs=integer(v.fadeOutMs,0,duration);
+  if(fadeInMs+fadeOutMs>duration)return fail('Audio fades cannot overlap or exceed the audio clip.');
+  if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>MAX_AUDIO_TRACK_VOLUME)return fail('Audio volume must be between zero and two (0–200%).');
+  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs,...(Object.hasOwn(v,'outputDurationMs')?{outputDurationMs:duration}:{})};
  });
  if(sourceMs>MAX_USED_AUDIO_SOURCE_MS)return fail('Used audio sources exceed the three-minute decoded-source budget.');
  if(new Set(tracks.map(t=>t.id)).size!==tracks.length)return fail('Duplicate independent audio identifiers.');
@@ -294,4 +299,71 @@ export function upsertAudioTrack(project:Project,track:AudioTrack,assets:readonl
 export function removeAudioTrack(project:Project,trackId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
  return validateProject({...p,audioTracks:(p.audioTracks??[]).filter(t=>t.id!==trackId)},assets);
+}
+
+/** Direct manipulation uses the committed project as its immutable baseline.
+ * The caller may evaluate a gesture repeatedly and commit only its final result.
+ */
+function audioTrackContext(project:Project,trackId:string,assets:readonly AssetMetadata[]){
+ const p=validateProject(project,assets),track=p.audioTracks?.find(t=>t.id===trackId);
+ if(!track)return fail('Audio clip is no longer on the timeline.');
+ const asset=assets.find(a=>a.id===track.assetId)!;
+ return {p,track,asset,limit:Math.floor(projectDuration(p)+1e-8),duration:audioTrackDuration(track)};
+}
+function finiteRounded(value:number):number{
+ if(!Number.isFinite(value))return fail('Invalid audio edit position.');
+ return Math.round(value);
+}
+function clamp(value:number,min:number,max:number):number{return Math.max(min,Math.min(max,value))}
+function audioWithDuration(track:AudioTrack,duration:number):AudioTrack{
+ // Preserve prior explicit duration when no stretch is implied; ordinary
+ // legacy trims stay canonical without the new field.
+ const result={...track};
+ if(duration!==track.outMs-track.inMs||Object.hasOwn(track,'outputDurationMs'))result.outputDurationMs=duration;
+ else delete result.outputDurationMs;
+ const sum=track.fadeInMs+track.fadeOutMs;
+ if(sum>duration){
+  result.fadeInMs=Math.round(track.fadeInMs*duration/sum);
+  result.fadeOutMs=duration-result.fadeInMs;
+ }
+ return result;
+}
+export function moveAudioTrack(project:Project,trackId:string,startMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track,limit,duration}=audioTrackContext(project,trackId,assets);
+ return upsertAudioTrack(p,{...track,startMs:clamp(finiteRounded(startMs),0,limit-duration)},assets);
+}
+export function nudgeAudioTrack(project:Project,trackId:string,deltaMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track}=audioTrackContext(project,trackId,assets);
+ return moveAudioTrack(p,trackId,track.startMs+finiteRounded(deltaMs),assets);
+}
+export type AudioEdge='start'|'end';
+function audioEdgeBounds(edge:AudioEdge,start:number,end:number,limit:number,timelineMs:number){
+ if(edge!=='start'&&edge!=='end')return fail('Invalid audio edit edge.');
+ const position=finiteRounded(timelineMs);
+ return edge==='start'?{wanted:end-position,available:end}:{wanted:position-start,available:limit-start};
+}
+/** Trim and extend into available source, preserving the opposite edge and
+ * playback rate to integer millisecond resolution. */
+export function trimAudioTrackEdge(project:Project,trackId:string,edge:AudioEdge,timelineMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track,asset,limit,duration}=audioTrackContext(project,trackId,assets);
+ const end=track.startMs+duration,{wanted,available}=audioEdgeBounds(edge,track.startMs,end,limit,timelineMs);
+ const rate=audioTrackRate(track),sourceAvailable=edge==='start'?track.outMs:asset.durationMs-track.inMs;
+ const minDuration=Math.max(MIN_CLIP_MS,Math.ceil(MIN_CLIP_MS/rate));
+ const maxDuration=Math.min(available,Math.floor(sourceAvailable/rate+1e-8));
+ // The original track is always a feasible candidate, even at a fractional rate.
+ const nextDuration=clamp(wanted,Math.min(minDuration,duration),Math.max(maxDuration,duration));
+ const sourceSpan=clamp(Math.round(nextDuration*rate),Math.max(MIN_CLIP_MS,Math.ceil(nextDuration*MIN_AUDIO_TRACK_RATE)),Math.min(sourceAvailable,Math.floor(nextDuration*MAX_AUDIO_TRACK_RATE)));
+ const trimmed=edge==='start'?{...track,startMs:end-nextDuration,inMs:track.outMs-sourceSpan}:{...track,outMs:track.inMs+sourceSpan};
+ return upsertAudioTrack(p,audioWithDuration(trimmed,nextDuration),assets);
+}
+/** Stretch changes output length but retains exactly the same source in/out.
+ * Resampling changes pitch; this is not pitch-preserving time stretching. */
+export function stretchAudioTrackEdge(project:Project,trackId:string,edge:AudioEdge,timelineMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track,limit,duration}=audioTrackContext(project,trackId,assets);
+ const end=track.startMs+duration,{wanted,available}=audioEdgeBounds(edge,track.startMs,end,limit,timelineMs);
+ const span=track.outMs-track.inMs;
+ const minDuration=Math.max(MIN_CLIP_MS,Math.ceil(span/MAX_AUDIO_TRACK_RATE));
+ const maxDuration=Math.min(available,Math.floor(span/MIN_AUDIO_TRACK_RATE));
+ const nextDuration=clamp(wanted,minDuration,maxDuration);
+ return upsertAudioTrack(p,audioWithDuration({...track,startMs:edge==='start'?end-nextDuration:track.startMs},nextDuration),assets);
 }

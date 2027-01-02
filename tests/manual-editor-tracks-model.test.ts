@@ -84,7 +84,7 @@ test('unexpected fields, wrong asset kinds, bounds and duplicate independent IDs
  ])assert.throws(()=>validateProject({...base(),overlays:[invalid]},assets));
  for(const invalid of [
   {...audio,assetId:'i'},{...audio,assetId:'missing'},{...audio,startMs:3500},{...audio,inMs:-1},{...audio,outMs:13000},
-  {...audio,volume:2},{...audio,fadeInMs:5000,fadeOutMs:4000},{...audio,fadeOutMs:Infinity},{...audio,url:'file:///tmp/no'}
+  {...audio,volume:2.01},{...audio,fadeInMs:5000,fadeOutMs:4000},{...audio,fadeOutMs:Infinity},{...audio,url:'file:///tmp/no'}
  ])assert.throws(()=>validateProject({...base(),audioTracks:[invalid]},assets));
  assert.throws(()=>validateProject({...base(),overlays:undefined},assets),/four/);
  assert.throws(()=>validateProject({...base(),audioTracks:null},assets),/four/);

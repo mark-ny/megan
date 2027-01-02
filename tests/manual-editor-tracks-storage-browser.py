@@ -72,6 +72,13 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
  let project=api.appendClip(api.createProject('Mixed proof','16:9'),a.meta.id,metadata);
  project=api.upsertImageOverlay(project,{id:'image',assetId:b.meta.id,startMs:200,endMs:1400,visual:{...api.DEFAULT_CLIP_VISUAL,scale:.5,x:.1,opacity:.8}},metadata);
  project=api.upsertAudioTrack(project,{id:'audio',assetId:d.meta.id,startMs:100,inMs:100,outMs:1500,volume:.5,fadeInMs:100,fadeOutMs:150},metadata);
+ const legacyProject=JSON.stringify(project);
+ project=api.stretchAudioTrackEdge(project,'audio','end',1700,metadata);
+ project=api.moveAudioTrack(project,'audio',350,metadata); // clamps to 2s base
+ project=api.upsertAudioTrack(project,{...project.audioTracks[0],volume:1.8},metadata);
+ eq(JSON.parse(legacyProject).audioTracks[0].outputDurationMs,undefined,'immutable old unstretched shape');
+ eq(project.audioTracks[0].outputDurationMs,1600,'stretched output duration independent of source range');
+ eq(project.audioTracks[0].volume,1.8,'gain above 100 percent');
  const expected=JSON.stringify(project),hashes=await Promise.all(media.map(m=>hash(m.blob)));
  const saved=await api.saveLocalProject('account-one',project,media);
  const recovery=await api.saveLocalRecovery('account-one',project,media,null);
@@ -80,7 +87,9 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
  eq(JSON.stringify(reopened.project),expected,'project tracks are exact');
  eq(await Promise.all(reopened.assets.map(x=>hash(x.blob))),hashes,'exact source bytes persisted');
  eq(await api.loadLocalProject('account-two',saved.id),null,'account scope isolation');eq(await api.loadLocalRecovery(null),null,'guest scope isolation');
- eq((await api.loadLocalRecovery('account-one')).project.audioTracks[0].fadeOutMs,150,'recovery retained independent fade');
+ const recoveredTrack=(await api.loadLocalRecovery('account-one')).project.audioTracks[0];
+ eq(recoveredTrack.fadeOutMs,150,'recovery retained independent fade');
+ eq([recoveredTrack.outputDurationMs,recoveredTrack.volume],[1600,1.8],'recovery retained stretch and boosted gain');
  const req=x=>new Promise((yes,no)=>{x.onsuccess=()=>yes(x.result);x.onerror=()=>no(x.error)});
  const db=await req(indexedDB.open('megan-manual-editor-local-v1'));
  try{const tx=db.transaction(['sourceRefs','sourceBlobs'],'readonly'),scope='account:account-one';

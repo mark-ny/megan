@@ -19,7 +19,7 @@ PICTURE={'id':OTHER,'kind':'image','title':'Golden sunrise','creator':'Fixture P
 MODEL={'id':'google/veo-3.1-lite','name':'Fixture model','durations':[4],'resolutions':['720p'],'ratios':['9:16'],'firstFrame':False,'requiresFrame':False,'audioToggle':False,'microDollarsPerSecond':{'720p':30000}}
 
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--disable-dev-shm-usage'])
+ b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--disable-dev-shm-usage','--renderer-process-limit=2'])
  for width in [1440,390]:
   ctx=b.new_context(viewport={'width':width,'height':900},accept_downloads=True,reduced_motion='reduce')
   page=ctx.new_page();chat=[];search=[];media=[];unexpected=[];errors=[];waiting=[]
@@ -31,12 +31,14 @@ with sync_playwright() as p:
    if u==BASE+'/api/chat':
     data=req.post_data_json;chat.append(data)
     assert data['accountId']==ACCOUNT and data['provider']=='openrouter' and data['modelId']=='openrouter/free'
-    assert data['routing']=='auto' and data['allowGoogle'] is False and data['allowFallback'] is False and data['autoTools'] is False
+    assert data['routing']=='auto' and data['stream'] is True and data['allowGoogle'] is False and data['allowFallback'] is False and data['autoTools'] is False
     assert len(data['messages'])==1 and not any(k in data for k in ['conversationId','context','apiKey','timeline','assets'])
     description=json.loads(data['messages'][0]['content'])['description']
     if 'cancel this' in description:waiting.append(r);return
+    if description=='find me a cinematic smooth transsion sound':return r.fulfill(status=503,json={'error':'Temporarily unavailable'})
     if 'no key' in description:return r.fulfill(status=401,json={'error':'No personal key'})
-    return r.fulfill(json={'reply':json.dumps({'kind':'audio','query':'airy transition whoosh'}),'provider':'openrouter','modelId':'fixture/text:free','truncated':False})
+    events=[{'type':'route','provider':'openrouter','modelId':'fixture/text:free','fallback':False,'reasoning':False},{'type':'delta','content':json.dumps({'kind':'audio','query':'airy transition whoosh'})},{'type':'done','provider':'openrouter','modelId':'fixture/text','truncated':False,'latency':0.1}]
+    return r.fulfill(status=200,content_type='application/x-ndjson',body=''.join(json.dumps(e)+'\n' for e in events))
    if u==BASE+'/api/assets/openverse':
     data=req.post_data_json;search.append(data);assert set(data)=={'kind','query','license'}
     return r.fulfill(json={'results':[AUDIO if data['kind']=='audio' else PICTURE],'remaining':'6'})
@@ -50,7 +52,8 @@ with sync_playwright() as p:
    page.goto(BASE+'/assistant-fixture',wait_until='domcontentloaded',timeout=90000)
   else:
    page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=90000)
-   page.get_by_role('button',name='Manual edit',exact=True).click()
+   page.wait_for_function("document.querySelector('#vs-model')?.value==='google/veo-3.1-lite'",timeout=60000)
+   page.get_by_role('button',name='Manual edit',exact=True).click(timeout=60000)
    page.get_by_role('button',name='New project',exact=True).click(timeout=60000)
    editor=page.get_by_role('region',name='Manual video editor');editor.wait_for(timeout=60000)
    # Real local timeline remains unchanged while the assistant looks up an asset.
@@ -66,6 +69,8 @@ with sync_playwright() as p:
   assert not chat and not search and not media
   initial_url=page.url
   prompt=assistant.get_by_label('Describe the asset');expect(prompt).to_be_enabled(timeout=60000)
+  sizes=prompt.evaluate("(e)=>({prompt:e.getBoundingClientRect().width,form:e.closest('form').getBoundingClientRect().width,labelDisplay:getComputedStyle(e.parentElement).display})")
+  assert sizes['prompt']>=0.95*sizes['form'] and sizes['prompt']>=min(250,width-100) and sizes['labelDisplay']=='grid',(width,sizes)
   prompt.fill('Find a deep cinematic whoosh for a fast transition')
   assistant.get_by_role('button',name='Find with free AI').click()
   expect(assistant.get_by_text('Free AI search plan')).to_be_visible(timeout=20000)
@@ -74,7 +79,8 @@ with sync_playwright() as p:
   assert len(chat)==1 and not media and page.url==initial_url
   assistant.get_by_role('button',name='Load audio preview').click();expect(assistant.locator('audio')).to_be_visible(timeout=20000)
   assert media==[AUDIO_URL]
-  with page.expect_download() as downloaded:assistant.get_by_role('button',name='Download MP3 preview').click()
+  assistant.get_by_role('button',name='Download MP3 preview').click()
+  with page.expect_download() as downloaded:assistant.get_by_role('button',name='Confirm download').click()
   assert downloaded.value.path().read_bytes()==MP3
   assert media==[AUDIO_URL,AUDIO_URL]
   prompt.fill('Find me a photo of a golden sunrise')
@@ -82,11 +88,21 @@ with sync_playwright() as p:
   expect(assistant.get_by_role('heading',name='Golden sunrise')).to_be_visible(timeout=20000)
   assert search[-1]=={'kind':'image','query':'golden sunrise','license':'cc0'} and len(chat)==1
   assert page.url==initial_url
-  prompt.fill('Find a door slam sound, no key')
+  prompt.fill('find me a cinematic smooth transsion sound')
   assistant.get_by_role('button',name='Find with free AI').click()
   expect(assistant.get_by_text('Free AI could not refine this request.',exact=False)).to_be_visible(timeout=20000)
+  expect(assistant.get_by_text('temporarily unavailable',exact=False)).to_be_visible()
   expect(assistant.get_by_role('heading',name='Recorded transition whoosh')).to_be_visible(timeout=20000)
-  assert len(chat)==2 and len(search)==3
+  assert len(chat)==2 and len(search)==3 and search[-1]=={'kind':'audio','query':'smooth whoosh','license':'cc0'}
+  # The explicit direct button produces the same normalized query without any model.
+  with page.expect_request(lambda req:req.url==BASE+'/api/assets/openverse' and req.post_data_json.get('query')=='smooth whoosh'):
+   assistant.get_by_role('button',name='Search directly').click()
+  expect(assistant.get_by_text('Direct search plan')).to_be_visible(timeout=20000)
+  page.wait_for_function("document.body.textContent.includes('Recorded transition whoosh')",timeout=20000)
+  assert len(chat)==2 and len(search)==4 and search[-1]=={'kind':'audio','query':'smooth whoosh','license':'cc0'}
+  proof=os.getenv('MEGAN_ASSISTANT_PROOF_DIR')
+  if proof:
+   pathlib.Path(proof).mkdir(parents=True,exist_ok=True);assistant.screenshot(path=str(pathlib.Path(proof)/f'assistant-{width}.png'))
   count=len(search);prompt.fill('Find a song for my edit');assistant.get_by_role('button',name='Find with free AI').click()
   expect(assistant.get_by_role('alert')).to_contain_text('not songs or music tracks')
   assert len(chat)==2 and len(search)==count
@@ -95,12 +111,12 @@ with sync_playwright() as p:
   page.wait_for_function("document.body.textContent.includes('Preparing search')",timeout=5000)
   assistant.get_by_role('button',name='Cancel',exact=True).click()
   for route in waiting:
-   try:route.fulfill(json={'reply':'{"kind":"audio","query":"stale"}','provider':'openrouter','modelId':'fixture/text:free','truncated':False})
+   try:route.fulfill(status=200,content_type='application/x-ndjson',body=''.join(json.dumps(e)+'\n' for e in [{'type':'route','provider':'openrouter','modelId':'fixture/text:free','fallback':False},{'type':'delta','content':'{"kind":"audio","query":"stale"}'},{'type':'done','provider':'openrouter','modelId':'fixture/text','truncated':False}]))
    except Exception:pass
   page.wait_for_timeout(300);assert len(search)==count
   if not FIXTURE:expect(timeline.get_by_role('button',name='Select clip 1 local-proof.webm')).to_be_visible()
   assert not unexpected and not errors and page.url==initial_url,(unexpected,errors)
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
-  print(width,'actual asset assistant: AI prompt, direct, fallback, music rejection, cancellation, preview/download bytes, no navigation or unsolicited calls',flush=True)
+  print(width,'actual asset assistant: full-width prompt',sizes,'verified free alias completion; screenshot fallback and direct smooth whoosh; music rejection, cancellation, preview/download bytes, no navigation or unsolicited calls',flush=True)
   ctx.close()
  b.close()

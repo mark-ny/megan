@@ -1,8 +1,8 @@
-/** User-initiated search only. We never retrieve or proxy asset bytes. */
+/** User-initiated metadata search. Only sanitized records may receive a separate preview retrieval capability. */
 export type AssetKind='audio'|'image';
 export type AssetLicense='cc0'|'pdm'|'by';
 export type AssetSearch={kind:AssetKind;query:string;license:'cc0'|'commercial'};
-export type AssetResult={id:string;kind:AssetKind;title:string;creator:string;source:string;license:AssetLicense;licenseVersion:string;licenseUrl:string;sourceUrl:string;openverseUrl:string;credit:string;durationMs?:number;thumbnail?:string;previewUrl?:string;downloadUrl?:string;downloadKind?:'audio-preview'|'image-original'};
+export type AssetResult={id:string;kind:AssetKind;title:string;creator:string;source:string;license:AssetLicense;licenseVersion:string;licenseUrl:string;sourceUrl:string;openverseUrl:string;credit:string;durationMs?:number;thumbnail?:string;previewUrl?:string;downloadUrl?:string;downloadKind?:'audio-preview'|'image-original';previewTransferToken?:string};
 export class AssetError extends Error {constructor(public readonly status:number,message:string){super(message)}}
 const fail=(status:number,message:string):never=>{throw new AssetError(status,message)};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);

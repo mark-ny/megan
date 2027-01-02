@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 REPO=Path(__file__).resolve().parent.parent
+STRETCHED_EXPORT=os.getenv('MEGAN_STRETCHED_EXPORT')=='1'
 with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
  work=Path(folder); (work/'entry.ts').write_text('\n'.join('export * from '+json.dumps(str(REPO/'src/lib/manual-editor'/m))+';' for m in ('timeline.ts','media.ts','track-render.ts','export.ts')))
  subprocess.run([str(REPO/'node_modules/.bin/esbuild'),str(work/'entry.ts'),'--bundle','--format=iife','--global-name=MeganTrackQA','--target=chrome110','--outfile='+str(work/'bundle.js')],check=True)
@@ -34,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
   page.set_content('<video muted playsinline></video><canvas width="360" height="360"></canvas><input type=file multiple><button id=preview>Preview track</button><button id=run>Export</button><button id=cancel>Cancel</button><a id=download hidden>Download</a>')
   page.add_script_tag(path=str(work/'bundle.js'))
   page.locator('input').set_input_files(list(map(str,files)))
-  preview=page.evaluate("""async()=>{
+  preview=page.evaluate("""async(stretchedExport)=>{
    const m=MeganTrackQA,assets=new Map(),v=document.querySelector('video'),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{alpha:false});
    for(const file of document.querySelector('input').files){
     const asset=file.type.startsWith('video')?await m.inspectMedia(file,[...assets.values()].map(a=>a.meta)):await m.inspectTrackMedia(file,[...assets.values()].map(a=>a.meta));
@@ -42,6 +43,8 @@ with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
    }
    const [video,green,blue,a,b,mp3,ogg]=[...assets.values()],meta=[...assets.values()].map(a=>a.meta);
    v.src=video.url;await new Promise((resolve,reject)=>{v.onloadeddata=resolve;v.onerror=reject;v.load()});
+   // Await an actual presented decoded frame, not merely loadeddata metadata.
+   const firstFrame=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native video frame not presented')),3000);v.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve()})});await v.play();await firstFrame;v.pause();
    let p=m.createProject('Track proof','1:1');
    p=m.appendClip(p,video.meta.id,meta);p=m.trimClip(p,p.clips[0].id,0,4000,meta);
    const visual=m.DEFAULT_CLIP_VISUAL;
@@ -83,9 +86,21 @@ with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
    const ca=(freq,from,to)=>{let c=0,s=0,n=0;for(let i=Math.round(from*48000);i<Math.round(to*48000);i++){const angle=2*Math.PI*freq*i/48000;c+=cs[i]*Math.cos(angle);s+=cs[i]*Math.sin(angle);n++}return 2*Math.hypot(c,s)/n};
    const compressedPCM={mp3NominalMs:mp3.meta.durationMs,mp3DecodedMs:compressedBuffers.get(mp3.meta.id).duration*1000,oggNominalMs:ogg.meta.durationMs,oggDecodedMs:compressedBuffers.get(ogg.meta.id).duration*1000,mp3Signal:ca(710,.3,1.3),oggSignal:ca(1310,.3,1.3),after:ca(1310,2.1,2.5)};
    assert(compressedPCM.mp3Signal>.045&&compressedPCM.oggSignal>.045&&compressedPCM.after<.001,'Compressed full-duration trim failed '+JSON.stringify(compressedPCM));
-   compressedMix.dispose();compressedBuffers.clear();window.local={assets,p};
-   return {before,begin,overlap,endBlue,endGreen,magenta,white,nativeOfflinePCM:exact,compressedPCM};
-  }""")
+   compressedMix.dispose();compressedBuffers.clear();
+   const stretched=m.validateProject({...p,audioTracks:[
+    {id:'slow-wav',assetId:a.meta.id,startMs:600,inMs:500,outMs:1500,outputDurationMs:2000,volume:1.6,fadeInMs:400,fadeOutMs:400},
+    {id:'fast-mp3',assetId:mp3.meta.id,startMs:1500,inMs:0,outMs:2000,outputDurationMs:1000,volume:1.5,fadeInMs:0,fadeOutMs:0}
+   ]},meta);
+   const ac2=new AudioContext(),stretchedBuffers=await m.loadTrackAudio(stretched,assets,ac2);await ac2.close();
+   const off2=new OfflineAudioContext(1,4*48000,48000),stretchMix=m.scheduleTrackAudio(off2,off2.destination,stretched.audioTracks,stretchedBuffers,0,4000,0);
+   const ss=(await off2.startRendering()).getChannelData(0);
+   const sa=(freq,from,to)=>{let c=0,s=0,n=0;for(let i=Math.round(from*48000);i<Math.round(to*48000);i++){const angle=2*Math.PI*freq*i/48000;c+=ss[i]*Math.cos(angle);s+=ss[i]*Math.sin(angle);n++}return 2*Math.hypot(c,s)/n};
+   const stretchedPCM={before:sa(365,.15,.45),fade:sa(365,.68,.75),slowBoosted:sa(365,1.1,1.35),slowOverlap:sa(365,1.8,2),fastBoosted:sa(1420,1.8,2),wrongRate:sa(730,1.1,1.35),fastAfter:sa(1420,2.55,2.7),slowAfter:sa(365,2.75,2.95),trimExcluded:sa(950,.7,.9)};
+   assert(stretchedPCM.before<.001&&stretchedPCM.fade>.02&&stretchedPCM.fade<stretchedPCM.slowBoosted*.45&&stretchedPCM.slowBoosted>.17&&stretchedPCM.slowOverlap>.17&&stretchedPCM.fastBoosted>.15&&stretchedPCM.wrongRate<.002&&stretchedPCM.fastAfter<.001&&stretchedPCM.slowAfter<.001&&stretchedPCM.trimExcluded<.002,'Stretched native PCM mismatch '+JSON.stringify(stretchedPCM));
+   stretchMix.dispose();stretchedBuffers.clear();
+   window.local={assets,p:stretchedExport?stretched:p};
+   return {before,begin,overlap,endBlue,endGreen,magenta,white,nativeOfflinePCM:exact,compressedPCM,stretchedPCM};
+  }""",STRETCHED_EXPORT)
   print('Native preview and PCM checks:',json.dumps(preview),flush=True)
   page.evaluate("""()=>{
    const Native=AudioContext,logs=[];window.previewLogs=logs;
@@ -120,6 +135,8 @@ with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
   assert page.evaluate('window.previewDone===true'),page.evaluate('window.previewError')
   logs=page.evaluate('window.previewLogs')
   assert sum(x[0]=='start' for x in logs)==3 and sum(x[0]=='stop' for x in logs)==3 and sum(x[0]=='close' for x in logs)==1,logs
+  if STRETCHED_EXPORT:
+   starts=[x for x in logs if x[0]=='start'];assert abs(starts[0][2]-.6)<1e-6 and abs(starts[0][3]-.3)<1e-6 and abs(starts[1][2]-1.1)<1e-6 and abs(starts[2][2]-.6)<1e-6,starts
   page.locator('#run').click();page.wait_for_function("window.runStatus==='running'");page.wait_for_timeout(250);page.locator('#cancel').click()
   page.wait_for_function("window.runStatus!=='running'",timeout=30000);assert page.evaluate('window.runStatus')=='cancelled',page.evaluate('window.exportError')
   page.locator('#run').click();page.wait_for_function("window.runStatus!=='running'",timeout=55000)
@@ -143,13 +160,20 @@ with tempfile.TemporaryDirectory(prefix='megan-tracks-') as folder:
  def amp(freq,start,end):
   i=np.arange(round(start*48000),round(end*48000));s=pcm[i];angle=2*np.pi*freq*i/48000
   return float(2*np.hypot(np.dot(s,np.cos(angle)),np.dot(s,np.sin(angle)))/len(s))
- measured={
-  'base_before':amp(310,.2,.45),'base_after':amp(310,3.4,3.8),'a_before':amp(730,.2,.45),
-  'a_fade':amp(730,.69,.76),'a_full':amp(730,1.15,1.35),'a_overlap':amp(730,1.8,2),
-  'b_overlap':amp(1130,1.8,2),'a_after':amp(730,2.76,2.96),'b_after_a':amp(1130,2.76,2.96),
-  'b_after':amp(1130,3.4,3.7),'trim_excluded':amp(1900,.7,.95)}
- assert measured['base_before']>.035 and measured['base_after']>.035 and measured['a_before']<.012 and measured['a_full']>.06 and measured['a_overlap']>.06 and measured['b_overlap']>.035 and measured['a_after']<.012 and measured['b_after_a']>.035 and measured['b_after']<.012 and measured['trim_excluded']<.015,measured
- assert measured['a_fade']<measured['a_full']*.7,measured
+ if STRETCHED_EXPORT:
+  measured={'base_before':amp(310,.2,.45),'base_after':amp(310,3.4,3.8),'a_before':amp(365,.2,.45),
+   'a_fade':amp(365,.69,.76),'a_full':amp(365,1.15,1.35),'a_overlap':amp(365,1.8,2),'b_overlap':amp(1420,1.8,2),
+   'a_after':amp(365,2.76,2.96),'b_after':amp(1420,2.7,2.9),'trim_excluded':amp(950,.7,.95),'wrong_rate':amp(730,1.15,1.35)}
+  assert measured['base_before']>.035 and measured['base_after']>.035 and measured['a_before']<.012 and measured['a_full']>.12 and measured['a_overlap']>.12 and measured['b_overlap']>.11 and measured['a_after']<.012 and measured['b_after']<.012 and measured['trim_excluded']<.015 and measured['wrong_rate']<.015,measured
+  assert measured['a_fade']<measured['a_full']*.7,measured
+ else:
+  measured={
+   'base_before':amp(310,.2,.45),'base_after':amp(310,3.4,3.8),'a_before':amp(730,.2,.45),
+   'a_fade':amp(730,.69,.76),'a_full':amp(730,1.15,1.35),'a_overlap':amp(730,1.8,2),
+   'b_overlap':amp(1130,1.8,2),'a_after':amp(730,2.76,2.96),'b_after_a':amp(1130,2.76,2.96),
+   'b_after':amp(1130,3.4,3.7),'trim_excluded':amp(1900,.7,.95)}
+  assert measured['base_before']>.035 and measured['base_after']>.035 and measured['a_before']<.012 and measured['a_full']>.06 and measured['a_overlap']>.06 and measured['b_overlap']>.035 and measured['a_after']<.012 and measured['b_after_a']>.035 and measured['b_after']<.012 and measured['trim_excluded']<.015,measured
+  assert measured['a_fade']<measured['a_full']*.7,measured
  evidence={'preview':preview,'previewLifecycle':logs,'export':result,'decodedRGB':colors,'decodedPCM':measured,'sourceHashes':hashes,'zeroExternalRequests':True,'cancelledBeforeRetry':True,'audioCodec':audioStream['codec_name'],'videoCodec':video['codec_name']}
  print(json.dumps(evidence,indent=2))
  if os.getenv('MEGAN_TRACK_PROOF_DIR'):

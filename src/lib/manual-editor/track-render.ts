@@ -1,7 +1,7 @@
 /** Browser-only overlay and audio preparation. All media originates from the
  * selected local Blob; stored object URLs and remote URLs are never trusted.
  * Time is measured on the edited output clock, not source video milliseconds. */
-import {assetKind,DEFAULT_CLIP_VISUAL,projectDuration,MAX_USED_IMAGE_PIXELS,MAX_USED_AUDIO_SOURCE_MS,MAX_AUDIO_SOURCE_DURATION_MS,MAX_TRACK_ASSET_BYTES,type AudioTrack,type ClipVisual,type Project} from './timeline';
+import {audioTrackDuration,audioTrackRate,assetKind,DEFAULT_CLIP_VISUAL,projectDuration,MAX_USED_IMAGE_PIXELS,MAX_USED_AUDIO_SOURCE_MS,MAX_AUDIO_SOURCE_DURATION_MS,MAX_TRACK_ASSET_BYTES,type AudioTrack,type ClipVisual,type Project} from './timeline';
 import {inspectStillRaster,type LocalAsset} from './media';
 
 export type OverlayImages=ReadonlyMap<string,ImageBitmap>;
@@ -135,12 +135,12 @@ export async function loadTrackAudio(project:Project,assets:ReadonlyMap<string,L
  }catch(error){buffers.clear();throw error}
 }
 
-export type AudioSchedule={assetId:string;whenMs:number;sourceMs:number;durationMs:number;gainPoints:ReadonlyArray<{atMs:number;gain:number}>};
+export type AudioSchedule={assetId:string;whenMs:number;sourceMs:number;durationMs:number;rate:number;gainPoints:ReadonlyArray<{atMs:number;gain:number}>};
 /** Compute a half-open intersected interval and an envelope, including the
  * correct gain when playback resumes inside a fade. All times are ms relative
  * to outputStart except sourceMs, which indexes the decoded audio file. */
 export function planTrackAudio(track:AudioTrack,outputStart:number,outputEnd:number):AudioSchedule|null{
- const trackEnd=track.startMs+track.outMs-track.inMs;
+ const trackEnd=track.startMs+audioTrackDuration(track),rate=audioTrackRate(track);
  const start=Math.max(track.startMs,outputStart),end=Math.min(trackEnd,outputEnd);
  if(end<=start||track.volume===0)return null;
  const envelope=(t:number)=>track.volume*Math.min(1,
@@ -149,7 +149,7 @@ export function planTrackAudio(track:AudioTrack,outputStart:number,outputEnd:num
  const times=[start,track.startMs+track.fadeInMs,trackEnd-track.fadeOutMs,end]
   .filter(t=>t>=start&&t<=end).sort((a,b)=>a-b);
  const unique=times.filter((t,i)=>i===0||t!==times[i-1]);
- return {assetId:track.assetId,whenMs:start-outputStart,sourceMs:track.inMs+start-track.startMs,durationMs:end-start,
+ return {assetId:track.assetId,whenMs:start-outputStart,sourceMs:track.inMs+(start-track.startMs)*rate,durationMs:end-start,rate,
   gainPoints:unique.map(t=>({atMs:t-outputStart,gain:envelope(t)}))};
 }
 export type TrackMix={dispose:()=>void};
@@ -168,11 +168,13 @@ export function scheduleTrackAudio(context:AudioContext,destination:AudioNode,tr
   for(const track of tracks){
    const plan=planTrackAudio(track,outputStart,outputEnd);if(!plan)continue;
    const buffer=buffers.get(plan.assetId);if(!buffer)throw Error('A selected audio track is not decoded.');
-   const sourceOffset=plan.sourceMs/1000,available=Math.min(plan.durationMs/1000,buffer.duration-sourceOffset);
+   const sourceOffset=plan.sourceMs/1000,available=Math.min(plan.durationMs/1000*plan.rate,(track.outMs-plan.sourceMs)/1000,buffer.duration-sourceOffset);
    if(available<=0)continue; // verified encoder-padding tail is silent
    const source=context.createBufferSource(),gain=context.createGain();
    nodes.push({source,gain});source.buffer=buffer;source.connect(gain);gain.connect(destination);
    const begin=clock+plan.whenMs/1000;
+   // The duration argument is measured in source-buffer seconds, not played seconds.
+   source.playbackRate.setValueAtTime(plan.rate,begin);
    gain.gain.setValueAtTime(plan.gainPoints[0].gain,clock+plan.gainPoints[0].atMs/1000);
    for(const point of plan.gainPoints.slice(1))gain.gain.linearRampToValueAtTime(point.gain,clock+point.atMs/1000);
    source.start(begin,sourceOffset,available);

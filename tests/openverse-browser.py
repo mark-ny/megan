@@ -54,7 +54,8 @@ with sync_playwright() as p:
     page.wait_for_function('document.querySelector("audio").currentTime > 0.1',timeout=5000)
     page.get_by_role('button',name='Generate video').click();expect(audio).to_have_count(0)
     page.get_by_role('button',name='Find assets / SFX').click();expect(page.get_by_role('button',name='Load audio preview')).to_be_visible()
-    with page.expect_download() as event:page.get_by_role('button',name='Download MP3 preview').click()
+    page.get_by_role('button',name='Download MP3 preview').click()
+    with page.expect_download() as event:page.get_by_role('button',name='Confirm download').click()
     d=event.value;assert d.suggested_filename.endswith('-preview.mp3');assert d.path().read_bytes()==MP3
     assert external==[AUDIO_URL,AUDIO_URL]
     expect(page.get_by_text('Download started and saved to your device asset library',exact=False)).to_be_visible()
@@ -69,7 +70,8 @@ with sync_playwright() as p:
     page.get_by_label('Search images').fill('mountain');page.get_by_label('License filter').select_option('commercial');page.get_by_role('button',name='Search assets').click();expect(page.get_by_role('heading',name='Mountain landscape')).to_be_visible();expect(page.get_by_role('link',name='Open original')).to_have_attribute('href',IMAGE['sourceUrl']);assert calls[0]['license']=='commercial'
     img=page.get_by_role('img',name='Mountain landscape');img.scroll_into_view_if_needed();expect(img).to_be_visible();page.wait_for_function("document.querySelector('img[alt=\"Mountain landscape\"]').naturalWidth===12");assert img.get_attribute('loading')=='lazy'
     assert external==[IMAGE['thumbnail']],external
-    with page.expect_download() as event:page.get_by_role('button',name='Download image PNG').click()
+    page.get_by_role('button',name='Download image PNG').click()
+    with page.expect_download() as event:page.get_by_role('button',name='Confirm download').click()
     d=event.value;assert d.suggested_filename.endswith('-image.png');assert d.path().read_bytes()==PNG
     assert external==[IMAGE['thumbnail'],IMAGE_URL],external
     expect(page.get_by_text('Download started and saved to your device asset library',exact=False)).to_be_visible()
