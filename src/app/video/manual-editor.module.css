@@ -232,3 +232,17 @@
 /* Independent named-project copy action; keep Open/Delete as separate controls. */
 .editor button.projectDuplicate{width:calc(100% - 16px);min-height:30px;margin:0 8px 8px;padding:4px 8px;font-size:11px}
 @media(max-width:620px){.editor button.projectDuplicate{min-height:36px}}
+
+/* Authored-output frame stepping and non-rendered timeline annotations. */
+.editor .transport{flex-wrap:wrap}
+.editor .transport button[aria-label$="output frame"]{min-width:44px;font-variant-numeric:tabular-nums}
+.markerLane{position:relative;height:32px;margin:3px 0;overflow:visible;border-bottom:1px solid #343039}
+.editor .markerLane button{position:absolute;top:0;transform:translateX(-50%);padding:2px;min-height:30px;min-width:20px;color:#f6cc7a;border:1px solid transparent;background:transparent;z-index:4}
+.editor .markerLane button:focus-visible{outline:2px solid #f6cc7a;outline-offset:1px}
+.markerList{display:grid;gap:7px;border-top:1px solid var(--edge);padding-top:8px;margin-top:10px;font-size:11px}
+.markerControls{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.markerControls label{flex:1 1 140px;min-width:0}
+.markerList ul{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:200px;overflow:auto}
+.markerList li{display:flex;gap:5px;min-width:0}
+.editor .markerList li button:first-child{flex:1;justify-content:space-between;min-width:0;text-align:left;overflow-wrap:anywhere;flex-wrap:wrap}
+@media(max-width:620px){.editor .markerLane button{min-height:36px;min-width:36px}.markerLane{height:38px}.markerControls button{min-height:44px}.markerList li button{min-height:44px}}

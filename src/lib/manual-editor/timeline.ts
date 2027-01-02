@@ -26,7 +26,9 @@ export type VideoOverlay={chromaKey?:ChromaKey;crop?:ImageCrop;hidden?:boolean;l
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
 export type AudioTrack={volumeKeys?:AudioVolumeKey[];muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
-export type Project={version:1;localExportMode?:'offline-timing';name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
+export type TimelineMarker={id:string;atUs:number;label?:string};
+export const MAX_TIMELINE_MARKERS=64;
+export type Project={markers?:TimelineMarker[];version:1;localExportMode?:'offline-timing';name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
   MAX_CLIPS=24,MAX_DURATION_MS=60000,MAX_CAPTIONS=20,MIN_CLIP_MS=100;
@@ -170,7 +172,7 @@ function captionText(value:unknown):string{
 }
 export function validateProject(value:unknown,assetInput:readonly AssetMetadata[]):Project{
  const assets=validateAssets(assetInput),byId=new Map(assets.map(a=>[a.id,a]));
- const p=record(value,['version','name','aspect','clips','captions'],['overlays','audioTracks','videoOverlays','localExportMode']);
+ const p=record(value,['version','name','aspect','clips','captions'],['overlays','audioTracks','videoOverlays','localExportMode','markers']);
  if(p.version!==1)return fail('Unsupported local project version.');
  if(Object.hasOwn(p,'localExportMode')&&p.localExportMode!=='offline-timing')return fail('Unsupported local export mode.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
@@ -194,12 +196,39 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  }).sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
  if(new Set(captions.map(c=>c.id)).size!==captions.length)return fail('Duplicate caption identifiers.');
  for(let i=1;i<captions.length;i++)if(captions[i].startMs<captions[i-1].endMs)return fail('Captions cannot overlap in the single caption lane.');
+ const markers=Object.hasOwn(p,'markers')?validateTimelineMarkers(p.markers):undefined;
  const overlays:ImageOverlay[]|undefined=Object.hasOwn(p,'overlays')?validateOverlays(p.overlays,byId,maxCaption):undefined;
  const videoOverlays:VideoOverlay[]|undefined=Object.hasOwn(p,'videoOverlays')?validateVideoOverlays(p.videoOverlays,byId,maxCaption):undefined;
  const audioTracks:AudioTrack[]|undefined=Object.hasOwn(p,'audioTracks')?validateAudioTracks(p.audioTracks,byId,maxCaption):undefined;
  if([...clips,...(overlays??[])].reduce((n,c)=>n+(c.motionKeys?.length??0),0)>MAX_PROJECT_MOTION_KEYS)return fail('A project supports up to 96 motion keyframes.');
  return {version:1,...(p.localExportMode==='offline-timing'?{localExportMode:'offline-timing' as const}:{}),name:sanitizeName(p.name),aspect:member(p.aspect,ASPECTS),clips,captions,
-  ...(overlays===undefined?{}:{overlays}),...(audioTracks===undefined?{}:{audioTracks}),...(videoOverlays===undefined?{}:{videoOverlays})};
+  ...(markers===undefined?{}:{markers}),...(overlays===undefined?{}:{overlays}),...(audioTracks===undefined?{}:{audioTracks}),...(videoOverlays===undefined?{}:{videoOverlays})};
+}
+/** Markers are absolute authored timeline locations, not source/clip attached.
+ * Keep markers beyond a shortened timeline so duration edits do not lose notes.
+ * Such markers remain visible in the list but cannot be sought until in range. */
+function validateTimelineMarkers(value:unknown):TimelineMarker[]{
+ if(!Array.isArray(value)||value.length>MAX_TIMELINE_MARKERS)return fail('A project supports up to 64 timeline markers.');
+ const markers:TimelineMarker[]=value.map(raw=>{
+  const v=record(raw,['id','atUs'],['label']);
+  const label=v.label;
+  if(Object.hasOwn(v,'label')&&(typeof label!=='string'||!label.trim()||Array.from(label).length>80||/[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(label)))return fail('Marker labels must contain 1–80 printable characters.');
+  return {id:id(v.id),atUs:integer(v.atUs,0,MAX_DURATION_MS*1000),...(typeof label==='string'?{label:label.trim()}:{} )};
+ }).sort((a,b)=>a.atUs-b.atUs||a.id.localeCompare(b.id));
+ if(new Set(markers.map(m=>m.id)).size!==markers.length)return fail('Duplicate timeline marker identifiers.');
+ return markers;
+}
+export function addTimelineMarker(project:Project,positionMs:number,label:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ if(!Number.isFinite(positionMs)||!p.clips.length||positionMs<0||positionMs>projectDuration(p)+1e-8)return fail('Place the playhead within the timeline first.');
+ if(typeof label!=='string')return fail('Invalid marker label.');
+ const marker:TimelineMarker={id:newId(),atUs:Math.round(positionMs*1000),...(label.trim()?{label:label.trim()}:{})};
+ return validateProject({...p,markers:[...(p.markers??[]),marker]},assets);
+}
+export function removeTimelineMarker(project:Project,markerId:string,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets);
+ if(!p.markers?.some(m=>m.id===markerId))return fail('Timeline marker no longer exists.');
+ return validateProject({...p,markers:p.markers.filter(m=>m.id!==markerId)},assets);
 }
 /** Array order is the image compositing order. Independent elements may
  * overlap each other, but they must fit on the base video sequence. */
