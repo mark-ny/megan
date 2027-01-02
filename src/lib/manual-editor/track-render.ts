@@ -1,8 +1,9 @@
 /** Browser-only overlay and audio preparation. All media originates from the
  * selected local Blob; stored object URLs and remote URLs are never trusted.
  * Time is measured on the edited output clock, not source video milliseconds. */
-import {audioTrackDuration,audioTrackRate,assetKind,DEFAULT_CLIP_VISUAL,projectDuration,MAX_USED_IMAGE_PIXELS,MAX_USED_AUDIO_SOURCE_MS,MAX_AUDIO_SOURCE_DURATION_MS,MAX_TRACK_ASSET_BYTES,type AudioTrack,type ClipVisual,type Project} from './timeline';
+import {audioTrackDuration,audioTrackRate,assetKind,DEFAULT_CLIP_VISUAL,projectDuration,MAX_USED_IMAGE_PIXELS,MAX_USED_AUDIO_SOURCE_MS,MAX_AUDIO_SOURCE_DURATION_MS,MAX_TRACK_ASSET_BYTES,type AudioTrack,type ImageOverlay,type Project} from './timeline';
 import {inspectStillRaster,type LocalAsset} from './media';
+import {imageOverlayGeometry} from './image-overlay-geometry';
 
 export type OverlayImages=ReadonlyMap<string,ImageBitmap>;
 type TrackBuffers=ReadonlyMap<string,AudioBuffer>;
@@ -58,20 +59,21 @@ export async function loadOverlayImages(project:Project,assets:ReadonlyMap<strin
 }
 /** Same coordinate transform semantics as the existing source video, with
  * deterministic z-order (array order), half-open time spans, below captions. */
-function drawOverlay(ctx:CanvasRenderingContext2D,image:ImageBitmap,visual:Readonly<ClipVisual>){
- const {width:w,height:h}=ctx.canvas;
- const scale=(visual.fit==='cover'?Math.max(w/image.width,h/image.height):Math.min(w/image.width,h/image.height))*visual.scale;
- const iw=image.width*scale,ih=image.height*scale;
+function drawOverlay(ctx:CanvasRenderingContext2D,image:ImageBitmap,overlay:ImageOverlay){
+ const {width:w,height:h}=ctx.canvas,visual=overlay.visual??DEFAULT_CLIP_VISUAL;
+ const g=imageOverlayGeometry(overlay,image.width,image.height,w,h);
  ctx.save();
  try{
-  ctx.translate(w/2+visual.x*w,h/2+visual.y*h);
-  if(visual.rotation)ctx.rotate(visual.rotation*Math.PI/180);
+  ctx.translate(g.cx,g.cy);
+  if(g.rotation)ctx.rotate(g.rotation*Math.PI/180);
   ctx.globalAlpha=visual.opacity;
   if(visual.brightness!==1||visual.contrast!==1||visual.saturation!==1){
    if(!('filter' in ctx))throw Error('This browser does not support image color adjustments.');
    ctx.filter='brightness('+visual.brightness+') contrast('+visual.contrast+') saturate('+visual.saturation+')';
   }
-  ctx.drawImage(image,-iw/2,-ih/2,iw,ih);
+  // The uncropped form preserves the legacy exact draw path.
+  if(g.sx===0&&g.sy===0&&g.sw===image.width&&g.sh===image.height)ctx.drawImage(image,-g.width/2,-g.height/2,g.width,g.height);
+  else ctx.drawImage(image,g.sx,g.sy,g.sw,g.sh,-g.width/2,-g.height/2,g.width,g.height);
  }finally{ctx.restore()}
 }
 export function drawImageOverlays(ctx:CanvasRenderingContext2D,project:Project,outputMs:number,images?:OverlayImages){
@@ -79,7 +81,7 @@ export function drawImageOverlays(ctx:CanvasRenderingContext2D,project:Project,o
   if(outputMs<overlay.startMs||outputMs>=overlay.endMs)continue;
   const image=images?.get(overlay.assetId);
   if(!image||image.width<=0||image.height<=0)throw Error('A selected image overlay is not decoded.');
-  drawOverlay(ctx,image,overlay.visual??DEFAULT_CLIP_VISUAL);
+  drawOverlay(ctx,image,overlay);
  }
 }
 

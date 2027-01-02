@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {ImageIcon,Music2,Trash2} from 'lucide-react';
-import {DEFAULT_CLIP_VISUAL,audioTrackDuration,audioTrackRate,stretchAudioTrackEdge,MAX_AUDIO_TRACK_VOLUME,type Project,type AudioTrack,type ImageOverlay,type ClipVisual,type AssetMetadata} from '@/lib/manual-editor/timeline';
+import {DEFAULT_CLIP_VISUAL,DEFAULT_IMAGE_CROP,MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE,validateImageCrop,audioTrackDuration,audioTrackRate,stretchAudioTrackEdge,MAX_AUDIO_TRACK_VOLUME,type Project,type AudioTrack,type ImageOverlay,type ImageCrop,type ClipVisual,type AssetMetadata} from '@/lib/manual-editor/timeline';
 import styles from './manual-editor.module.css';
 import type {AudioEditMode} from './ManualTrackRows';
 
@@ -14,16 +14,26 @@ const ms=(v:string)=>{
 type Common={asset:AssetMetadata;duration:number;disabled:boolean;onRemove:()=>void;onError:(error:unknown)=>void};
 type OverlayProps=Common&{overlay:ImageOverlay;onApply:(next:ImageOverlay)=>void;onVisual:(patch:Partial<ClipVisual>)=>void;colorSupported:boolean};
 type AudioProps=Common&{track:AudioTrack;onApply:(next:AudioTrack)=>void;mode:AudioEditMode;onMode:(mode:AudioEditMode)=>void;project:Project;assets:readonly AssetMetadata[];onProject:(project:Project)=>void};
-const visualControls=([['scale','Scale',.25,3,.05],['x','Horizontal position',-1,1,.05],['y','Vertical position',-1,1,.05],['rotation','Rotation',-180,180,5],['opacity','Opacity',0,1,.05],['brightness','Brightness',0,2,.05],['contrast','Contrast',0,2,.05],['saturation','Saturation',0,2,.05]] as const);
+const visualControls=([['scale','Scale',MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE,.05],['x','Horizontal position',-1,1,.05],['y','Vertical position',-1,1,.05],['rotation','Rotation',-180,180,5],['opacity','Opacity',0,1,.05],['brightness','Brightness',0,2,.05],['contrast','Contrast',0,2,.05],['saturation','Saturation',0,2,.05]] as const);
 
 export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onVisual,colorSupported,onRemove,onError}:OverlayProps){
  const [start,setStart]=useState(sec(overlay.startMs)),[end,setEnd]=useState(sec(overlay.endMs));
  useEffect(()=>{setStart(sec(overlay.startMs));setEnd(sec(overlay.endMs))},[overlay.id,overlay.startMs,overlay.endMs]);
  const visual=overlay.visual??DEFAULT_CLIP_VISUAL;
+ const crop=overlay.crop??DEFAULT_IMAGE_CROP;
+ const cropText=(c:Readonly<ImageCrop>)=>({left:String(Math.round(c.left*10000)/100),top:String(Math.round(c.top*10000)/100),right:String(Math.round(c.right*10000)/100),bottom:String(Math.round(c.bottom*10000)/100)});
+ const [cropDraft,setCropDraft]=useState(()=>cropText(crop));
+ useEffect(()=>{setCropDraft(cropText(crop))},[overlay.id,crop.left,crop.top,crop.right,crop.bottom]);
+ const applyCrop=()=>{try{
+  const read=(edge:keyof ImageCrop)=>{const v=cropDraft[edge];if(!v.trim()||!Number.isFinite(Number(v)))throw Error('Enter valid crop percentages.');return Number(v)/100};
+  const next=validateImageCrop({left:read('left'),top:read('top'),right:read('right'),bottom:read('bottom')});
+  if(Object.keys(next).some(k=>next[k as keyof ImageCrop]!==crop[k as keyof ImageCrop]))onApply({...overlay,crop:next});
+ }catch(e){onError(e)}};
  const apply=()=>{try{onApply({...overlay,startMs:ms(start),endMs:ms(end)})}catch(e){onError(e)}};
  return <>
   <strong className={styles.assetName}><ImageIcon size={13}/> {asset.name}</strong>
   <p className={styles.micro}>Image overlay · above video, below captions · {asset.width}×{asset.height}</p>
+  <small className={styles.micro}>While paused within this layer, drag the image on the preview canvas, use its corner handles to resize, or its round handle to rotate. Crop and color controls below apply to the same image.</small>
   <div className={styles.trimFields}>
    <label>Start (s)<input aria-label="Overlay start seconds" type="number" min={0} max={sec(duration)} step=".001" value={start} disabled={disabled} onChange={e=>setStart(e.target.value)}/></label>
    <label>End (s)<input aria-label="Overlay end seconds" type="number" min={.1} max={sec(duration)} step=".001" value={end} disabled={disabled} onChange={e=>setEnd(e.target.value)}/></label>
@@ -32,6 +42,14 @@ export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onV
   <small className={styles.micro}>Drag the image on its timeline row to move it. Select it to reveal both resize handles. Arrow keys adjust by 50 ms, Shift+arrow by 500 ms, Home/End to the boundary, Escape cancels a drag. Timing edits never crop or replace the image.</small>
   <button type="button" disabled={disabled||duration<100||overlay.startMs===0&&overlay.endMs===Math.floor(duration)} onClick={()=>{try{onApply({...overlay,startMs:0,endMs:Math.floor(duration)})}catch(e){onError(e)}}}>Fill video duration</button>
   <label>Fit <select aria-label="Overlay fit" value={visual.fit} disabled={disabled} onChange={e=>onVisual({fit:e.target.value as ClipVisual['fit']})}><option value="contain">Contain</option><option value="cover">Fill / crop</option></select></label>
+  <details>
+   <summary>Crop source image</summary>
+   <p className={styles.micro}>Remove a percentage from each source edge. The remaining image fits the canvas without changing timing or the original file.</p>
+   <div className={styles.trimFields}>{(['left','right','top','bottom'] as const).map(edge=><label key={edge}>{edge[0].toUpperCase()+edge.slice(1)} (%)<input aria-label={'Crop image '+edge+' percent'} type="number" min="0" max="95" step="1" value={cropDraft[edge]} disabled={disabled} onChange={e=>setCropDraft(d=>({...d,[edge]:e.target.value}))}/></label>)}</div>
+   <button type="button" disabled={disabled} onClick={applyCrop}>Apply image crop</button>
+   <button type="button" disabled={disabled} onClick={()=>{setCropDraft(cropText(DEFAULT_IMAGE_CROP));if(Object.values(crop).some(v=>v!==0))onApply({...overlay,crop:{...DEFAULT_IMAGE_CROP}})}}>Reset image crop</button>
+   <small className={styles.micro}>Keep at least 5% of the image in each direction.</small>
+  </details>
   {visualControls.map(([k,label,min,max,step])=><label key={k}>{label} · {visual[k]}<input aria-label={'Overlay '+label.toLowerCase()} type="range" min={min} max={max} step={step} value={visual[k]} disabled={disabled||!colorSupported&&['brightness','contrast','saturation'].includes(k)} onChange={e=>onVisual({[k]:Number(e.target.value)})}/></label>)}
   {!colorSupported&&<small>Color controls need Canvas filter support in this browser.</small>}
   <button disabled={disabled} onClick={()=>onVisual({...DEFAULT_CLIP_VISUAL})}>Reset overlay transform</button>

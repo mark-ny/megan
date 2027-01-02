@@ -13,7 +13,11 @@ export type TemplateStyle={motion:typeof TEMPLATE_MOTIONS[number];transitionIn:t
 export const DEFAULT_TEMPLATE_STYLE:Readonly<TemplateStyle>=Object.freeze({motion:'none',transitionIn:'cut',transitionOut:'cut',transitionMs:0,intensity:0});
 export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual;templateStyle?:TemplateStyle};
 export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
-export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual};
+/** Non-destructive source fractions removed from each edge. Omitted is the entire image. */
+export type ImageCrop={left:number;top:number;right:number;bottom:number};
+export const MIN_IMAGE_OVERLAY_SCALE=.1,MAX_IMAGE_OVERLAY_SCALE=5;
+export const DEFAULT_IMAGE_CROP:Readonly<ImageCrop>=Object.freeze({left:0,top:0,right:0,bottom:0});
+export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual;crop?:ImageCrop};
 export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
@@ -82,10 +86,18 @@ function rgbHex(value:unknown):string{
  if(typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value))return fail('Choose a six-digit RGB hex color.');
  return value.toLowerCase();
 }
-export function validateClipVisual(value:unknown):ClipVisual{
+function validateVisual(value:unknown,minScale:number,maxScale:number):ClipVisual{
  const v=record(value,Object.keys(DEFAULT_CLIP_VISUAL));
- return {fit:member(v.fit,['contain','cover']),scale:boundedNumber(v.scale,.25,3),x:boundedNumber(v.x,-1,1),y:boundedNumber(v.y,-1,1),
+ return {fit:member(v.fit,['contain','cover']),scale:boundedNumber(v.scale,minScale,maxScale),x:boundedNumber(v.x,-1,1),y:boundedNumber(v.y,-1,1),
   rotation:boundedNumber(v.rotation,-180,180),opacity:boundedNumber(v.opacity,0,1),brightness:boundedNumber(v.brightness,0,2),contrast:boundedNumber(v.contrast,0,2),saturation:boundedNumber(v.saturation,0,2)};
+}
+export function validateClipVisual(value:unknown):ClipVisual{return validateVisual(value,.25,3)}
+export function validateImageOverlayVisual(value:unknown):ClipVisual{return validateVisual(value,MIN_IMAGE_OVERLAY_SCALE,MAX_IMAGE_OVERLAY_SCALE)}
+export function validateImageCrop(value:unknown):ImageCrop{
+ const c=record(value,Object.keys(DEFAULT_IMAGE_CROP));
+ const crop={left:boundedNumber(c.left,0,.95),top:boundedNumber(c.top,0,.95),right:boundedNumber(c.right,0,.95),bottom:boundedNumber(c.bottom,0,.95)};
+ if(crop.left+crop.right>.95+1e-9||crop.top+crop.bottom>.95+1e-9)return fail('Image crop must retain at least 5% of each source axis.');
+ return crop;
 }
 export function validateTemplateStyle(value:unknown):TemplateStyle{
  const v=record(value,Object.keys(DEFAULT_TEMPLATE_STYLE));
@@ -165,12 +177,12 @@ function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:num
  if(!Array.isArray(value)||value.length>MAX_IMAGE_OVERLAYS)return fail('A project supports up to four image overlays.');
  const used=new Set<string>();let pixels=0;
  const overlays=value.map(o=>{
-  const v=record(o,['id','assetId','startMs','endMs'],['visual']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(o,['id','assetId','startMs','endMs'],['visual','crop']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='image')return fail('An overlay requires an attached local image.');
   if(!used.has(assetId)){used.add(assetId);pixels+=asset.width*asset.height;}
   const startMs=integer(v.startMs,0,limit),endMs=integer(v.endMs,0,limit);
   if(endMs-startMs<MIN_CLIP_MS)return fail('Image overlays need at least 100 ms of output time.');
-  return {id:id(v.id),assetId,startMs,endMs,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{})};
+  return {id:id(v.id),assetId,startMs,endMs,...(Object.hasOwn(v,'visual')?{visual:validateImageOverlayVisual(v.visual)}:{}),...(Object.hasOwn(v,'crop')?{crop:validateImageCrop(v.crop)}:{})};
  });
  if(pixels>MAX_USED_IMAGE_PIXELS)return fail('Used image sources exceed the 16-million-pixel rendering budget.');
  if(new Set(overlays.map(o=>o.id)).size!==overlays.length)return fail('Duplicate image overlay identifiers.');
@@ -300,7 +312,7 @@ export function removeCaption(project:Project,captionId:string,assets:readonly A
  * order and existing visual adjustments unless explicitly changed. */
 export function upsertImageOverlay(project:Project,overlay:ImageOverlay,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),overlays=p.overlays??[],previous=overlays.find(o=>o.id===overlay.id);
- const next=previous?.visual&&!Object.hasOwn(overlay,'visual')?{...overlay,visual:previous.visual}:overlay;
+ const next={...overlay,...(previous?.visual&&!Object.hasOwn(overlay,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(overlay,'crop')?{crop:previous.crop}:{})};
  return validateProject({...p,overlays:previous?overlays.map(o=>o.id===overlay.id?next:o):[...overlays,next]},assets);
 }
 /** A still has no source trim: extend or shorten its output interval without
@@ -332,7 +344,7 @@ export function resizeImageOverlayEdge(project:Project,overlayId:string,edge:'st
 export function updateImageOverlayVisual(project:Project,overlayId:string,patch:Partial<ClipVisual>,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),overlay=p.overlays?.find(o=>o.id===overlayId);
  if(!overlay)return fail('Image overlay is no longer on the timeline.');
- const visual=validateClipVisual({...DEFAULT_CLIP_VISUAL,...overlay.visual,...visualPatch(patch,DEFAULT_CLIP_VISUAL)});
+ const visual=validateImageOverlayVisual({...DEFAULT_CLIP_VISUAL,...overlay.visual,...visualPatch(patch,DEFAULT_CLIP_VISUAL)});
  return upsertImageOverlay(p,{...overlay,visual},assets);
 }
 export function removeImageOverlay(project:Project,overlayId:string,assets:readonly AssetMetadata[]):Project{
