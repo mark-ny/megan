@@ -1,10 +1,11 @@
 /** Pure, immutable, source-only manual video timeline. No network or executable inputs. */
 import {validateAssetAttribution,type AssetAttribution} from "./asset-attribution";
 import {validateMotionKeys,splitMotionKeys,motionTransformAt,motionTick,MOTION_FIELDS,MAX_PROJECT_MOTION_KEYS,type MotionKeyframe} from "./motion-keyframes";
+import {DEFAULT_CAPTION_EXTRAS,CAPTION_FONTS,CAPTION_WEIGHTS,CAPTION_ALIGNMENTS,CAPTION_ANIMATIONS,CAPTION_EASINGS,type CaptionExtras} from './caption-style';
 export type Aspect='9:16'|'16:9'|'1:1';
 export type Speed=0.5|1|1.5|2;
 export type ClipVisual={fit:'contain'|'cover';scale:number;x:number;y:number;rotation:number;opacity:number;brightness:number;contrast:number;saturation:number};
-export type CaptionStyle={fontScale:number;position:'top'|'center'|'bottom';color:string;background:string;backgroundOpacity:number};
+export type CaptionStyle={fontScale:number;position:'top'|'center'|'bottom';color:string;background:string;backgroundOpacity:number}&Partial<CaptionExtras>;
 export const DEFAULT_CLIP_VISUAL:Readonly<ClipVisual>=Object.freeze({fit:'contain',scale:1,x:0,y:0,rotation:0,opacity:1,brightness:1,contrast:1,saturation:1});
 export const DEFAULT_CAPTION_STYLE:Readonly<CaptionStyle>=Object.freeze({fontScale:1,position:'bottom',color:'#ffffff',background:'#080a0f',backgroundOpacity:.88});
 export const TEMPLATE_MOTIONS=['none','zoom-in','zoom-out','pan-left','pan-right','shake'] as const;
@@ -108,8 +109,22 @@ export function validateTemplateStyle(value:unknown):TemplateStyle{
  return {motion:member(v.motion,TEMPLATE_MOTIONS),transitionIn:member(v.transitionIn,TEMPLATE_TRANSITIONS_IN),transitionOut:member(v.transitionOut,TEMPLATE_TRANSITIONS_OUT),transitionMs:integer(v.transitionMs,0,1000),intensity:boundedNumber(v.intensity,0,1)};
 }
 export function validateCaptionStyle(value:unknown):CaptionStyle{
- const s=record(value,Object.keys(DEFAULT_CAPTION_STYLE));
- return {fontScale:boundedNumber(s.fontScale,.5,2),position:member(s.position,['top','center','bottom']),color:rgbHex(s.color),background:rgbHex(s.background),backgroundOpacity:boundedNumber(s.backgroundOpacity,0,1)};
+ const s=record(value,Object.keys(DEFAULT_CAPTION_STYLE),Object.keys(DEFAULT_CAPTION_EXTRAS));
+ // Preserve the exact legacy style shape unless a new field was supplied.
+ const style:CaptionStyle={fontScale:boundedNumber(s.fontScale,.5,2),position:member(s.position,['top','center','bottom']),color:rgbHex(s.color),background:rgbHex(s.background),backgroundOpacity:boundedNumber(s.backgroundOpacity,0,1)};
+ if(Object.hasOwn(s,'fontFamily'))style.fontFamily=member(s.fontFamily,CAPTION_FONTS);
+ if(Object.hasOwn(s,'fontWeight'))style.fontWeight=member(s.fontWeight,CAPTION_WEIGHTS);
+ if(Object.hasOwn(s,'align'))style.align=member(s.align,CAPTION_ALIGNMENTS);
+ for(const key of ['offsetX','offsetY'] as const)if(Object.hasOwn(s,key))style[key]=boundedNumber(s[key],-1,1);
+ if(Object.hasOwn(s,'lineSpacing'))style.lineSpacing=boundedNumber(s.lineSpacing,1,1.8);
+ if(Object.hasOwn(s,'textOpacity'))style.textOpacity=boundedNumber(s.textOpacity,0,1);
+ if(Object.hasOwn(s,'outlineColor'))style.outlineColor=rgbHex(s.outlineColor);
+ if(Object.hasOwn(s,'outlineWidth'))style.outlineWidth=boundedNumber(s.outlineWidth,0,.12);
+ if(Object.hasOwn(s,'enter'))style.enter=member(s.enter,CAPTION_ANIMATIONS);
+ if(Object.hasOwn(s,'exit'))style.exit=member(s.exit,CAPTION_ANIMATIONS);
+ if(Object.hasOwn(s,'animationMs'))style.animationMs=integer(s.animationMs,0,1500);
+ if(Object.hasOwn(s,'easing'))style.easing=member(s.easing,CAPTION_EASINGS);
+ return style;
 }
 function visualPatch<T extends object>(value:unknown,defaults:T):Partial<T>{
  const supplied=record(value,[],Object.keys(defaults));
@@ -366,7 +381,7 @@ export function upsertCaption(project:Project,caption:Caption,assets:readonly As
 export function updateCaptionStyle(project:Project,captionId:string,patch:Partial<CaptionStyle>,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),caption=p.captions.find(c=>c.id===captionId);
  if(!caption)return fail('Caption is no longer on the timeline.');
- const style=validateCaptionStyle({...DEFAULT_CAPTION_STYLE,...caption.style,...visualPatch(patch,DEFAULT_CAPTION_STYLE)});
+ const style=validateCaptionStyle({...DEFAULT_CAPTION_STYLE,...caption.style,...visualPatch(patch,{...DEFAULT_CAPTION_STYLE,...DEFAULT_CAPTION_EXTRAS})});
  return upsertCaption(p,{...caption,style},assets);
 }
 export function removeCaption(project:Project,captionId:string,assets:readonly AssetMetadata[]):Project{

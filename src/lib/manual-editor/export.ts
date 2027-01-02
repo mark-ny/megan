@@ -1,9 +1,10 @@
 /** Browser-local playback/canvas export. No provider, worker, URL fetch or server path. */
-import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,type Project,type Clip} from './timeline';
+import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,type Project,type Clip} from './timeline';
 import {planTemplateFrame,clipTemplateWipe,drawTemplateVeil} from './template-style-render';
 import {loadVideoOverlayFrames,disposeVideoOverlayFrames,drawVideoOverlay,type VideoOverlayFrames} from './video-overlay-render';
 import {inspectMedia,disposeMedia,type LocalAsset} from './media';
 import {motionVisualAt} from './motion-keyframes';
+import {drawCaptions} from './caption-render';
 import {loadOverlayImages,disposeOverlayImages,drawImageOverlays,loadTrackAudio,scheduleTrackAudio,type OverlayImages,type TrackMix} from './track-render';
 
 export type ManualExportExtension='mp4'|'webm';
@@ -40,19 +41,6 @@ export function manualDimensions(aspect:Project['aspect'],height:360|720){
   if(aspect==='1:1')return {width:height,height};
   throw Error('Unsupported frame aspect.');
 }
-function linesFor(ctx:CanvasRenderingContext2D,value:string,maxWidth:number){
-  const lines:string[]=[];let line='';
-  for(const word of value.trim().split(/\s+/u)){
-    if(line&&ctx.measureText(line+' '+word).width<=maxWidth){line+=' '+word;continue;}
-    if(line){lines.push(line);line='';}
-    for(const c of Array.from(word)){
-      if(line&&ctx.measureText(line+c).width>maxWidth){lines.push(line);line='';}
-      line+=c;
-    }
-  }
-  if(line)lines.push(line);
-  return lines;
-}
 /** Exact shared preview/export framing; captions are inert canvas text. Never fetch assets. */
 export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElement|null,project:Project,outputMs:number,images?:OverlayImages,videoOverlay?:VideoOverlayFrames|null){
   const {width:w,height:h}=ctx.canvas;
@@ -86,36 +74,7 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
     }
     drawVideoOverlay(ctx,project,outputMs,videoOverlay);
     drawImageOverlays(ctx,project,outputMs,images);
-    const active=project.captions.filter(c=>c.startMs<=outputMs&&outputMs<c.endMs);
-    if(!active.length)return;
-    const text=active.map(c=>c.text).join(' '),style=active[0].style??DEFAULT_CAPTION_STYLE;
-    const short=Math.min(w,h), margin=Math.ceil(short*.075);
-    const maxWidth=w-margin*2;
-    let fontSize=Math.max(12,Math.round(short*.061*style.fontScale)), lines:string[]=[];
-    const maxPanelHeight=h*.36;
-    for(;;){
-      ctx.font='600 '+fontSize+'px Arial, sans-serif';
-      lines=linesFor(ctx,text,maxWidth-fontSize);
-      if(lines.length*fontSize*1.24+fontSize<=maxPanelHeight||fontSize<=10)break;
-      fontSize--;
-    }
-    if(!lines.length)return;
-    const lineHeight=fontSize*1.24,padding=Math.ceil(fontSize*.42);
-    const visibleLines=Math.min(lines.length,Math.max(1,Math.floor((maxPanelHeight-padding*2)/lineHeight)));
-    // Typical bounded nonoverlapping captions fit directly. If a malformed draft
-    // outside project validation overflows, clip inside the safe area, never spill.
-    const shown=lines.slice(0,visibleLines);
-    if(visibleLines<lines.length){
-      let last=shown[shown.length-1];
-      while(last&&ctx.measureText(last+'…').width>maxWidth-fontSize)last=Array.from(last).slice(0,-1).join('');
-      shown[shown.length-1]=last+'…';
-    }
-    const panelH=shown.length*lineHeight+padding*2;
-    const panelW=Math.min(maxWidth,Math.ceil(Math.max(...shown.map(l=>ctx.measureText(l).width))+padding*2));
-    const x=(w-panelW)/2,y=style.position==='top'?Math.ceil(h*.12):style.position==='center'?(h-panelH)/2:h-Math.ceil(h*.12)-panelH;
-    ctx.fillStyle=style.background;ctx.globalAlpha=style.backgroundOpacity;ctx.fillRect(x,y,panelW,panelH);ctx.globalAlpha=1;
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=style.color;
-    for(let i=0;i<shown.length;i++)ctx.fillText(shown[i],w/2,y+padding+lineHeight*(i+.5),maxWidth-padding*2);
+    drawCaptions(ctx,project,outputMs);
   }finally{ctx.restore();}
 }
 function failure(signal:AbortSignal){

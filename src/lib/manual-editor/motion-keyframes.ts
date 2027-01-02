@@ -41,7 +41,7 @@ export function installMotionBloodEase(ease:Ease):void{
  verifiedBloodEase=ease;
 }
 export function motionBloodReady(){return !!verifiedBloodEase}
-function easeMotion(t:number,kind:MotionEasing){
+export function easeMotion(t:number,kind:MotionEasing){
  const bounded=clamp(t);
  if(verifiedBloodEase){try{const value=verifiedBloodEase(bounded,kind);if(Number.isFinite(value)&&value>=-1e-8&&value<=1+1e-8)return clamp(value)}catch{/* Verified TS fallback. */}}
  return easeMotionTS(bounded,kind);
