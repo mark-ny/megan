@@ -1,9 +1,9 @@
 /** Advanced-timing local-only WebCodecs export: no real-time fallback. */
 import {offlineTimingSupport} from './support';
-import {planFrames,planAudioSamples,type VideoFramePlan} from './plan';
+import {planFrames,planAudioSamples,sampleSourceFrameCenter,type VideoFramePlan} from './plan';
 import {inspectAudioPresence} from './audio-presence';
 import {muxOfflineWebM,OFFLINE_MAX_OUTPUT_BYTES,type EncodedVideoPacket,type EncodedOpusPacket} from './webm';
-import {check,bounded,waitMedia,warmVideo,seekFrame,attachedVideo} from './native';
+import {check,bounded,waitMedia,warmVideo,seekPresentedFrame,attachedVideo} from './native';
 import {validateProject,type Project} from '../timeline';
 import {audioTrackAudible} from '../audio-volume-keyframes';
 import {validateStoredAssets,inspectMedia,disposeMedia,type LocalAsset} from '../media';
@@ -44,7 +44,7 @@ async function encodeVideo(project:Project,assets:ReadonlyMap<string,LocalAsset>
     if(video.videoWidth!==a.meta.width||video.videoHeight!==a.meta.height||!Number.isFinite(video.duration)||Math.abs(video.duration*1000-a.meta.durationMs)>120)throw Error('Original source changed since import.');
     await warmVideo(video,signal);current=f.assetId;
    }
-   await seekFrame(video,f.sourceMs,signal);const native=new VideoFrame(video,{timestamp:f.timestampUs});native.close();
+   await seekPresentedFrame(video,sampleSourceFrameCenter(f,project.clips),signal);const native=new VideoFrame(video,{timestamp:f.timestampUs});native.close();
    drawManualFrame(ctx,video,project,f.timestampUs/1000,images,overlay);
   },async()=>{source=attachedVideo();images=await loadOverlayImages(project,assets,signal);overlay=await loadVideoOverlayFrames(project,assets,signal)});
  }finally{if(images)disposeOverlayImages(images);disposeVideoOverlayFrames(overlay);if(source){source.pause();source.removeAttribute('src');source.load();source.remove()}if(url)URL.revokeObjectURL(url)}

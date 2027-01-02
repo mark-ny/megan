@@ -1,0 +1,32 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {planReverse,reverseFramePlan,reverseDimensions,applyReverse} from '../src/lib/manual-editor/reverse-clip';
+import {DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,clipDuration,trimClip,splitClip,projectDuration,type Project,type AssetMetadata} from '../src/lib/manual-editor/timeline';
+const source:AssetMetadata={id:'source',name:'test.webm',durationMs:10000,width:1920,height:1080,mime:'video/webm',size:10000};
+const derived:AssetMetadata={id:'reverse',name:'Reverse silent test.webm',durationMs:4000,width:720,height:406,mime:'video/webm',size:5000};
+const p:Project={version:1,name:'proof',aspect:'9:16',clips:[{id:'clip',assetId:'source',inMs:1000,outMs:5000,speed:1.5,volume:0,visual:{...DEFAULT_CLIP_VISUAL,x:.2},templateStyle:{motion:'pan-right',transitionIn:'fade-black',transitionOut:'cut',transitionMs:200,intensity:.5},motionKeys:[{at:0,x:.2,y:0,scale:1,rotation:0,opacity:1,easing:'linear'},{at:1000000,x:.8,y:0,scale:1,rotation:0,opacity:1,easing:'linear'}]}],captions:[{id:'caption',text:'Text',startMs:100,endMs:900,style:DEFAULT_CAPTION_STYLE}]};
+test('real reverse frame plan is monotone descending source, ascending output clock and exact duration',()=>{const plan=planReverse(p,'clip',[source]);const frames=reverseFramePlan(plan);assert.equal(frames.length,96);assert.ok(frames[0].sourceMs<5000&&frames[0].sourceMs>4950);assert.ok(frames.at(-1)!.sourceMs>=1000&&frames.at(-1)!.sourceMs<1050);assert.equal(frames.at(-1)!.timestampUs+frames.at(-1)!.durationUs,4000000);for(let i=1;i<frames.length;i++){assert.ok(frames[i].sourceMs<frames[i-1].sourceMs);assert.equal(frames[i].timestampUs,frames[i-1].timestampUs+frames[i-1].durationUs)}});
+test('partial final frame remains exact and never seeks outside source trim',()=>{const frames=reverseFramePlan({clipId:'x',assetId:'source',inMs:5,outMs:1006,spanMs:1001,speed:1});assert.equal(frames.length,25);assert.equal(frames.at(-1)!.timestampUs+frames.at(-1)!.durationUs,1001000);assert.ok(frames.every(f=>f.sourceMs>=5&&f.sourceMs<1006));});
+test('reject source audio that has not explicitly been muted, oversized trim, and malformed/stale plan',()=>{assert.throws(()=>planReverse({...p,clips:[{...p.clips[0],volume:1}]},'clip',[source]),/Mute/);assert.throws(()=>planReverse({...p,clips:[{...p.clips[0],inMs:0,outMs:13000}]},'clip',[{...source,durationMs:13000}]),/12 seconds/);assert.throws(()=>reverseFramePlan({clipId:'x',assetId:'source',inMs:0,outMs:200,spanMs:199,speed:1}));assert.throws(()=>applyReverse({...p,clips:[{...p.clips[0],speed:1}]},planReverse(p,'clip',[source]),derived,[source,derived]),/changed/);});
+test('same authored duration, speed, transform, motion, captions; original unchanged',()=>{let plan=planReverse(p,'clip',[source]);const q=applyReverse(p,plan,derived,[source,derived]);assert.equal(q.localExportMode,'offline-timing');assert.deepEqual(q.clips[0],{...p.clips[0],assetId:derived.id,inMs:0,outMs:4000,volume:0});assert.deepEqual(q.captions,p.captions);assert.equal(clipDuration(q.clips[0]),clipDuration(p.clips[0]));assert.equal(projectDuration(q),projectDuration(p));assert.equal(p.clips[0].assetId,source.id);assert.throws(()=>applyReverse(p,plan,{...derived,width:320},[source,{...derived,width:320}]));});
+test('native reversed bytes use ordinary positive trim and split semantics',()=>{const q=applyReverse(p,planReverse(p,'clip',[source]),derived,[source,derived]);const trimmed=trimClip(q,'clip',500,3500,[source,derived]);assert.equal(trimmed.clips[0].inMs,500);assert.equal(trimmed.clips[0].outMs,3500);const split=splitClip(q,'clip',1000,[source,derived]);assert.equal(split.clips[0].outMs,1500);assert.equal(split.clips[1].inMs,1500);assert.equal(Math.round(projectDuration(split)*1000),Math.round(projectDuration(q)*1000));});
+test('source aspect dimensions bounded and even',()=>{assert.deepEqual(reverseDimensions(1920,1080),{width:720,height:406});assert.deepEqual(reverseDimensions(720,1280),{width:406,height:720});assert.deepEqual(reverseDimensions(320,180),{width:320,height:180});});
+test('reverse preserves independent image, V2, keyed audio flags and captions',()=>{
+ const image:AssetMetadata={id:'image',name:'image.png',durationMs:60000,width:40,height:50,mime:'image/png',size:400};
+ const audio:AssetMetadata={id:'audio',name:'test.wav',durationMs:1000,width:1,height:1,mime:'audio/wav',size:800};
+ const layered:Project={...p,overlays:[{id:'overlay',assetId:image.id,startMs:200,endMs:1200,hidden:true,locked:true}],videoOverlays:[{id:'v2',assetId:source.id,startMs:300,inMs:0,outMs:500,locked:true,hidden:true}],audioTracks:[{id:'sfx',assetId:audio.id,startMs:100,inMs:0,outMs:1000,volume:0,fadeInMs:100,fadeOutMs:100,volumeKeys:[{at:0,volume:0},{at:1000000,volume:1}],locked:true}]};
+ const originals=[source,image,audio],result=applyReverse(layered,planReverse(layered,'clip',originals),derived,[...originals,derived]);
+ assert.deepEqual(result.overlays,layered.overlays);assert.deepEqual(result.videoOverlays,layered.videoOverlays);assert.deepEqual(result.audioTracks,layered.audioTracks);assert.deepEqual(result.captions,layered.captions);
+});
+test('reverse does not allocate over device media capacity and rejects missing derivative',()=>{
+ const full=Array.from({length:8},(_,i)=>({...source,id:i===0?source.id:'s'+i}));assert.throws(()=>planReverse(p,'clip',full),/media slot/);assert.throws(()=>applyReverse(p,planReverse(p,'clip',[source]),derived,[source]),/derivative/);
+});
+
+test('source crop remains editable and identical after native reverse, trim, split',()=>{
+ const crop={left:.1,top:.2,right:.1,bottom:0},before={...p,clips:[{...p.clips[0],crop}]};
+ const q=applyReverse(before,planReverse(before,'clip',[source]),derived,[source,derived]);
+ assert.deepEqual(q.clips[0].crop,crop);
+ const trim=trimClip(q,'clip',500,3500,[source,derived]);assert.deepEqual(trim.clips[0].crop,crop);
+ const split=splitClip(q,'clip',1000,[source,derived]);assert.deepEqual(split.clips.map(c=>c.crop),[crop,crop]);
+});
+
+test('deterministic source sampling uses frame center without crossing trim',async()=>{const {planFrames,sampleSourceFrameCenter}=await import('../src/lib/manual-editor/offline/plan');const clips=[{assetId:'s',inMs:10,outMs:1011,speed:1 as const,volume:0}];const frames=planFrames(clips),samples=frames.map(f=>sampleSourceFrameCenter(f,clips));assert.ok(samples[1]>clips[0].inMs+42);assert.ok(samples.every(s=>s>=10&&s<1011));assert.equal(frames.at(-1)!.timestampUs+frames.at(-1)!.durationUs,1001000);});

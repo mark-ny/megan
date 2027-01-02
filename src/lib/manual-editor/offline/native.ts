@@ -25,3 +25,22 @@ export async function seekFrame(video:HTMLVideoElement,ms:number,signal:AbortSig
  check(signal);if(video.seeking||video.readyState<2||Math.abs(video.currentTime-at)>.08)throw Error('Native decoder did not reach the scheduled source frame.');
 }
 export function attachedVideo(){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;z-index:-1';document.body.append(v);return v}
+
+/** A seeked event may precede the new native frame presentation.
+ * Register for the actual presented frame before seeking and wait for both.
+ * The deterministic path refuses unverifiable source frames rather than
+ * silently capturing a previously displayed frame. */
+export async function seekPresentedFrame(video:HTMLVideoElement,sourceMs:number,signal:AbortSignal){
+ check(signal);const at=sourceMs/1000;let callback=0;
+ if(!video.seeking&&video.readyState>=2&&Math.abs(video.currentTime-at)<.0001)return;
+ try{
+  const presented=new Promise<VideoFrameCallbackMetadata>(resolve=>{callback=video.requestVideoFrameCallback((_now,metadata)=>resolve(metadata))});
+  const [_,metadata]=await Promise.all([waitMedia(video,'seeked',signal,()=>{video.currentTime=at}),bounded(presented,signal,'Native decoded frame presentation',5000)]);
+  check(signal);
+  if(video.seeking||video.readyState<2||Math.abs(video.currentTime-at)>.08||!Number.isFinite(metadata.mediaTime)||metadata.mediaTime<at-.15||metadata.mediaTime>at+.05)throw Error('Cannot verify the requested source frame presentation.');
+  // Let the browser commit the presented frame before copying its pixels.
+  await bounded(new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())),signal,'Native decoded frame commit',1000);
+  check(signal);return metadata.mediaTime;
+ }finally{if(callback)video.cancelVideoFrameCallback(callback)}
+}
+

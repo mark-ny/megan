@@ -25,3 +25,12 @@ export function planAudioSamples(clips:readonly Span[]){
  const length=Math.round(durationUs*48000/1e6);if(ranges.at(-1)!.endSample!==length)throw Error('Offline audio/video durations disagree.');
  return {durationUs,length,ranges};
 }
+
+/** Represent the authored frame interval by its center within the already
+ * selected clip. Rounded native container timestamps can otherwise place a
+ * boundary seek (e.g. 41.667ms versus 42ms PTS) on the preceding frame. Never
+ * cross the selected source trim or change authored output timestamps. */
+export function sampleSourceFrameCenter(frame:VideoFramePlan,clips:readonly Span[]):number{
+ const clip=clips[frame.clipIndex];if(!clip||clip.assetId!==frame.assetId||!Number.isFinite(frame.sourceMs)||!Number.isSafeInteger(frame.durationUs)||frame.durationUs<=0)throw Error('Invalid native frame sampling plan.');
+ return Math.max(clip.inMs,Math.min(clip.outMs-1e-6,frame.sourceMs+frame.durationUs/2000*clip.speed));
+}
