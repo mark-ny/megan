@@ -63,7 +63,8 @@ type Deps={currentAccount:()=>Promise<{id:string}|null>;readCredential:(accountI
 export function driveSaveHandler(deps:Deps){
  return async function POST(req:Request){
   const reply=(value:unknown,status=200)=>Response.json(value,{status,headers:privateHeaders});
-  if(!sameOrigin(req,true))return reply({error:'Invalid origin.'},403);
+  if(!sameOrigin(req,true))return reply({error:'Invalid origin.',outcome:'rejected'},403);
+  let uploadStarted=false;
   try{
    const account=await deps.currentAccount();
    if(!account||req.headers.get('x-megan-account')!==account.id)throw new ConnectorError(401,'Your sign-in changed. Sign in and reopen the export.');
@@ -76,10 +77,20 @@ export function driveSaveHandler(deps:Deps){
    if(!tokenValue(credential))throw new ConnectorError(409,'Connect Google Drive Save first.');
    const bytes=await readDriveBytes(req,mime);
    const token=await deps.getAccess(credential);
+   uploadStarted=true;
    return reply({saved:await deps.createFile(token,name,mime,bytes)});
   }catch(error){
-   return error instanceof ConnectorError?reply({error:error.message},error.status):reply({error:'Save could not be confirmed. Check Drive before trying again.'},503);
+   const rejected=!uploadStarted||(error instanceof ConnectorError&&error.rejectedByProvider);
+   return error instanceof ConnectorError?reply({error:error.message,outcome:rejected?'rejected':'unknown'},error.status):reply({error:rejected?'Drive connection could not be checked. Try again.':'Save could not be confirmed.',outcome:rejected?'rejected':'unknown'},503);
   }
  }
 }
 export const driveSaveAccess=(token:GoogleToken)=>accessToken(token,'google-drive-save');
+
+/** Check this exact Drive Save grant, without listing file names or uploading anything. */
+export async function testDriveSaveAccess(token:string,transport:typeof fetch=fetch){
+ const url='https://www.googleapis.com/drive/v3/files?pageSize=1&fields=kind';
+ const result=await json(url,{method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'}},transport);
+ if(result?.kind!=='drive#fileList')throw new ConnectorError(502,'Google Drive connection could not be verified.');
+ return {tested:true as const};
+}

@@ -15,7 +15,7 @@ with sync_playwright() as pw:
  for width in (1440,390):
   page=browser.new_page(viewport={"width":width,"height":850},reduced_motion='reduce')
   state={"configured":False,"connected":False,"account":owner}
-  saves=[];connects=[]
+  saves=[];connects=[]; failure={"outcome":None}
   def api(route):
    req=route.request
    if not req.url.startswith(base):return route.abort()
@@ -28,6 +28,8 @@ with sync_playwright() as pw:
     if body["action"]=="connect-google":
      state["connected"]=True
      return route.fulfill(json={"saved":True})
+    if body["action"]=="test-drive-save":
+     return route.fulfill(json={"tested":True})
     if body["action"]=="disconnect":
      state["connected"]=False
      return route.fulfill(json={"disconnected":True})
@@ -40,6 +42,10 @@ with sync_playwright() as pw:
      assert payload==text.encode("utf-8")
     else:
      assert mime=="image/png" and payload.startswith(b"\x89PNG")
+    if failure["outcome"]=="rejected":
+     return route.fulfill(status=403,json={"error":"Google Drive API is disabled for the OAuth project.","outcome":"rejected"})
+    if failure["outcome"]=="unknown":
+     return route.fulfill(status=503,json={"error":"Save could not be confirmed.","outcome":"unknown"})
     return route.fulfill(json={"saved":{"id":"fixture-file","name":name,"mimeType":mime,"url":"https://drive.google.com/open?id=fixture-file"}})
    if path=="/api/account":
     return route.fulfill(json={"configured":True,"user":{"id":owner,"email":"fixture@example.invalid"},"keys":{"openrouter":True,"google":False,"tavily":False}})
@@ -61,7 +67,9 @@ with sync_playwright() as pw:
   card.get_by_text('CONNECTED',exact=True).wait_for()
   assert connects[-1]['connector']=='google-drive-save'
   assert page.locator('select option[value="google-drive-save"]').count()==0
-  assert not saves
+  card.get_by_role('button',name='Test Save connection (no upload)').click()
+  page.get_by_text('Google Drive Save connection test passed.',exact=False).wait_for()
+  assert connects[-1]['action']=='test-drive-save' and not saves
   page.goto(base+(fixture or "/workspace"))
   if not fixture:
    page.get_by_text('fixture@example.invalid',exact=True).wait_for(state='attached')
@@ -85,11 +93,22 @@ with sync_playwright() as pw:
    img.click();confirm.wait_for();assert len(saves)==1
    confirm.click();page.get_by_text('Saved to your Google Drive.',exact=True).wait_for();assert len(saves)==2
    page.get_by_role('button',name='Done',exact=True).click()
+  baseline=len(saves)
+  for outcome,expected in [('rejected','No file was created.'),('unknown','Check Drive before trying again.')]:
+   failure["outcome"]=outcome
+   control.click();confirm.wait_for()
+   confirm.click()
+   alert=page.get_by_role('alert').filter(has_text=expected)
+   alert.wait_for()
+   assert page.get_by_role('link',name='Manage or test Google Drive Save').count()==1
+   assert page.get_by_role('link',name='Open saved file').count()==0
+   page.get_by_role('button',name='Cancel',exact=True).click()
+  assert len(saves)==baseline+2 # one request for each explicit click, never retries
   # Provider status may be stale after an account switch; never transmit prior content.
   state['account']='other-account'
   control.click()
   page.get_by_role('alert').filter(has_text='Your account changed').wait_for()
-  assert len(saves)==(2 if fixture else 1)
+  assert len(saves)==baseline+2
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
   page.close()
  browser.close()

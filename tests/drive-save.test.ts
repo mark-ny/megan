@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createDriveFile,driveSaveHandler,readDriveBytes,validateDriveName,MAX_DRIVE_IMAGE_BYTES,MAX_DRIVE_TEXT_BYTES} from '../src/lib/connectors/drive-save';
+import {createDriveFile,driveSaveHandler,testDriveSaveAccess,readDriveBytes,validateDriveName,MAX_DRIVE_IMAGE_BYTES,MAX_DRIVE_TEXT_BYTES} from '../src/lib/connectors/drive-save';
 import {scopes} from '../src/lib/connectors/protocol';
 import {startGoogle,checkState,exchange,accessToken} from '../src/lib/connectors/oauth';
 import {seal,unseal} from '../src/lib/connectors/crypto';
@@ -106,4 +106,47 @@ test('Drive scope migration only extends constraint and read tools exclude the w
  const route=readFileSync('src/app/api/connectors/route.ts','utf8');
  assert.match(route,/connected:connections.filter\(c=>c!=='google-drive-save'\)/);
  assert.match(route,/if\(b.connector==='google-drive-save'\)throw/);
+});
+
+test('Drive provider reasons classify only bounded known Google codes and preserve rejection certainty',async()=>{
+ const cases=[
+  ['SERVICE_DISABLED','Google Drive API is disabled',403],
+  ['accessNotConfigured','Google Drive API is disabled',403],
+  ['ACCESS_TOKEN_SCOPE_INSUFFICIENT','Google Drive permission is insufficient',403],
+  ['insufficientPermissions','Google Drive permission is insufficient',403],
+  ['storageQuotaExceeded','Google Drive storage or file creation limit reached',403],
+  ['domainPolicy','Your Google Workspace policy blocks',403],
+  ['rateLimitExceeded','Google Drive API quota reached',429],
+  ['unknown-secret-reason','Connector access denied',403],
+ ] as const;
+ for(const [reason,message,status] of cases){
+  for(const modern of [true,false]){
+   let calls=0;
+   const handler=driveSaveHandler({currentAccount:async()=>({id:owner}),readCredential:async()=>cred,getAccess:async()=>cred.access,createFile:(t,n,m,b)=>createDriveFile(t,n,m,b,async()=>{
+    calls++;return Response.json({error:{message:'PROVIDER_SECRET',...(modern?{details:[{'@type':'type.googleapis.com/google.rpc.ErrorInfo',reason,metadata:{consumer:'PRIVATE_PROJECT'}}]}:{errors:[{reason,message:'PRIVATE_VALUE'}]})}},{status:403});
+   })});
+   const r=await handler(request());assert.equal(r.status,status);
+   const out=await r.json();assert.ok(out.error.startsWith(message));assert.equal(out.outcome,'rejected');assert.equal(calls,1);
+   assert.doesNotMatch(JSON.stringify(out),/PROVIDER_SECRET|PRIVATE_PROJECT|PRIVATE_VALUE|unknown-secret-reason/);
+  }
+ }
+ for(const response of [
+  ()=>Response.json({error:{errors:[{reason:'accessNotConfigured'}],message:'x'.repeat(20_000)}},{status:403}),
+  ()=>new Response('PRIVATE_TOKEN',{status:403}),
+  ()=>Response.json({error:{errors:[{reason:'accessNotConfigured'}]}},{status:503}),
+  ()=>Response.json({id:'missing-file-receipt'},{status:200}),
+  ()=>{throw Error('network secret')}
+ ]){
+  const handler=driveSaveHandler({currentAccount:async()=>({id:owner}),readCredential:async()=>cred,getAccess:async()=>cred.access,createFile:(t,n,m,b)=>createDriveFile(t,n,m,b,async()=>response())});
+  const out=await (await handler(request())).json();assert.doesNotMatch(JSON.stringify(out),/PRIVATE_TOKEN|network secret|accessNotConfigured|x{20}/);
+  assert.ok(out.outcome==='unknown'||out.error==='Connector access denied. Reconnect or verify permissions.');
+ }
+});
+test('refresh failure is definite before upload; test Save only uses a bounded metadata GET',async()=>{
+ let creates=0;
+ const handler=driveSaveHandler({currentAccount:async()=>({id:owner}),readCredential:async()=>cred,getAccess:async()=>accessToken({...cred,expires:0},'google-drive-save',async()=>Response.json({error:'invalid_grant',error_description:'PRIVATE_TOKEN'},{status:400})),createFile:async()=>{creates++;throw Error()}});
+ const r=await handler(request());assert.equal(r.status,403);const out=await r.json();assert.equal(out.outcome,'rejected');assert.match(out.error,/expired or was revoked/);assert.doesNotMatch(JSON.stringify(out),/PRIVATE_TOKEN/);assert.equal(creates,0);
+ let gets=0;
+ const read=await testDriveSaveAccess('fixture-token',async(u,i)=>{gets++;const url=new URL(String(u));assert.equal(url.origin,'https://www.googleapis.com');assert.equal(url.pathname,'/drive/v3/files');assert.equal(url.searchParams.get('pageSize'),'1');assert.equal(url.searchParams.get('fields'),'kind');assert.equal(i?.method,'GET');assert.equal(i?.body,undefined);return Response.json({kind:'drive#fileList',nextPageToken:'private-page',files:[{name:'PRIVATE_FILE'}]})});
+ assert.deepEqual(read,{tested:true});assert.equal(gets,1);
 });

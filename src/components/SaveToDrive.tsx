@@ -43,11 +43,11 @@ export default function SaveToDrive({filename,mimeType,content,accountId,disable
   const c=new AbortController();request.current?.abort();request.current=c;setBusy(true);setNotice('');
   try{
    const r=await fetch('/api/connectors/drive-save',{method:'POST',headers:{'Content-Type':mimeType,'x-megan-account':status.accountId,'x-megan-drive-save':'approved','x-megan-filename':encodeURIComponent(filename)},body:content,cache:'no-store',signal:c.signal});
-   const d=await r.json();if(!r.ok)throw Error((d.error||'Save could not be confirmed.')+' Check Drive before trying again.');
+   const d=await r.json();if(!r.ok){setNotice((typeof d.error==='string'?d.error:'Save could not be confirmed.')+(d.outcome==='rejected'?' No file was created.':' Check Drive before trying again.'));return;}
    const saved=d.saved as Receipt;
    if(typeof saved?.id!=='string'||! /^[\w-]{1,200}$/.test(saved.id)||saved.url!=='https://drive.google.com/open?id='+saved.id||saved.name!==filename||saved.mimeType!==mimeType)throw Error('Save could not be confirmed. Check Drive before trying again.');
    if(!c.signal.aborted)setReceipt(saved);
-  }catch(e){if(!c.signal.aborted)setNotice(e instanceof Error?e.message:'Save could not be confirmed. Check Drive before trying again.')}
+  }catch{if(!c.signal.aborted)setNotice('Save could not be confirmed. Check Drive before trying again.')}
   finally{if(!c.signal.aborted)setBusy(false)}
  }
  return <div className="drive-save-action" style={{display:'inline-flex',flexDirection:'column',alignItems:'flex-start',maxWidth:'100%',minWidth:0}}>
@@ -56,7 +56,7 @@ export default function SaveToDrive({filename,mimeType,content,accountId,disable
   <strong>{filename}</strong>
   {busy&&<span role="status">{status?'Saving selected file…':'Checking Google Drive connection…'}</span>}
   {receipt?<><span role="status">Saved to your Google Drive.</span><a href={receipt.url} target="_blank" rel="noopener noreferrer">Open saved file <ExternalLink size={12}/></a></>:accountId===null||status&&!status.signedIn?<><span>Sign in to Megan before connecting Google Drive.</span><WorkspaceToolLink href="/workspace?signin=1">Sign in</WorkspaceToolLink></>:status&&!status.googleConfigured?<span>Google OAuth setup is required by the site administrator.</span>:status&&!status.driveSaveConnected?<><span>Authorize Google Drive Save separately from read-only search.</span><WorkspaceToolLink href="/connectors">Manage connected apps</WorkspaceToolLink></>:status?.driveSaveConnected&&<><span>Create one copy of this selected file in your Google Drive. Nothing else from this conversation is sent.</span><button className="secondary-button" type="button" disabled={busy||disabled} onClick={()=>void save()}>Save file to Drive</button></>}
-  {notice&&<span role="alert">{notice}</span>}
+  {notice&&<><span role="alert">{notice}</span><WorkspaceToolLink href="/connectors">Manage or test Google Drive Save</WorkspaceToolLink></>}
   <button type="button" className="copy-button" disabled={busy} onClick={reset}>{receipt?'Done':'Cancel'}</button>
  </div>}
  </div>;

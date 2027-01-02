@@ -5,6 +5,7 @@ import {ConnectorError,googleConfigured,isConnector,isGoogle,privateHeaders,quer
 import {status,save,remove,read} from '@/lib/connectors/store';
 import {accessToken,cookieName,startGoogle,tokenValue} from '@/lib/connectors/oauth';
 import {readItems} from '@/lib/connectors/adapters';
+import {driveSaveAccess,testDriveSaveAccess} from '@/lib/connectors/drive-save';
 import {discoverMcp,callDocsMcp,MCP_SERVERS} from '@/lib/connectors/mcp';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -31,6 +32,12 @@ export async function POST(req:Request){
    await save(account.id,b.connector,{token:b.token});return response({saved:true});
   }
   if(b.action==='disconnect'){await remove(account.id,b.connector);return response({disconnected:true});}
+  if(b.action==='test-drive-save'&&b.connector==='google-drive-save'){
+   if(!googleConfigured())throw new ConnectorError(503,'Google Drive Save is not configured.');
+   const value=await read(account.id,'google-drive-save');
+   if(!tokenValue(value))throw new ConnectorError(409,'Connect Google Drive Save first.');
+   return response(await testDriveSaveAccess(await driveSaveAccess(value)));
+  }
   if(b.action==='read'||b.action==='tool-read'||b.action==='test'){
    if(b.connector==='google-drive-save')throw new ConnectorError(400,'Drive save authorization is not a read tool.');
    if(b.action==='tool-read'&&b.approved!==true)throw new ConnectorError(403,'Review and approve this connector read first.');
