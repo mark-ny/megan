@@ -213,3 +213,18 @@
 
 /* Keep the existing editor layout and reduced recording surface when its separate boundary draft is open or closed. */
 .boundaryBase{display:contents}.boundaryBase[hidden]{display:none!important}
+
+/* Direct primary ripple trim affordances. The body keeps its existing native
+   reorder DnD; only these separate sibling buttons capture trim gestures. */
+.editor .primaryTrimHandle{position:absolute;z-index:6;top:3px;width:13px;max-width:13px;min-width:0;height:46px;min-height:46px;padding:0;background:#dfc2f1;border:1px solid #a587bc;border-radius:3px;cursor:ew-resize;touch-action:none;user-select:none}
+.editor .primaryTrimStart{transform:translateX(-100%)}
+.editor .primaryTrimStart[data-boundary=true]{transform:none}
+.editor .primaryTrimEnd[data-boundary=true]{transform:translateX(-100%)}
+.editor .primaryTrimHandle::after{content:'';position:absolute;left:4px;right:4px;top:11px;bottom:11px;border-inline:1px solid #644a7b}
+.editor .primaryTrimHandle:focus-visible{outline:2px solid #fff;outline-offset:1px;z-index:7}
+.editor .primaryTrimHandle[data-short=true]{height:23px;min-height:23px}
+.editor .primaryTrimEnd[data-short=true]{top:29px}
+.editor .primaryTrimHandle[data-short=true]::after{top:5px;bottom:5px}
+.primaryTrimGhost{position:absolute;z-index:5;top:2px;bottom:2px;border:2px dashed #e7d2f7;background:#d6b6ed29;pointer-events:none;border-radius:4px}
+.primaryTrimHint{position:absolute;z-index:8;left:4px;bottom:0;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:14px;color:#f5e4ff;background:#392a44;padding:0 4px;border-radius:3px;pointer-events:none}
+@media(max-width:620px){.editor .primaryTrimHandle{width:15px;max-width:15px;height:48px;min-height:48px}.editor .primaryTrimHandle[data-short=true]{height:24px;min-height:24px}.editor .primaryTrimEnd[data-short=true]{top:30px}}
