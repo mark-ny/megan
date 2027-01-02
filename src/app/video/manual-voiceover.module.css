@@ -1,0 +1,8 @@
+.panel{display:grid;gap:7px;padding:10px;border:1px solid rgba(168,176,197,.22);border-radius:9px;min-width:0;background:rgba(255,255,255,.025)}
+.panel strong{display:flex;align-items:center;gap:7px;font-size:12px}
+.panel small,.panel p{font-size:11px;line-height:1.4;margin:0;color:#aeb6c7;overflow-wrap:anywhere}
+.panel button{width:100%;min-height:35px;padding:6px 8px;border:1px solid rgba(168,176,197,.3);border-radius:7px;color:inherit;background:rgba(255,255,255,.045);font:inherit;font-size:11px;cursor:pointer}
+.panel button:disabled{opacity:.5;cursor:not-allowed}
+.panel button:focus-visible{outline:2px solid #b8a2ef;outline-offset:2px}
+.panel audio{width:100%;min-width:0;max-width:100%;height:36px}
+.panel .error{color:#fca5a5}

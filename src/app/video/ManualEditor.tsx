@@ -19,6 +19,8 @@ import {duplicateCaption,type CaptionEdit} from '@/lib/manual-editor/caption-edi
 import {motionVisualAt,installMotionBloodEase,motionBloodReady,type MotionKeyframe} from '@/lib/manual-editor/motion-keyframes';
 import {loadCreativeBloodKernel} from '@/lib/manual-editor/creative-blood';
 import ManualTrackRows,{type AudioEditMode} from './ManualTrackRows';
+import ManualVoiceover from './ManualVoiceover';
+import {planVoiceover,type VoiceoverTicket} from '@/lib/manual-editor/voiceover';
 import {ImageTrackInspector,AudioTrackInspector,type TrackSelection} from './ManualTrackInspector';
 import {audioTrackAudible} from '@/lib/manual-editor/audio-volume-keyframes';
 import {loadOverlayImages,disposeOverlayImages,createManualTrackPreview,type ManualTrackPreview} from '@/lib/manual-editor/track-render';
@@ -95,7 +97,9 @@ export default function ManualEditor({accountId,active:studioActive,pendingAsset
  const videoOverlayTrimKey=project.videoOverlays?.[0]&&!project.videoOverlays[0].hidden?videoOverlayKey(project.videoOverlays[0]):'';
  const overlayKeys=Array.from(new Set((project.overlays??[]).filter(c=>!c.hidden).map(c=>c.assetId))).sort().join(',');
  const [libraryWorking,setLibraryWorking]=useState(false),[autoSaving,setAutoSaving]=useState(false),[referenceBusy,setReferenceBusy]=useState(false);
- const blockedWithoutReference=Boolean(busy)||libraryWorking||boundaryOpen;
+ const [voiceoverBusy,setVoiceoverBusy]=useState(false);
+ const voiceoverSession=useRef<{ticket:VoiceoverTicket;project:Project;assets:LocalAsset[];accountId:string|null}|null>(null);
+ const blockedWithoutReference=Boolean(busy)||libraryWorking||boundaryOpen||voiceoverBusy;
  const blocked=blockedWithoutReference||referenceBusy||canvasManipulating;
  const mediaAnalysis=useManualTimelineAnalysis(videoAssets,{scope:accountId,active,blocked:blocked||autoSaving,playing});
  const [motionEngine,setMotionEngine]=useState<'loading'|'blood'|'fallback'>(()=>motionBloodReady()?'blood':'loading');
@@ -205,6 +209,30 @@ export default function ManualEditor({accountId,active:studioActive,pendingAsset
   if(kind==='audio'){const id=newId();return {next:upsertAudioTrack(p,{id,assetId:a.id,startMs,inMs:0,outMs:Math.min(a.durationMs,remaining-startMs),volume:.7,fadeInMs:0,fadeOutMs:0},meta),selection:{kind:'audio',id}}}
   throw Error('Choose an image or audio file.');
  }
+ function beginVoiceover():VoiceoverTicket{
+  if(blocked||playing||autoSaving||mediaAnalysis.analyzing||operation.current||voiceoverSession.current||!activeRef.current)throw Error('The editor is busy. Try again after the current operation.');
+  const prior=assetsRef.current,before=current.current.project,ticket={id:newId(),...planVoiceover(before,prior.map(a=>a.meta),playPos.current)};
+  stop();resultVideo.current?.pause();voiceoverSession.current={ticket,project:before,assets:prior,accountId:scopeRef.current};setVoiceoverBusy(true);return ticket;
+ }
+ const endVoiceover=useCallback((id:string)=>{if(voiceoverSession.current?.ticket.id===id){voiceoverSession.current=null;setVoiceoverBusy(false)}},[]);
+ async function placeVoiceover(id:string,blob:Blob,signal:AbortSignal){
+  const session=voiceoverSession.current;
+  const valid=()=>!!session&&voiceoverSession.current===session&&!signal.aborted&&mounted.current&&activeRef.current&&current.current.project===session.project&&assetsRef.current===session.assets&&scopeRef.current===session.accountId;
+  if(!session||session.ticket.id!==id||!valid()||operation.current)throw Error('The open project changed. Discard this take and record again.');
+  const c=new AbortController(),abort=()=>c.abort();signal.addEventListener('abort',abort,{once:true});operation.current=c;
+  let inspected:LocalAsset|undefined,attached=false;
+  try{
+   inspected=await inspectTrackMedia(blob,session.assets.map(a=>a.meta),{name:'Voiceover '+id.slice(0,8)+'.wav',signal:c.signal});
+   if(!valid()||c.signal.aborted)throw Error('Voiceover placement cancelled. Your project is unchanged.');
+   if(assetKind(inspected.meta)!=='audio'||inspected.meta.durationMs>session.ticket.maxDurationMs)throw Error('Recording duration did not match the local time limit.');
+   const nextAssets=[...session.assets,inspected],placed=placement(session.project,inspected.meta,session.ticket.startMs,nextAssets.map(a=>a.meta));
+   assetsRef.current=nextAssets;attached=true;setAssets(nextAssets);commit(placed.next);setSelectedTrack(placed.selection);setSelected('');setNotice('Voiceover placed at the playhead. Edit, undo, or save it like any other local audio layer.');
+  }finally{
+   signal.removeEventListener('abort',abort);if(inspected&&!attached)disposeMedia(inspected);if(operation.current===c)operation.current=null
+  }
+ }
+ let voiceoverAvailability:{startMs:number;maxDurationMs:number}|string;
+ try{voiceoverAvailability=planVoiceover(project,metadata,position)}catch(e){voiceoverAvailability=err(e)}
  function placeVideoOverlay(a:LocalAsset){
   if(blocked||operation.current)return;
   try{
@@ -375,7 +403,7 @@ export default function ManualEditor({accountId,active:studioActive,pendingAsset
  function splitHere(){if(!blocked&&canSplit&&located)change(()=>splitClip(project,located.clip.id,position,metadata))}
  function onEditorKey(e:KeyboardEvent<HTMLElement>){
   if(!active||blocked||operation.current||e.defaultPrevented||e.repeat||e.altKey||!(e.target instanceof HTMLElement))return;
-  if(e.target.closest('input,textarea,select,[contenteditable],video,a,summary,[data-editor-asset-assistant]'))return;
+  if(e.target.closest('input,textarea,select,[contenteditable],video,a,summary,[data-editor-asset-assistant],[data-manual-voiceover]'))return;
   const key=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
   if(mod){if(key==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(key==='y'){e.preventDefault();redo()}return;}
   if(key===' '&&!e.target.closest('button')){e.preventDefault();playback()}
@@ -420,6 +448,7 @@ export default function ManualEditor({accountId,active:studioActive,pendingAsset
    <section className={styles.panel+' '+styles.bin} aria-label="Media bin"><div className={styles.panelHead}><span>01 · MEDIA</span><small>{assets.length}/{MAX_ASSETS}</small></div><input ref={fileInput} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple aria-label="Select local videos" disabled={blocked} className={styles.hiddenInput} onChange={e=>void addFiles(e.target.files)}/><button className={styles.addMedia} disabled={blocked||assets.length>=MAX_ASSETS} onClick={()=>fileInput.current?.click()}><Plus size={20}/> Add local videos <small>MP4 / WebM / MOV*</small></button>
     <input ref={overlayFileInput} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple aria-label="Select video overlay source" disabled={blocked} className={styles.hiddenInput} onChange={e=>void addFiles(e.target.files,true)}/><button className={styles.overlayImport} disabled={blocked||assets.length>=MAX_ASSETS} onClick={()=>overlayFileInput.current?.click()}><Film size={14}/> Import video to bin for V2</button>
     <input ref={trackFileInput} type="file" accept={[...TRACK_MIMES,'.jpg','.jpeg','.png','.webp','.mp3','.ogg','.wav'].join(',')} multiple aria-label="Select local audio or images" disabled={blocked} className={styles.hiddenInput} onChange={e=>void importTrackFiles(Array.from(e.target.files??[]))}/><button className={styles.addMedia} disabled={blocked||assets.length>=MAX_ASSETS} onClick={()=>trackFileInput.current?.click()}><Plus size={18}/> Add audio / images <small>MP3 / WAV / OGG / PNG / JPG / WebP*</small></button>
+    <ManualVoiceover key={accountId??'guest'} active={active} disabled={blocked||playing||autoSaving||mediaAnalysis.analyzing} availability={voiceoverAvailability} onBegin={beginVoiceover} onEnd={endVoiceover} onPlace={placeVoiceover}/>
     <MediaBinOrganizer assets={assets} disabled={blocked}>{visible=>visible.length?visible.map(a=>{const kind=assetKind(a.meta),full=kind==='image'?(project.overlays??[]).length>=MAX_IMAGE_OVERLAYS:(project.audioTracks??[]).length>=MAX_AUDIO_TRACKS;return <article className={styles.asset} key={a.meta.id}>{kind==='image'?<img className={styles.assetThumb} src={a.url} alt="" loading="lazy"/>:kind==='audio'?<Music2 size={19}/>:thumbs[a.meta.id]?<img className={styles.assetThumb} src={thumbs[a.meta.id]} alt=""/>:<Film size={19}/>}<div><strong title={a.meta.name}>{a.meta.name}</strong><small>{kind==='image'?'Image · '+a.meta.width+'×'+a.meta.height:kind==='audio'?'Audio · '+seconds(a.meta.durationMs)+'s':seconds(a.meta.durationMs)+'s · '+a.meta.width+'×'+a.meta.height}</small>{a.meta.attribution&&<details className={styles.assetCredit}><summary>Source &amp; credit</summary><p>{a.meta.attribution.credit}</p>{a.meta.attribution.sourceUrl&&<a href={a.meta.attribution.sourceUrl} target="_blank" rel="noreferrer noopener">Verify source</a>}{a.meta.attribution.licenseUrl&&<a href={a.meta.attribution.licenseUrl} target="_blank" rel="noreferrer noopener">License</a>}{a.meta.attribution.previewOnly&&<small>Indexed audio preview</small>}</details>}</div>{kind==='video'?<><button aria-label={'Append '+a.meta.name} title="Append video" disabled={blocked||project.clips.length>=MAX_CLIPS||duration>=MAX_DURATION_MS} onClick={()=>change(()=>appendClip(project,a.meta.id,metadata))}><Plus size={16}/></button><button type="button" className={styles.videoOverlayPlace} aria-label={'Place video overlay '+a.meta.name} title="Place muted picture-in-picture on V2" disabled={blocked||duration-position<MIN_CLIP_MS||!!project.videoOverlays?.length} onClick={()=>placeVideoOverlay(a)}>V2</button></>:<button aria-label={'Place at playhead '+a.meta.name} title="Place layer at playhead" disabled={blocked||duration-position<MIN_CLIP_MS||full} onClick={()=>placeTrack(a)}><Plus size={16}/></button>}<button aria-label={'Remove unused '+a.meta.name} title="Remove unused media" disabled={blocked||assetIsUsed(project,a.meta.id)} onClick={()=>removeAsset(a.meta.id)}><Trash2 size={13}/></button></article>}):<p className={styles.emptyHint}>Select base footage from your device to create a first sequence. Then add image and audio layers.</p>}</MediaBinOrganizer>
     <p className={styles.micro}>8 local files · video 100 MiB each · image/audio 25 MiB each · 200 MiB total. *Browser-playable only. Files are never uploaded.</p>
    </section>
