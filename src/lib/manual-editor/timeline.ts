@@ -1,5 +1,6 @@
 /** Pure, immutable, source-only manual video timeline. No network or executable inputs. */
 import {validateAssetAttribution,type AssetAttribution} from "./asset-attribution";
+import {validateAudioVolumeKeys,validateAudioVolumeKey,audioVolumeTick,type AudioVolumeKey} from "./audio-volume-keyframes";
 import {validateMotionKeys,splitMotionKeys,motionTransformAt,motionTick,MOTION_FIELDS,MAX_PROJECT_MOTION_KEYS,type MotionKeyframe} from "./motion-keyframes";
 import {DEFAULT_CAPTION_EXTRAS,CAPTION_FONTS,CAPTION_WEIGHTS,CAPTION_ALIGNMENTS,CAPTION_ANIMATIONS,CAPTION_EASINGS,type CaptionExtras} from './caption-style';
 export type Aspect='9:16'|'16:9'|'1:1';
@@ -23,7 +24,7 @@ export type ImageOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:stri
 export type VideoOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
-export type AudioTrack={muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
+export type AudioTrack={volumeKeys?:AudioVolumeKey[];muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[];videoOverlays?:VideoOverlay[]};
 export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
@@ -272,7 +273,7 @@ function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:
  if(!Array.isArray(value)||value.length>MAX_AUDIO_TRACKS)return fail('A project supports up to four independent audio clips.');
  const used=new Set<string>();let sourceMs=0;
  const tracks=value.map(t=>{
-  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs'],['outputDurationMs','muted','locked']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(t,['id','assetId','startMs','inMs','outMs','volume','fadeInMs','fadeOutMs'],['outputDurationMs','muted','locked','volumeKeys']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='audio')return fail('An independent audio clip requires an attached local sound.');
   if(!used.has(assetId)){used.add(assetId);sourceMs+=asset.durationMs;}
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
@@ -283,7 +284,8 @@ function validateAudioTracks(value:unknown,byId:Map<string,AssetMetadata>,limit:
   const fadeInMs=integer(v.fadeInMs,0,duration),fadeOutMs=integer(v.fadeOutMs,0,duration);
   if(fadeInMs+fadeOutMs>duration)return fail('Audio fades cannot overlap or exceed the audio clip.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>MAX_AUDIO_TRACK_VOLUME)return fail('Audio volume must be between zero and two (0–200%).');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs,...(Object.hasOwn(v,'outputDurationMs')?{outputDurationMs:duration}:{}),...(layerFlag(v,'muted')?{muted:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
+  const volumeKeys=Object.hasOwn(v,'volumeKeys')?validateAudioVolumeKeys(v.volumeKeys):[];
+  return {id:id(v.id),assetId,startMs,inMs,outMs,volume:v.volume,fadeInMs,fadeOutMs,...(volumeKeys.length?{volumeKeys}:{}),...(Object.hasOwn(v,'outputDurationMs')?{outputDurationMs:duration}:{}),...(layerFlag(v,'muted')?{muted:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
  if(sourceMs>MAX_USED_AUDIO_SOURCE_MS)return fail('Used audio sources exceed the three-minute decoded-source budget.');
  if(new Set(tracks.map(t=>t.id)).size!==tracks.length)return fail('Duplicate independent audio identifiers.');
@@ -483,8 +485,37 @@ export function removeImageOverlay(project:Project,overlayId:string,assets:reado
  return validateProject({...p,overlays:(p.overlays??[]).filter(o=>o.id!==overlayId)},assets);
 }
 export function upsertAudioTrack(project:Project,track:AudioTrack,assets:readonly AssetMetadata[]):Project{
- const p=validateProject(project,assets),tracks=p.audioTracks??[],previous=tracks.find(t=>t.id===track.id),next=preserveLayerFlags(track,previous);
+ const p=validateProject(project,assets),tracks=p.audioTracks??[],previous=tracks.find(t=>t.id===track.id),next=preserveLayerFlags(previous?.volumeKeys&&!Object.hasOwn(track,'volumeKeys')?{...track,volumeKeys:previous.volumeKeys}:track,previous);
  return validateProject({...p,audioTracks:previous?tracks.map(t=>t.id===track.id?next:t):[...tracks,next]},assets);
+}
+function audioKeyContext(project:Project,trackId:string,assets:readonly AssetMetadata[]){
+ const p=validateProject(project,assets),track=p.audioTracks?.find(t=>t.id===trackId);
+ if(!track)return fail('The audio layer no longer exists.');
+ assertLayerUnlocked(track);return {p,track};
+}
+function replaceAudioVolumeKeys(p:Project,track:AudioTrack,keys:AudioVolumeKey[],assets:readonly AssetMetadata[]):Project{
+ const {volumeKeys:_,...rest}=track;
+ return validateProject({...p,audioTracks:p.audioTracks?.map(t=>t.id===track.id?{...rest,...(keys.length?{volumeKeys:keys}:{})}:t)},assets);
+}
+export function upsertAudioVolumeKey(project:Project,trackId:string,key:AudioVolumeKey,assets:readonly AssetMetadata[],previousAt?:number):Project{
+ const {p,track}=audioKeyContext(project,trackId,assets),safe=validateAudioVolumeKey(key),keys=track.volumeKeys??[];
+ if(previousAt!==undefined&&!keys.some(k=>k.at===previousAt))return fail('The audio volume key no longer exists.');
+ if(previousAt!==undefined&&previousAt!==safe.at&&keys.some(k=>k.at===safe.at))return fail('Another audio volume key already uses that time.');
+ return replaceAudioVolumeKeys(p,track,[...keys.filter(k=>k.at!==safe.at&&k.at!==previousAt),safe],assets);
+}
+export function removeAudioVolumeKey(project:Project,trackId:string,at:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track}=audioKeyContext(project,trackId,assets);
+ if(!track.volumeKeys?.some(k=>k.at===at))return fail('The audio volume key no longer exists.');
+ return replaceAudioVolumeKeys(p,track,track.volumeKeys.filter(k=>k.at!==at),assets);
+}
+export function clearAudioVolumeKeys(project:Project,trackId:string,assets:readonly AssetMetadata[]):Project{
+ const {p,track}=audioKeyContext(project,trackId,assets);
+ return replaceAudioVolumeKeys(p,track,[],assets);
+}
+export function editAudioVolumeAt(project:Project,trackId:string,elapsedMs:number,volume:number,assets:readonly AssetMetadata[]):Project{
+ const {p,track}=audioKeyContext(project,trackId,assets);
+ if(!track.volumeKeys?.length)return upsertAudioTrack(p,{...track,volume},assets);
+ return upsertAudioVolumeKey(p,trackId,{at:audioVolumeTick(elapsedMs,audioTrackDuration(track)),volume},assets);
 }
 export function removeAudioTrack(project:Project,trackId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);

@@ -183,3 +183,13 @@
 .editor .extraBlock[data-layer-inactive=true]{opacity:.58;border-style:dashed}
 .editor .extraBlock[data-layer-locked=true]{cursor:default;border-style:double}
 .editor .extraBlock small{font-size:9px;white-space:nowrap}
+
+/* Independent audio gain keys; editor marks never appear in export. */
+.audioKeyframes{display:grid;gap:6px;padding:7px;border:1px solid #48563b;border-radius:5px;background:#151c11;min-width:0}
+.audioKeyframes header{display:flex;justify-content:space-between;gap:5px;align-items:center}
+.audioKeyframes header small{font-size:10px;color:#c5daa8}
+.audioKeyRail{position:relative;margin:3px 12px;height:32px;background:#10170b;border-block:1px solid #48563b;border-radius:4px}
+.editor .audioKeyMarker{position:absolute;transform:translateX(-50%);top:4px;min-height:24px;width:24px;min-width:0;padding:0;border-color:#93b576;background:#303e22;color:#dbf3bc;font-size:12px;z-index:2}
+.editor .audioKeyMarker[aria-pressed=true]{background:#d9edbb;color:#1b2812}
+.audioKeyRail>i{position:absolute;top:0;bottom:0;width:1px;background:#effadc;pointer-events:none}
+@media(max-width:620px){.editor .audioKeyMarker{width:28px;min-height:28px;top:2px}}
