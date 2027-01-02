@@ -43,9 +43,9 @@ with sync_playwright() as pw:
     else:
      assert mime=="image/png" and payload.startswith(b"\x89PNG")
     if failure["outcome"]=="rejected":
-     return route.fulfill(status=403,json={"error":"Google Drive API is disabled for the OAuth project.","outcome":"rejected"})
+     return route.fulfill(status=403,json={"error":"Google Drive API is disabled for the OAuth project.","outcome":"rejected","folderReady":False})
     if failure["outcome"]=="unknown":
-     return route.fulfill(status=503,json={"error":"Save could not be confirmed.","outcome":"unknown"})
+     return route.fulfill(status=503,json={"error":"Save could not be confirmed.","outcome":"unknown","folderReady":True})
     return route.fulfill(json={"saved":{"id":"fixture-file","name":name,"mimeType":mime,"url":"https://drive.google.com/open?id=fixture-file"}})
    if path=="/api/account":
     return route.fulfill(json={"configured":True,"user":{"id":owner,"email":"fixture@example.invalid"},"keys":{"openrouter":True,"google":False,"tavily":False}})
@@ -81,25 +81,27 @@ with sync_playwright() as pw:
   control.click()
   confirm=page.get_by_role('button',name='Save file to Drive',exact=True)
   confirm.wait_for(); assert not saves
+  page.get_by_text("The folder is created if needed.",exact=False).wait_for()
   page.get_by_role('button',name='Cancel',exact=True).click()
   assert not saves
   control.click(); confirm.wait_for(); assert not saves
-  confirm.click();page.get_by_text('Saved to your Google Drive.',exact=True).wait_for()
+  confirm.click();page.get_by_text('Saved to the Megan folder in your Google Drive.',exact=True).wait_for()
   assert len(saves)==1
   assert page.get_by_role('link',name='Open saved file').get_attribute('href')=='https://drive.google.com/open?id=fixture-file'
   page.get_by_role('button',name='Done',exact=True).click()
   if fixture:
    img=page.get_by_role('button',name='Save to Drive',exact=True).nth(1)
    img.click();confirm.wait_for();assert len(saves)==1
-   confirm.click();page.get_by_text('Saved to your Google Drive.',exact=True).wait_for();assert len(saves)==2
+   confirm.click();page.get_by_text('Saved to the Megan folder in your Google Drive.',exact=True).wait_for();assert len(saves)==2
    page.get_by_role('button',name='Done',exact=True).click()
   baseline=len(saves)
-  for outcome,expected in [('rejected','No file was created.'),('unknown','Check Drive before trying again.')]:
+  for outcome,expected in [('rejected','This selected file was not uploaded.'),('unknown','Check Drive before trying again.')]:
    failure["outcome"]=outcome
    control.click();confirm.wait_for()
    confirm.click()
    alert=page.get_by_role('alert').filter(has_text=expected)
    alert.wait_for()
+   assert ("The Megan folder was prepared before the upload." in alert.inner_text())==(outcome=="unknown")
    assert page.get_by_role('link',name='Manage or test Google Drive Save').count()==1
    assert page.get_by_role('link',name='Open saved file').count()==0
    page.get_by_role('button',name='Cancel',exact=True).click()

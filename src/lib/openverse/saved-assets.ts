@@ -138,6 +138,14 @@ async function persist(accountId:string|null,id:string,fields:Fields,blob:Blob,d
  },signal);
  changed(scope);return publicMeta(result);
 }
+/** One explicit in-app transfer; validate and fingerprint without writing the
+ * saved library or triggering a browser download. The editor owns this File. */
+export async function prepareAssetForEditor(accountId:string,result:AssetResult,desc:MediaDescriptor,blob:Blob,signal?:AbortSignal){
+ if(typeof accountId!=='string'||!accountId)return fail('Sign in to use an Openverse asset.');
+ const scope=scopeKey(accountId),fields=remoteFields(result,desc),digest=await fingerprint(blob,fields.mime,signal);
+ const record=validateMeta({scope,version:1,id:'remote:'+result.kind+':'+result.id,...fields,size:blob.size,digest,createdAt:Date.now()},scope);
+ return {asset:publicMeta(record),file:new File([blob],record.filename,{type:record.mime,lastModified:record.createdAt})};
+}
 /** Explicit source verification is required before the caller downloads and saves. */
 export async function saveDownloadedAsset(accountId:string,result:AssetResult,desc:MediaDescriptor,blob:Blob,signal?:AbortSignal){
  if(typeof accountId!=='string'||!accountId)return fail('Sign in to save a downloaded Openverse asset.');

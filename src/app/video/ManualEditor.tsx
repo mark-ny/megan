@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState,type KeyboardEvent,type PointerEvent,type DragEvent} from 'react';
 import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,ArrowUpRight,Clapperboard,Download,Film,ImageIcon,Music2,MonitorPlay,Pause,Play,Plus,Redo2,Scissors,ShieldCheck,Trash2,Undo2,Volume2} from 'lucide-react';
-import {appendClip,clipDuration,createProject,locatePlayhead,moveClip,newId,parseProjectJson,projectDuration,removeCaption,removeClip,splitClip,trimClip,updateClip,upsertCaption,validateProject,MAX_ASSETS,MAX_CLIPS,MAX_DURATION_MS,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,updateClipVisual,updateCaptionStyle,assetKind,assetIsUsed,upsertImageOverlay,removeImageOverlay,updateImageOverlayVisual,upsertAudioTrack,removeAudioTrack,MAX_IMAGE_OVERLAYS,MAX_AUDIO_TRACKS,MIN_CLIP_MS,TRACK_MIMES,type AssetMetadata,type ClipVisual,type CaptionStyle,type Aspect,type Caption,type Project,type Speed} from '@/lib/manual-editor/timeline';
+import {appendClip,clipDuration,createProject,locatePlayhead,moveClip,newId,parseProjectJson,projectDuration,validateAssetMetadata,removeCaption,removeClip,splitClip,trimClip,updateClip,upsertCaption,validateProject,MAX_ASSETS,MAX_CLIPS,MAX_DURATION_MS,DEFAULT_CLIP_VISUAL,DEFAULT_CAPTION_STYLE,updateClipVisual,updateCaptionStyle,assetKind,assetIsUsed,upsertImageOverlay,removeImageOverlay,updateImageOverlayVisual,upsertAudioTrack,removeAudioTrack,MAX_IMAGE_OVERLAYS,MAX_AUDIO_TRACKS,MIN_CLIP_MS,TRACK_MIMES,type AssetMetadata,type ClipVisual,type CaptionStyle,type Aspect,type Caption,type Project,type Speed} from '@/lib/manual-editor/timeline';
 import {disposeMedia,inspectMedia,inspectTrackMedia,restoreMedia,type LocalAsset} from '@/lib/manual-editor/media';
 import {clearProject,saveProject} from '@/lib/manual-editor/storage';
 import {drawManualFrame,exportManualVideo,manualDimensions,manualExportSupport,manualColorAdjustmentsSupported,type ManualPlaybackAssessment} from '@/lib/manual-editor/export';
@@ -10,6 +10,7 @@ import ManualTrackRows from './ManualTrackRows';
 import {ImageTrackInspector,AudioTrackInspector,type TrackSelection} from './ManualTrackInspector';
 import {loadOverlayImages,disposeOverlayImages,createManualTrackPreview,type ManualTrackPreview} from '@/lib/manual-editor/track-render';
 import type {SavedAssetUse} from '@/components/SavedAssetLibrary';
+import {attributionFromSavedAsset,type PendingEditorAsset} from '@/lib/manual-editor/asset-attribution';
 import ManualProjectLibrary from './ManualProjectLibrary';
 import dynamic from 'next/dynamic';
 const EditorAssetAssistant=dynamic(()=>import('./EditorAssetAssistant'),{loading:()=> <p role='status'>Loading asset assistant…</p>});
@@ -32,7 +33,7 @@ function settleExportUI(signal:AbortSignal){return new Promise<void>((resolve,re
  first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>finish())})
 })}
 
-export default function ManualEditor({accountId,active:studioActive}:{accountId:string|null;active:boolean}){
+export default function ManualEditor({accountId,active:studioActive,pendingAsset,onClearPending}:{accountId:string|null;active:boolean;pendingAsset?:PendingEditorAsset|null;onClearPending?:(requestId:string)=>void}){
  const [galleryOpen,setGalleryOpen]=useState(true),[assistantOpen,setAssistantOpen]=useState(false),[assistantOpened,setAssistantOpened]=useState(false);const active=studioActive&&!galleryOpen;
  const [project,setProject]=useState<Project>(()=>createProject()),[assets,setAssets]=useState<LocalAsset[]>([]),[selected,setSelected]=useState(''),[position,setPosition]=useState(0),[playing,setPlaying]=useState(false),[past,setPast]=useState<Project[]>([]),[future,setFuture]=useState<Project[]>([]);
  const [selectedTrack,setSelectedTrack]=useState<TrackSelection|null>(null);
@@ -155,10 +156,10 @@ export default function ManualEditor({accountId,active:studioActive}:{accountId:
  }
  function selectTrack(selection:TrackSelection,startMs:number){stop();setSelectedTrack(selection);setSelected('');seek(startMs)}
  function placeTrack(a:LocalAsset){if(blocked||operation.current)return;try{const add=placement(project,a.meta,playPos.current,metadata);commit(add.next);setSelectedTrack(add.selection);setSelected('');setNotice('Layer placed at the playhead. Adjust its timing and settings in the inspector.')}catch(e){setError(err(e))}}
- async function importTrackFiles(files:readonly File[],placeSaved=false){
-  if(!files.length||operation.current||blocked||!activeRef.current){if(placeSaved)throw Error('The editor is busy. Try again after the current operation.');return}
-  stop();const at=playPos.current,c=new AbortController();operation.current=c;setBusy('import');setError('');
-  let nextAssets=[...assetsRef.current],nextProject=project,selection:TrackSelection|null=null,accepted=0;const failures:string[]=[];
+ async function importTrackFiles(files:readonly File[]){
+  if(!files.length||operation.current||blocked||!activeRef.current)return;
+  stop();const c=new AbortController();operation.current=c;setBusy('import');setError('');
+  let nextAssets=[...assetsRef.current],accepted=0;const failures:string[]=[];
   try{
    for(const file of files){
     if(c.signal.aborted)break;
@@ -166,16 +167,50 @@ export default function ManualEditor({accountId,active:studioActive}:{accountId:
      const a=await inspectTrackMedia(file,nextAssets.map(x=>x.meta),{name:file.name,signal:c.signal});
      if(c.signal.aborted||!mounted.current||!activeRef.current){disposeMedia(a);break}
      nextAssets=[...nextAssets,a];assetsRef.current=nextAssets;accepted++;
-     if(placeSaved)try{const add=placement(nextProject,a.meta,at,nextAssets.map(x=>x.meta));nextProject=add.next;selection=add.selection}catch(e){failures.push(a.meta.name+': imported into media bin only ('+err(e)+')')}
     }catch(e){if(!c.signal.aborted)failures.push(file.name+': '+err(e))}
    }
   }finally{
-   if(mounted.current){setAssets(nextAssets);if(selection){commit(nextProject);setSelectedTrack(selection);setSelected('');setAssistantOpen(false)}if(failures.length)setError(failures.join(' · '));setNotice(c.signal.aborted?'Import stopped. Accepted files remain local.':selection?'Saved asset copied to this project and placed at the playhead. Verify source rights and keep attribution from Saved assets.':accepted+' image or audio file(s) added to media bin. Select Place at playhead to use them.');setBusy('');if(trackFileInput.current)trackFileInput.current.value=''}
+   if(mounted.current){setAssets(nextAssets);if(failures.length)setError(failures.join(' · '));setNotice(c.signal.aborted?'Import stopped. Accepted files remain local.':accepted+' image or audio file(s) added to media bin. Select Place at playhead to use them.');setBusy('');if(trackFileInput.current)trackFileInput.current.value=''}
    if(operation.current===c)operation.current=null
   }
-  if(placeSaved&&!accepted)throw Error(failures.join(' · ')||'Saved asset import cancelled.');
  }
- const useSavedAsset:SavedAssetUse=async(file)=>{await importTrackFiles([file],true)};
+ // In-app use differs from a bulk import: validation and placement are atomic
+ // for this single asset. A failed placement never fills an otherwise untouched
+ // media bin, and source credit is retained with each project's asset metadata.
+ const useSavedAsset:SavedAssetUse=async(file,asset,externalSignal)=>{
+  if(operation.current||blocked||playing||autoSaving||!activeRef.current)throw Error('The editor is busy. Try again after the current operation.');
+  const before=project,priorAssets=assetsRef.current,at=playPos.current,remaining=Math.floor(projectDuration(before));
+  if(remaining<MIN_CLIP_MS)throw Error('Add base video footage before using this asset. You can Save for later instead.');
+  if(remaining-Math.floor(at)<MIN_CLIP_MS)throw Error('Move the playhead at least 0.1 seconds before the end of the video.');
+  if(priorAssets.length>=MAX_ASSETS)throw Error('The project media bin is full. Remove an unused source before adding this asset.');
+  if(asset.kind==='audio'&&(before.audioTracks??[]).length>=MAX_AUDIO_TRACKS)throw Error('The project already has the maximum audio layers. Remove one before adding more.');
+  if(asset.kind==='image'&&(before.overlays??[]).length>=MAX_IMAGE_OVERLAYS)throw Error('The project already has the maximum image layers. Remove one before adding more.');
+  if(externalSignal?.aborted)throw Error('Asset transfer cancelled.');
+  const credit=attributionFromSavedAsset(asset);
+  stop();const c=new AbortController();operation.current=c;setBusy('import');setError('');
+  const abort=()=>c.abort();externalSignal?.addEventListener('abort',abort,{once:true});
+  let inspected:LocalAsset|undefined,attached=false;
+  try{
+   inspected=await inspectTrackMedia(file,priorAssets.map(x=>x.meta),{name:asset.origin==='local'?asset.filename:asset.title+'.'+asset.filename.split('.').at(-1),signal:c.signal});
+   if(c.signal.aborted||!mounted.current||!activeRef.current||current.current.project!==before||assetsRef.current!==priorAssets)throw Error('Asset transfer cancelled. Your project is unchanged.');
+   if(assetKind(inspected.meta)!==asset.kind)throw Error('The file did not decode as the selected asset type.');
+   const item:LocalAsset={...inspected,meta:validateAssetMetadata({...inspected.meta,attribution:credit})};
+   const nextAssets=[...priorAssets,item],placed=placement(before,item.meta,at,nextAssets.map(x=>x.meta));
+   assetsRef.current=nextAssets;attached=true;setAssets(nextAssets);commit(placed.next);setSelectedTrack(placed.selection);setSelected('');setAssistantOpen(false);
+   const message='Asset added at the playhead without a browser download. Source & credit stay with this project.';
+   setNotice(message);return message;
+  }finally{
+   externalSignal?.removeEventListener('abort',abort);
+   if(inspected&&!attached)disposeMedia(inspected);
+   if(operation.current===c)operation.current=null;
+   if(mounted.current)setBusy('');
+  }
+ };
+ const pendingTransfer=pendingAsset&&pendingAsset.scope===accountId?pendingAsset:null;
+ async function placePending(){
+  if(!pendingTransfer||galleryOpen)return;
+  try{await useSavedAsset(pendingTransfer.file,pendingTransfer.asset);onClearPending?.(pendingTransfer.requestId)}catch(e){setError(err(e))}
+ }
  const removeTrack=()=>{if(!selectedTrack)return;change(()=>selectedTrack.kind==='image'?removeImageOverlay(project,selectedTrack.id,metadata):removeAudioTrack(project,selectedTrack.id,metadata));setSelectedTrack(null)};
  function removeAsset(id:string){if(blocked||assetIsUsed(project,id))return;const a=assets.find(x=>x.meta.id===id);if(!a)return;const affected=[...past,...future].some(p=>assetIsUsed(p,id));if(affected&&!window.confirm('Remove this unused file? Undo history referring to that media will be cleared.'))return;stop();if(affected){setPast([]);setFuture([])}disposeMedia(a);thumbnailCache.current.delete(id);setThumbs(prev=>{const next={...prev};delete next[id];return next});const remaining=assets.filter(x=>x.meta.id!==id);assetsRef.current=remaining;setAssets(remaining);setNotice('Unused source removed from the local bin. The original file is unchanged.')}
  function chooseClip(id:string){const i=project.clips.findIndex(c=>c.id===id);if(i<0)return;stop();setSelectedTrack(null);setSelected(id);seek(project.clips.slice(0,i).reduce((sum,c)=>sum+clipDuration(c),0))}
@@ -231,6 +266,7 @@ export default function ManualEditor({accountId,active:studioActive}:{accountId:
  const rulerTicks=duration?Array.from({length:Math.floor(duration/rulerStep)+1},(_,i)=>i*rulerStep).filter(t=>t===0||duration-t>=rulerStep*.45).concat(duration):[0];
  return <section className={styles.editor} aria-label={galleryOpen?"Manual editor projects":"Manual video editor"} tabIndex={0} onKeyDown={galleryOpen?undefined:onEditorKey} data-exporting={busy==='export'?'true':undefined}>
   <header className={styles.header}><div><span className={styles.eyebrow}><Clapperboard size={14}/> LOCAL CREATIVE WORKSPACE</span><h1>{galleryOpen?'Your projects':'Manual edit'}<span>.</span></h1><p>Local editor · No credits, API key or upload required.</p></div><div className={styles.private}><ShieldCheck size={17}/> DEVICE ONLY {autoSaving&&<small aria-live="polite">Saving draft…</small>}<small>{accountId?'Account-scoped device save':'Guest device save'}</small></div></header>
+  {pendingTransfer&&<div className={styles.pendingAsset} role="region" aria-label="Pending editor asset"><div><strong>Ready to use: {pendingTransfer.asset.title}</strong><p>{galleryOpen?'Choose a saved or new project below. Your selected asset stays ready on this device.':duration<MIN_CLIP_MS?'Add your base video first, then place this asset.':'Place this asset at the current playhead. Your existing edit stays intact.'} No browser download.</p></div><div className={styles.actions}>{!galleryOpen&&<button type="button" disabled={blocked||playing||autoSaving||duration-position<MIN_CLIP_MS} onClick={()=>void placePending()}><Plus size={15}/> Add at playhead</button>}<button type="button" disabled={busy==='import'} onClick={()=>onClearPending?.(pendingTransfer.requestId)}>Cancel transfer</button></div></div>}
   <ManualProjectLibrary key={accountId??"guest"} accountId={accountId} project={project} assets={assets} disabled={blocked||playing||mediaAnalysis.analyzing} active={active} gallery={galleryOpen} onRestore={openWorkspace} onNew={startWorkspace} onClose={closeWorkspace} onBusy={setLibraryWorking} onAutoBusy={setAutoSaving}/>
   {!galleryOpen&&<>
   <div className={styles.topbar}><div className={styles.projectName}><label htmlFor="manual-name">Project</label><input id="manual-name" maxLength={120} value={editName} disabled={blocked} onChange={e=>setEditName(e.target.value)} onBlur={()=>{if(editName!==project.name)change(()=>validateProject({...project,name:editName},metadata))}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/></div><div className={styles.actions}><button disabled={!past.length||blocked} onClick={undo} title="Undo"><Undo2 size={16}/><span>Undo</span></button><button disabled={!future.length||blocked} onClick={redo} title="Redo"><Redo2 size={16}/><span>Redo</span></button><button type="button" disabled={blocked} aria-expanded={assistantOpen} aria-controls="manual-asset-assistant" onClick={()=>{if(!assistantOpen){stop();setAssistantOpened(true)}setAssistantOpen(!assistantOpen)}}>Assets &amp; AI assistant</button><button className={styles.jumpExport} disabled={blocked} onClick={()=>exportPanel.current?.scrollIntoView({behavior:'smooth',block:'start'})}><Download size={15}/> Export panel</button></div></div>
@@ -238,7 +274,7 @@ export default function ManualEditor({accountId,active:studioActive}:{accountId:
   <div className={styles.workspace}>
    <section className={styles.panel+' '+styles.bin} aria-label="Media bin"><div className={styles.panelHead}><span>01 · MEDIA</span><small>{assets.length}/{MAX_ASSETS}</small></div><input ref={fileInput} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple aria-label="Select local videos" disabled={blocked} className={styles.hiddenInput} onChange={e=>void addFiles(e.target.files)}/><button className={styles.addMedia} disabled={blocked||assets.length>=MAX_ASSETS} onClick={()=>fileInput.current?.click()}><Plus size={20}/> Add local videos <small>MP4 / WebM / MOV*</small></button>
     <input ref={trackFileInput} type="file" accept={[...TRACK_MIMES,'.jpg','.jpeg','.png','.webp','.mp3','.ogg','.wav'].join(',')} multiple aria-label="Select local audio or images" disabled={blocked} className={styles.hiddenInput} onChange={e=>void importTrackFiles(Array.from(e.target.files??[]))}/><button className={styles.addMedia} disabled={blocked||assets.length>=MAX_ASSETS} onClick={()=>trackFileInput.current?.click()}><Plus size={18}/> Add audio / images <small>MP3 / WAV / OGG / PNG / JPG / WebP*</small></button>
-    {assets.length?assets.map(a=>{const kind=assetKind(a.meta),full=kind==='image'?(project.overlays??[]).length>=MAX_IMAGE_OVERLAYS:(project.audioTracks??[]).length>=MAX_AUDIO_TRACKS;return <article className={styles.asset} key={a.meta.id}>{kind==='image'?<img className={styles.assetThumb} src={a.url} alt="" loading="lazy"/>:kind==='audio'?<Music2 size={19}/>:thumbs[a.meta.id]?<img className={styles.assetThumb} src={thumbs[a.meta.id]} alt=""/>:<Film size={19}/>}<div><strong title={a.meta.name}>{a.meta.name}</strong><small>{kind==='image'?'Image · '+a.meta.width+'×'+a.meta.height:kind==='audio'?'Audio · '+seconds(a.meta.durationMs)+'s':seconds(a.meta.durationMs)+'s · '+a.meta.width+'×'+a.meta.height}</small></div>{kind==='video'?<button aria-label={'Append '+a.meta.name} title="Append video" disabled={blocked||project.clips.length>=MAX_CLIPS||duration>=MAX_DURATION_MS} onClick={()=>change(()=>appendClip(project,a.meta.id,metadata))}><Plus size={16}/></button>:<button aria-label={'Place at playhead '+a.meta.name} title="Place layer at playhead" disabled={blocked||duration-position<MIN_CLIP_MS||full} onClick={()=>placeTrack(a)}><Plus size={16}/></button>}<button aria-label={'Remove unused '+a.meta.name} title="Remove unused media" disabled={blocked||assetIsUsed(project,a.meta.id)} onClick={()=>removeAsset(a.meta.id)}><Trash2 size={13}/></button></article>}):<p className={styles.emptyHint}>Select base footage from your device to create a first sequence. Then add image and audio layers.</p>}
+    {assets.length?assets.map(a=>{const kind=assetKind(a.meta),full=kind==='image'?(project.overlays??[]).length>=MAX_IMAGE_OVERLAYS:(project.audioTracks??[]).length>=MAX_AUDIO_TRACKS;return <article className={styles.asset} key={a.meta.id}>{kind==='image'?<img className={styles.assetThumb} src={a.url} alt="" loading="lazy"/>:kind==='audio'?<Music2 size={19}/>:thumbs[a.meta.id]?<img className={styles.assetThumb} src={thumbs[a.meta.id]} alt=""/>:<Film size={19}/>}<div><strong title={a.meta.name}>{a.meta.name}</strong><small>{kind==='image'?'Image · '+a.meta.width+'×'+a.meta.height:kind==='audio'?'Audio · '+seconds(a.meta.durationMs)+'s':seconds(a.meta.durationMs)+'s · '+a.meta.width+'×'+a.meta.height}</small>{a.meta.attribution&&<details className={styles.assetCredit}><summary>Source &amp; credit</summary><p>{a.meta.attribution.credit}</p>{a.meta.attribution.sourceUrl&&<a href={a.meta.attribution.sourceUrl} target="_blank" rel="noreferrer noopener">Verify source</a>}{a.meta.attribution.licenseUrl&&<a href={a.meta.attribution.licenseUrl} target="_blank" rel="noreferrer noopener">License</a>}{a.meta.attribution.previewOnly&&<small>Indexed audio preview</small>}</details>}</div>{kind==='video'?<button aria-label={'Append '+a.meta.name} title="Append video" disabled={blocked||project.clips.length>=MAX_CLIPS||duration>=MAX_DURATION_MS} onClick={()=>change(()=>appendClip(project,a.meta.id,metadata))}><Plus size={16}/></button>:<button aria-label={'Place at playhead '+a.meta.name} title="Place layer at playhead" disabled={blocked||duration-position<MIN_CLIP_MS||full} onClick={()=>placeTrack(a)}><Plus size={16}/></button>}<button aria-label={'Remove unused '+a.meta.name} title="Remove unused media" disabled={blocked||assetIsUsed(project,a.meta.id)} onClick={()=>removeAsset(a.meta.id)}><Trash2 size={13}/></button></article>}):<p className={styles.emptyHint}>Select base footage from your device to create a first sequence. Then add image and audio layers.</p>}
     <p className={styles.micro}>8 local files · video 100 MiB each · image/audio 25 MiB each · 200 MiB total. *Browser-playable only. Files are never uploaded.</p>
    </section>
    <section className={styles.panel+' '+styles.monitorPanel} aria-label="Preview monitor"><div className={styles.panelHead}><span>02 · PREVIEW</span><label>Canvas <select aria-label="Canvas aspect" value={project.aspect} disabled={blocked} onChange={e=>change(()=>validateProject({...project,aspect:e.target.value as Aspect},metadata))}>{['9:16','16:9','1:1'].map(a=><option key={a}>{a}</option>)}</select></label></div><div className={styles.monitor}><div className={styles.canvas} style={{aspectRatio:ratio(project.aspect),width:'auto',height:'100%',maxWidth:'100%',maxHeight:'100%'}}><video ref={video} aria-label="Manual timeline preview" playsInline preload="metadata" onLoadedMetadata={metadataReady} onSeeked={paint} onSeeking={()=>trackPreview.current?.pause()} onWaiting={()=>trackPreview.current?.pause()} onPause={()=>trackPreview.current?.pause()} onLoadedData={paint} onError={()=>{if(activeAsset&&!previewSuspended.current){stop();setError('Unable to decode the selected source clip.')}}} style={{visibility:'hidden'}}/><canvas ref={canvas} width={dim.width} height={dim.height} aria-label="Composited timeline frame"/>{!activeAsset&&<div className={styles.placeholder}><MonitorPlay size={34}/><strong>Your edit starts here.</strong><small>Add a video to the timeline.</small></div>}{overlayState!=='ready'&&<div className={styles.placeholder} role="status"><strong>{overlayState==='loading'?'Preparing local image overlays…':'Overlay preview unavailable.'}</strong><small>{overlayState==='error'?'Remove the affected layer or re-import its source.':'Waiting for validated image pixels.'}</small></div>}</div></div>

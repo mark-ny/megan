@@ -1,4 +1,5 @@
 /** Pure, immutable, source-only manual video timeline. No network or executable inputs. */
+import {validateAssetAttribution,type AssetAttribution} from "./asset-attribution";
 export type Aspect='9:16'|'16:9'|'1:1';
 export type Speed=0.5|1|1.5|2;
 export type ClipVisual={fit:'contain'|'cover';scale:number;x:number;y:number;rotation:number;opacity:number;brightness:number;contrast:number;saturation:number};
@@ -10,7 +11,7 @@ export type Caption={id:string;text:string;startMs:number;endMs:number;style?:Ca
 export type ImageOverlay={id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual};
 export type AudioTrack={id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number};
 export type Project={version:1;name:string;aspect:Aspect;clips:Clip[];captions:Caption[];overlays?:ImageOverlay[];audioTracks?:AudioTrack[]};
-export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number};
+export type AssetMetadata={id:string;name:string;durationMs:number;width:number;height:number;mime:string;size:number;attribution?:AssetAttribution};
 export const MAX_ASSETS=8,MAX_ASSET_BYTES=100*1024*1024,MAX_TOTAL_BYTES=200*1024*1024,
   MAX_CLIPS=24,MAX_DURATION_MS=60000,MAX_CAPTIONS=20,MIN_CLIP_MS=100;
 export const MAX_SOURCE_DURATION_MS=60*60*1000,MAX_SOURCE_DIMENSION=4096;
@@ -88,14 +89,14 @@ function visualPatch<T extends object>(value:unknown,defaults:T):Partial<T>{
  return supplied as Partial<T>;
 }
 export function validateAssetMetadata(value:unknown):AssetMetadata{
- const a=record(value,['id','name','durationMs','width','height','mime','size']);
+ const a=record(value,['id','name','durationMs','width','height','mime','size'],['attribution']);
  const mime=member(a.mime,ALL_MEDIA_MIMES),kind=assetKind({mime});
  const width=integer(a.width,1,MAX_SOURCE_DIMENSION),height=integer(a.height,1,MAX_SOURCE_DIMENSION);
  const durationMs=integer(a.durationMs,MIN_CLIP_MS,kind==='audio'?MAX_AUDIO_SOURCE_DURATION_MS:kind==='image'?MAX_DURATION_MS:MAX_SOURCE_DURATION_MS);
  if(kind==='audio'&&(width!==1||height!==1))return fail('Audio sources must use dimension-free metadata.');
  if(kind==='image'&&(durationMs!==MAX_DURATION_MS||width*height>MAX_USED_IMAGE_PIXELS))return fail('Image sources must use bounded native dimensions and virtual duration.');
  return {id:id(a.id),name:sanitizeName(a.name,kind==='video'?'Imported video':kind==='image'?'Imported image':'Imported audio'),durationMs,
-  width,height,mime,size:integer(a.size,1,kind==='video'?MAX_ASSET_BYTES:MAX_TRACK_ASSET_BYTES)};
+  width,height,mime,size:integer(a.size,1,kind==='video'?MAX_ASSET_BYTES:MAX_TRACK_ASSET_BYTES),...(a.attribution!==undefined?{attribution:validateAssetAttribution(a.attribution,kind)}:{})};
 }
 export function validateAssets(value:unknown):AssetMetadata[]{
  if(!Array.isArray(value)||value.length>MAX_ASSETS)return fail('A project supports up to eight local media files.');

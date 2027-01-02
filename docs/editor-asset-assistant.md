@@ -22,11 +22,13 @@ default), and picks **Find with free AI** or **Search directly**.
 - The validated query is passed one time to the **same Openverse finder**
   running inside the editor, with its actual account/rights/origin/quota
   checks. No new serverless route. Search does not automatically download
-  source files. Supported previews and explicit downloads use the existing
+  source files. Supported previews, Use in editor, Save for later and optional downloads use the existing
   validated source-bound media path; verify the original source and license
-  before use. Downloaded files are saved by the device library when supported.
-- The assistant never uploads project footage or silently inserts downloaded
-  images/audio into the video-only sequence. It is a lookup/interface tool,
+  before use. Save for later stores verified bytes and attribution locally without a browser download.
+- The assistant never uploads project footage or silently inserts assets.
+  Explicit Use in editor sends validated media into the current local project at
+  the playhead, or provides a project chooser when used outside it. Source credit
+  stays with the project. It is a lookup/interface tool,
   not a media generator or autonomous editor. Public sources may reject
   cross-origin transfer or reach free quotas. Preview bytes are not the
   original audio recording. Saved library scope and size limits are shown

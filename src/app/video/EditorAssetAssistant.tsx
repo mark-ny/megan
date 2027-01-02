@@ -50,7 +50,7 @@ function Assistant({accountId,active=true,onUseAsset}:Props){
     <button type="button" disabled={disabled} onClick={()=>void run(false)}><Search size={16} aria-hidden/> Search directly</button>
     {busy&&<button type="button" onClick={stop}><X size={16} aria-hidden/> Cancel</button>}
    </div>
-   <p className={styles.privacy}>Free AI sends only your description and chosen asset type to your connected free OpenRouter model. Direct search works without an AI key. Search terms go to Openverse. No timeline or source footage is sent. Downloads still need your click. Saved assets can be explicitly copied into the editor.</p>
+   <p className={styles.privacy}>Free AI sends only your description and chosen asset type to your connected free OpenRouter model. Direct search works without an AI key. Search terms go to Openverse. No timeline or source footage is sent. Use in editor, Save for later and optional downloads each require your click. Saved assets can be explicitly copied into the editor.</p>
   </form>
   {error&&<p role="alert" className={styles.notice}>{error}</p>}
   {plan&&<div className={styles.notice} role="status"><strong>{plan.method==='ai'?'Free AI search plan':'Direct search plan'}</strong><span>{plan.search.kind==='audio'?'Sound effects':'Images'} · {plan.search.query} · {plan.search.license==='cc0'?'CC0':'Commercial-use index'}{plan.model?' · '+plan.model:''}</span>{plan.notice&&<p>{plan.notice}</p>}</div>}

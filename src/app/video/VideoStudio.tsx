@@ -7,6 +7,8 @@ import BrandIcon from '@/components/BrandIcon';
 import MediaLibrary from '@/components/MediaLibrary';
 import type {VideoInput,VideoModel} from '@/lib/video/catalog';
 import type {PublicStatus} from '@/lib/video/service';
+import type {SavedAssetUse} from '@/components/SavedAssetLibrary';
+import type {PendingEditorAsset} from '@/lib/manual-editor/asset-attribution';
 import {validProviderKey} from '@/lib/accounts/key-format';
 import styles from './studio.module.css';
 import dynamic from 'next/dynamic';
@@ -35,7 +37,7 @@ export default function VideoStudio(){
   const [studioMode,setStudioMode]=useState<'generate'|'edit'|'assets'|'manual'>('generate');
   const [editOpened,setEditOpened]=useState(false);
   const [manualOpened,setManualOpened]=useState(false),[manualGuest,setManualGuest]=useState(false),[referenceStatus,setReferenceStatus]=useState<string|null>(null);
-  const [assetsOpened,setAssetsOpened]=useState(false);
+  const [assetsOpened,setAssetsOpened]=useState(false),[pendingAsset,setPendingAsset]=useState<PendingEditorAsset|null>(null);
   const [localAccount,setAccount]=useState<AccountState|null>(null),[models,setModels]=useState<VideoModel[]>([]),[modelId,setModelId]=useState(''),[prompt,setPrompt]=useState(''),[duration,setDuration]=useState(4),[resolution,setResolution]=useState('720p'),[ratio,setRatio]=useState('9:16'),[frame,setFrame]=useState(''),[frameName,setFrameName]=useState('');
   const [key,setKey]=useState(''),[useVault,setUseVault]=useState(true);
   const [quote,setQuote]=useState<Quote|null>(null),[ack,setAck]=useState(false),[job,setJob]=useState<Job|null>(null),[status,setStatus]=useState<PublicStatus|null>(null),[url,setUrl]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[unresolved,setUnresolved]=useState(false),[restoredUnknown,setRestoredUnknown]=useState(false);
@@ -44,6 +46,19 @@ export default function VideoStudio(){
   const mounted=useRef(false),paidVideo=useRef<HTMLVideoElement>(null);
   useEffect(()=>{if(studioMode!=='generate'||shell?.active===false)paidVideo.current?.pause();},[studioMode,shell?.active]);
   const account=shell?shell.account:localAccount;
+  const editorScope=account?.user?.id??null,assetContext=useRef({scope:editorScope,ready:!!account,mode:studioMode,manualGuest,active:shell?.active!==false});
+  assetContext.current={scope:editorScope,ready:!!account,mode:studioMode,manualGuest,active:shell?.active!==false};
+  useEffect(()=>{setPendingAsset(p=>p&&p.scope!==editorScope?null:p)},[editorScope]);
+  const clearPending=(requestId:string)=>setPendingAsset(p=>p?.requestId===requestId?null:p);
+  const queueEditorAsset:SavedAssetUse=(file,asset,signal)=>{
+    const current=assetContext.current;
+    if(signal?.aborted||!current.ready||!current.active||current.mode!=='assets'||current.scope!==editorScope)throw Error('Sign-in or workspace changed. Start the asset transfer again.');
+    if(current.manualGuest&&editorScope)throw Error('Your guest editor is separate. Save guest work, then switch to the account-scoped editor before using this asset.');
+    if(pendingAsset&&!window.confirm('Replace the pending asset? Your current project remains unchanged.'))throw Error('Existing pending asset kept.');
+    setPendingAsset({requestId:crypto.randomUUID(),scope:editorScope,file,asset});
+    setManualOpened(true);setStudioMode('manual');
+    return 'Asset ready in Manual edit. Choose a project or add it at the playhead.';
+  };
   const model=models.find(m=>m.id===modelId);
   const canUseVault=Boolean(account?.user&&account.keys.openrouter);
   useEffect(()=>{if(shell&&account)setUseVault(Boolean(account.user&&account.keys.openrouter));},[shell?.account?.keys.openrouter]);
@@ -154,9 +169,9 @@ export default function VideoStudio(){
       {studioMode!=='generate'&&job&&<p className={styles.micro} role="status">Generation · last checked {stages[status?.stage||status?.status||'pending']||'Pending'}. Open Generate video to refresh; switching tabs does not cancel the provider job.</p>}
       {studioMode!=='edit'&&referenceStatus&&<p className={styles.micro} role="status">Reference edit · last checked {referenceStatus}. Open Edit with references to refresh; switching tabs does not cancel the render.</p>}
       {studioMode==='manual'&&manualGuest&&account?.user&&<button className={styles.textButton} onClick={()=>{if(window.confirm('Switch to your account editor? Save the guest project on this device before switching if needed.'))setManualGuest(false)}}>Switch to account-scoped editor</button>}
-      <div hidden={studioMode!=='manual'}>{manualOpened&&(account||manualGuest?<ManualEditor key={manualGuest?'isolated-guest':account?.user?.id??'guest'} accountId={manualGuest?null:account?.user?.id??null} active={studioMode==='manual'&&shell?.active!==false}/>:<div role="status"><p>Checking the device storage scope…</p><button className={styles.textButton} onClick={()=>setManualGuest(true)}>Open isolated guest editor instead</button></div>)}</div>
+      <div hidden={studioMode!=='manual'}>{manualOpened&&(account||manualGuest?<ManualEditor key={manualGuest?'isolated-guest':account?.user?.id??'guest'} accountId={manualGuest?null:account?.user?.id??null} active={studioMode==='manual'&&shell?.active!==false} pendingAsset={pendingAsset} onClearPending={clearPending}/>:<div role="status"><p>Checking the device storage scope…</p><button className={styles.textButton} onClick={()=>setManualGuest(true)}>Open isolated guest editor instead</button></div>)}</div>
       <div hidden={studioMode!=='edit'}>{editOpened&&<ReferenceEditor key={account?.user?.id||'guest'} accountId={account?.user?.id||null} keyAvailable={canUseVault} active={studioMode==='edit'&&shell?.active!==false} onJobStatus={setReferenceStatus}/>}</div>
-      <div hidden={studioMode!=='assets'}>{assetsOpened&&<OpenverseAssetFinder key={account?.user?.id||'guest'} accountId={account?.user?.id||null} initialKind="audio" active={studioMode==='assets'&&shell?.active!==false}/>}</div>
+      <div hidden={studioMode!=='assets'}>{assetsOpened&&<OpenverseAssetFinder key={account?.user?.id||'guest'} accountId={account?.user?.id||null} initialKind="audio" active={studioMode==='assets'&&shell?.active!==false} onUseAsset={queueEditorAsset}/>}</div>
       <div hidden={studioMode!=='generate'}><div className={styles.hero}>
         <div><div className={styles.kicker}><span/> CREATIVE WORKSPACE / MOTION</div><h1>Video<br className={styles.break}/> Studio<span>.</span></h1><p>Turn an idea or still image into a moving scene. Real model output, real-time provider status, and your own credits.</p></div>
         <div className={styles.heroBadge}><Clapperboard size={25}/><div><strong>OpenRouter Video</strong><small>LIVE MODEL PRICING · SILENT CLIPS</small></div></div>

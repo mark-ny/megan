@@ -97,3 +97,6 @@
 .assetName>svg{display:inline;vertical-align:middle;margin-right:3px}
 @media(max-width:620px){.editor .extraBlock{min-height:0;font-size:10px;padding:2px 3px}.timelineScroll:has(.extraTracks){max-height:290px}.editor [data-editor-asset-assistant]{order:4}}
 .editor[data-exporting=true]>[data-editor-asset-assistant]{display:none!important}
+
+.pendingAsset{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#211c28;border:1px solid var(--edge);border-radius:9px;padding:10px;margin:8px 0;min-width:0;overflow-wrap:anywhere}
+.pendingAsset>div:first-child{flex:1 1 220px;min-width:0}.pendingAsset p{font-size:11px;color:var(--muted);margin:4px 0}.assetCredit{font-size:10px;color:var(--muted);overflow-wrap:anywhere}.assetCredit summary{cursor:pointer}.assetCredit p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.assetCredit a{display:block;color:inherit;text-decoration:underline}
