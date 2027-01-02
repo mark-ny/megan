@@ -14,14 +14,14 @@ export const TEMPLATE_TRANSITIONS_IN=['cut','fade-black','fade-white','flash-whi
 export const TEMPLATE_TRANSITIONS_OUT=['cut','fade-black','fade-white'] as const;
 export type TemplateStyle={motion:typeof TEMPLATE_MOTIONS[number];transitionIn:typeof TEMPLATE_TRANSITIONS_IN[number];transitionOut:typeof TEMPLATE_TRANSITIONS_OUT[number];transitionMs:number;intensity:number};
 export const DEFAULT_TEMPLATE_STYLE:Readonly<TemplateStyle>=Object.freeze({motion:'none',transitionIn:'cut',transitionOut:'cut',transitionMs:0,intensity:0});
-export type Clip={id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual;templateStyle?:TemplateStyle;motionKeys?:MotionKeyframe[]};
+export type Clip={crop?:ImageCrop;id:string;assetId:string;inMs:number;outMs:number;speed:Speed;volume:number;visual?:ClipVisual;templateStyle?:TemplateStyle;motionKeys?:MotionKeyframe[]};
 export type Caption={id:string;text:string;startMs:number;endMs:number;style?:CaptionStyle};
 /** Non-destructive source fractions removed from each edge. Omitted is the entire image. */
 export type ImageCrop={left:number;top:number;right:number;bottom:number};
 export const MIN_IMAGE_OVERLAY_SCALE=.1,MAX_IMAGE_OVERLAY_SCALE=5;
 export const DEFAULT_IMAGE_CROP:Readonly<ImageCrop>=Object.freeze({left:0,top:0,right:0,bottom:0});
 export type ImageOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;endMs:number;visual?:ClipVisual;crop?:ImageCrop;motionKeys?:MotionKeyframe[]};
-export type VideoOverlay={hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
+export type VideoOverlay={crop?:ImageCrop;hidden?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;visual?:ClipVisual};
 export const MAX_VIDEO_OVERLAYS=1,MAX_VIDEO_OVERLAY_MS=6000;
 export function videoOverlayDuration(layer:VideoOverlay){return layer.outMs-layer.inMs}
 export type AudioTrack={volumeKeys?:AudioVolumeKey[];muted?:boolean;locked?:boolean;id:string;assetId:string;startMs:number;inMs:number;outMs:number;volume:number;fadeInMs:number;fadeOutMs:number;outputDurationMs?:number};
@@ -105,6 +105,12 @@ export function validateImageCrop(value:unknown):ImageCrop{
  if(crop.left+crop.right>.95+1e-9||crop.top+crop.bottom>.95+1e-9)return fail('Image crop must retain at least 5% of each source axis.');
  return crop;
 }
+export function validateVideoCrop(value:unknown):ImageCrop{
+ const c=record(value,Object.keys(DEFAULT_IMAGE_CROP));
+ const crop={left:boundedNumber(c.left,0,.95),top:boundedNumber(c.top,0,.95),right:boundedNumber(c.right,0,.95),bottom:boundedNumber(c.bottom,0,.95)};
+ if(crop.left+crop.right>.95+1e-9||crop.top+crop.bottom>.95+1e-9)return fail('Video crop must retain at least 5% of each source axis.');
+ return crop;
+}
 export function validateTemplateStyle(value:unknown):TemplateStyle{
  const v=record(value,Object.keys(DEFAULT_TEMPLATE_STYLE));
  return {motion:member(v.motion,TEMPLATE_MOTIONS),transitionIn:member(v.transitionIn,TEMPLATE_TRANSITIONS_IN),transitionOut:member(v.transitionOut,TEMPLATE_TRANSITIONS_OUT),transitionMs:integer(v.transitionMs,0,1000),intensity:boundedNumber(v.intensity,0,1)};
@@ -168,12 +174,12 @@ export function validateProject(value:unknown,assetInput:readonly AssetMetadata[
  if(Object.hasOwn(p,'localExportMode')&&p.localExportMode!=='offline-timing')return fail('Unsupported local export mode.');
  if(!Array.isArray(p.clips)||p.clips.length>MAX_CLIPS)return fail('A project supports up to 24 clips.');
  const clips:Clip[]=p.clips.map(c=>{
-  const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual','templateStyle','motionKeys']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(c,['id','assetId','inMs','outMs','speed','volume'],['visual','templateStyle','motionKeys','crop']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='video')return fail('A clip refers to a missing local video. Attach its original video first.');
   const inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs);
   if(outMs-inMs<MIN_CLIP_MS)return fail('Every clip needs at least 100 ms of source video.');
   if(typeof v.volume!=='number'||!Number.isFinite(v.volume)||v.volume<0||v.volume>1)return fail('Volume must be between zero and one.');
-  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(Object.hasOwn(v,'templateStyle')?{templateStyle:validateTemplateStyle(v.templateStyle)}:{}),...(Object.hasOwn(v,'motionKeys')?{motionKeys:validateMotionKeys(v.motionKeys,.25,3)}:{})};
+  return {id:id(v.id),assetId,inMs,outMs,speed:member(v.speed,SPEEDS),volume:v.volume,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(Object.hasOwn(v,'templateStyle')?{templateStyle:validateTemplateStyle(v.templateStyle)}:{}),...(Object.hasOwn(v,'motionKeys')?{motionKeys:validateMotionKeys(v.motionKeys,.25,3)}:{}),...(Object.hasOwn(v,'crop')?{crop:validateVideoCrop(v.crop)}:{})};
  });
  if(new Set(clips.map(c=>c.id)).size!==clips.length)return fail('Duplicate clip identifiers.');
  const total=clips.reduce((sum,c)=>sum+clipDuration(c),0);
@@ -248,16 +254,24 @@ function validateOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:num
 function validateVideoOverlays(value:unknown,byId:Map<string,AssetMetadata>,limit:number):VideoOverlay[]{
  if(!Array.isArray(value)||value.length>MAX_VIDEO_OVERLAYS)return fail('A project supports one independent video overlay.');
  return value.map(o=>{
-  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual','hidden','locked']),assetId=id(v.assetId),asset=byId.get(assetId);
+  const v=record(o,['id','assetId','startMs','inMs','outMs'],['visual','hidden','locked','crop']),assetId=id(v.assetId),asset=byId.get(assetId);
   if(!asset||assetKind(asset)!=='video')return fail('Video overlay requires an attached local video.');
   const startMs=integer(v.startMs,0,limit),inMs=integer(v.inMs,0,asset.durationMs),outMs=integer(v.outMs,0,asset.durationMs),span=outMs-inMs;
   if(span<MIN_CLIP_MS||span>MAX_VIDEO_OVERLAY_MS||startMs+span>limit)return fail('Video overlay must span 0.1–6 seconds within the base video timeline.');
-  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
+  return {id:id(v.id),assetId,startMs,inMs,outMs,...(Object.hasOwn(v,'crop')?{crop:validateVideoCrop(v.crop)}:{}),...(Object.hasOwn(v,'visual')?{visual:validateClipVisual(v.visual)}:{}),...(layerFlag(v,'hidden')?{hidden:true}:{}),...(layerFlag(v,'locked')?{locked:true}:{})};
  });
 }
 export function upsertVideoOverlay(project:Project,layer:VideoOverlay,assets:readonly AssetMetadata[]):Project{
- const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=preserveLayerFlags(previous?.visual&&!Object.hasOwn(layer,'visual')?{...layer,visual:previous.visual}:layer,previous);
+ const p=validateProject(project,assets),layers=p.videoOverlays??[],previous=layers.find(o=>o.id===layer.id),next=preserveLayerFlags({...layer,...(previous?.visual&&!Object.hasOwn(layer,'visual')?{visual:previous.visual}:{}),...(previous?.crop&&!Object.hasOwn(layer,'crop')?{crop:previous.crop}:{})},previous);
  return validateProject({...p,videoOverlays:previous?layers.map(o=>o.id===layer.id?next:o):[...layers,next]},assets);
+}
+/** Cropping is static source geometry, independent of timing or motion keys. */
+export function updateVideoOverlayCrop(project:Project,layerId:string,crop:ImageCrop|null,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),layer=p.videoOverlays?.find(o=>o.id===layerId);
+ if(!layer)return fail('Video overlay is no longer on the timeline.');
+ assertLayerUnlocked(layer);
+ const {crop:_,...rest}=layer,next=crop===null?rest:{...rest,crop:validateVideoCrop(crop)};
+ return validateProject({...p,videoOverlays:p.videoOverlays?.map(o=>o.id===layerId?next:o)},assets);
 }
 export function removeVideoOverlay(project:Project,layerId:string,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets);
@@ -359,6 +373,10 @@ export function updateClip(project:Project,clipId:string,patch:{speed?:Speed;vol
  const p=validateProject(project,assets),i=clipIndex(p,clipId);
  if(!patch||Object.keys(patch).some(k=>k!=='speed'&&k!=='volume'))return fail('Unsupported clip adjustment.');
  return changeClips(p,p.clips.map((c,n)=>n===i?{...c,...(patch.speed===undefined?{}:{speed:patch.speed}),...(patch.volume===undefined?{}:{volume:patch.volume})}:c),assets);
+}
+export function updateClipCrop(project:Project,clipId:string,crop:ImageCrop|null,assets:readonly AssetMetadata[]):Project{
+ const p=validateProject(project,assets),i=clipIndex(p,clipId),{crop:_,...rest}=p.clips[i],next=crop===null?rest:{...rest,crop:validateVideoCrop(crop)};
+ return validateProject({...p,clips:p.clips.map((c,n)=>n===i?next:c)},assets);
 }
 export function updateClipVisual(project:Project,clipId:string,patch:Partial<ClipVisual>,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),i=clipIndex(p,clipId);

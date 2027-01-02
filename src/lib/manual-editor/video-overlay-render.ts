@@ -1,6 +1,7 @@
 /** A fixed native local frame cache avoids competing with the base decoder
  * during real-time export. Same sampled frames are used in preview and export.
  * Output source audio is deliberately silent; no remote inputs or uploads. */
+import {videoCropGeometry} from './video-crop-geometry';
 import {DEFAULT_CLIP_VISUAL,MAX_VIDEO_OVERLAY_MS,assetKind,videoOverlayDuration,type Project,type VideoOverlay} from './timeline';
 import type {LocalAsset} from './media';
 export const VIDEO_OVERLAY_FPS=24,VIDEO_OVERLAY_CACHE_BYTES=48*1024*1024,VIDEO_OVERLAY_LONG_EDGE=480;
@@ -76,9 +77,9 @@ export function drawVideoOverlay(ctx:CanvasRenderingContext2D,project:Project,ou
  if(!cache||cache.key!==videoOverlayKey(layer))throw Error('Video overlay frames are not prepared.');
  const frame=cache.frames[videoOverlayFrameIndex(layer,outputMs,cache.frames.length)];if(!frame)throw Error('Video overlay frame is unavailable.');
  const v=layer.visual??DEFAULT_CLIP_VISUAL,{width:w,height:h}=ctx.canvas;
- const scale=(v.fit==='cover'?Math.max(w/frame.width,h/frame.height):Math.min(w/frame.width,h/frame.height))*v.scale,fw=frame.width*scale,fh=frame.height*scale;
+ const geometry=videoCropGeometry(layer.crop,v,frame.width,frame.height,w,h),fw=geometry.width,fh=geometry.height;
  ctx.save();
  try{ctx.translate(w*(.5+v.x),h*(.5+v.y));if(v.rotation)ctx.rotate(v.rotation*Math.PI/180);ctx.globalAlpha=v.opacity;
  if(v.brightness!==1||v.contrast!==1||v.saturation!==1){if(!('filter'in ctx))throw Error('Video overlay color adjustments unavailable.');ctx.filter='brightness('+v.brightness+') contrast('+v.contrast+') saturate('+v.saturation+')'}
- ctx.drawImage(frame,-fw/2,-fh/2,fw,fh)}finally{ctx.restore()}
+ if(geometry.cropped)ctx.drawImage(frame,geometry.sx,geometry.sy,geometry.sw,geometry.sh,-fw/2,-fh/2,fw,fh);else ctx.drawImage(frame,-fw/2,-fh/2,fw,fh)}finally{ctx.restore()}
 }

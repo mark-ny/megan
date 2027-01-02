@@ -46,7 +46,7 @@ export function planFreeze(input:Project,at:number,durationMs:number,assets:read
 export function insertFreeze(input:Project,plan:FreezePlan,derived:AssetMetadata,assets:readonly AssetMetadata[]){
  const p=validateProject(input,assets),i=p.clips.findIndex(c=>c.id===plan.clipId),c=p.clips[i];
  if(!c||c.assetId!==plan.assetId||plan.splitMs<c.inMs||plan.splitMs>c.outMs||!FREEZE_DURATIONS.some(v=>v===plan.durationMs)||derived.durationMs<plan.durationMs)throw Error('The source timeline changed during freeze preparation.');
- const freeze:Clip={id:newId(),assetId:derived.id,inMs:0,outMs:plan.durationMs,speed:1,volume:0,visual:motionVisualAt(c.visual??DEFAULT_CLIP_VISUAL,c.motionKeys,(plan.sourceMs-c.inMs)/c.speed,clipDuration(c))};
+ const freeze:Clip={id:newId(),assetId:derived.id,inMs:0,outMs:plan.durationMs,speed:1,volume:0,...(c.crop?{crop:c.crop}:{}),visual:motionVisualAt(c.visual??DEFAULT_CLIP_VISUAL,c.motionKeys,(plan.sourceMs-c.inMs)/c.speed,clipDuration(c))};
  const spans:Clip[]=[];if(plan.splitMs>c.inMs)spans.push(piece(c,c.inMs,plan.splitMs,c.speed,true,plan.splitMs===c.outMs));spans.push(freeze);
  if(plan.splitMs<c.outMs)spans.push(piece(c,plan.splitMs,c.outMs,c.speed,plan.splitMs===c.inMs,true));
  return {project:complete(p,[...p.clips.slice(0,i),...spans,...p.clips.slice(i+1)],assets),clipId:freeze.id,startMs:p.clips.slice(0,i).reduce((n,c)=>n+clipDuration(c),0)+(plan.splitMs-c.inMs)/c.speed};

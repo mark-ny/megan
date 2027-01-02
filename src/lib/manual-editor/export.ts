@@ -1,6 +1,7 @@
 /** Browser-local playback/canvas export. No provider, worker, URL fetch or server path. */
 import {clipDuration,projectDuration,validateProject,locatePlayhead,DEFAULT_CLIP_VISUAL,type Project,type Clip} from './timeline';
 import {planTemplateFrame,clipTemplateWipe,drawTemplateVeil} from './template-style-render';
+import {videoCropGeometry} from './video-crop-geometry';
 import {loadVideoOverlayFrames,disposeVideoOverlayFrames,drawVideoOverlay,type VideoOverlayFrames} from './video-overlay-render';
 import {inspectMedia,disposeMedia,type LocalAsset} from './media';
 import {motionVisualAt} from './motion-keyframes';
@@ -55,8 +56,7 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
       // for preview and export, so changing resolution does not change framing.
       const location=locatePlayhead(project,outputMs),visual=location?motionVisualAt(location.clip.visual??DEFAULT_CLIP_VISUAL,location.clip.motionKeys,outputMs-location.startMs,location.endMs-location.startMs):DEFAULT_CLIP_VISUAL;
       const style=planTemplateFrame(location?.clip.templateStyle,outputMs-(location?.startMs??0),location?location.endMs-location.startMs:0);
-      const scale=(visual.fit==='cover'?Math.max(w/video.videoWidth,h/video.videoHeight):Math.min(w/video.videoWidth,h/video.videoHeight))*visual.scale*style.scale;
-      const vw=video.videoWidth*scale,vh=video.videoHeight*scale;
+      const geometry=videoCropGeometry(location?.clip.crop,visual,video.videoWidth,video.videoHeight,w,h,style.scale),vw=geometry.width,vh=geometry.height;
       ctx.save();
       try{
         clipTemplateWipe(ctx,style);
@@ -68,7 +68,8 @@ export function drawManualFrame(ctx:CanvasRenderingContext2D,video:HTMLVideoElem
           if(!('filter' in ctx))throw Error('This browser does not support clip color adjustments. Reset color adjustments or use a supported browser.');
           ctx.filter='brightness('+visual.brightness+') contrast('+visual.contrast+') saturate('+visual.saturation+')';
         }
-        ctx.drawImage(video,-vw/2,-vh/2,vw,vh);
+        if(geometry.cropped)ctx.drawImage(video,geometry.sx,geometry.sy,geometry.sw,geometry.sh,-vw/2,-vh/2,vw,vh);
+        else ctx.drawImage(video,-vw/2,-vh/2,vw,vh);
       }finally{ctx.restore();}
       drawTemplateVeil(ctx,style);
     }
