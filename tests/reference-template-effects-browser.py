@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
   before.paste(after.crop((0,0,160,180)),(0,0));return before
  assets={name:make_video(name,fn) for name,fn in [('fade',fade),('flash',flash),('zoom',zoom),('wipe',wipe)]}
  hashes={k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in assets.items()}
- wasm=ROOT/'public/reference-template-blood-v0.0.30.wasm'
+ wasm=ROOT/'public/reference-template-blood-v0.0.30.wasm';transition=ROOT/'public/transition-blood-v0.0.30.wasm'
  browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--disable-dev-shm-usage'])
  page=browser.new_page();outside=[];calls=[]
  base='http://localhost:41239'
@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
   calls.append((r.request.method,r.request.url))
   if r.request.url==base+'/':r.fulfill(body='<!doctype html><html><body>Blood fixture</body></html>',content_type='text/html')
   elif r.request.url==base+'/'+wasm.name:r.fulfill(path=str(wasm),content_type='application/wasm')
+  elif r.request.url==base+'/'+transition.name:r.fulfill(path=str(transition),content_type='application/wasm')
   else:outside.append(r.request.url);r.abort()
  page.route('**/*',route);page.goto(base);page.add_script_tag(path=str(bundle))
  result=page.evaluate('''async clips=>{

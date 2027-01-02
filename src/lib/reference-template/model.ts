@@ -1,11 +1,14 @@
+import {BOUNDARY_TRANSITION_KINDS,validateBoundaryTransitionRecipe,type BoundaryTransitionRecipe,type BoundaryTransitionKind} from '../manual-editor/creative-transition';
+import type {InferredBoundary} from './boundary-inference';
 import {createProject,newId,validateAssets,validateProject,sanitizeName,type AssetMetadata,type Aspect,type Project,type Speed,type TemplateStyle,validateTemplateStyle,assetKind} from '../manual-editor/timeline';
 export const TEMPLATE_MAX_SHOTS=24,TEMPLATE_MAX_DURATION=60000,TEMPLATE_MAX_SAMPLES=480,TEMPLATE_MAX_BYTES=32000;
 export type FrameStatistics={timeMs:number;change:number;returnChange:number};
 export type EffectStatistics=FrameStatistics&{luma:number;dark:number;bright:number;centroidX:number;spread:number;energy:number;horizontalChange:number};
 export type ReferenceStyle=TemplateStyle;
+export type BoundarySuggestion=InferredBoundary&{selected:boolean;durationMs:number;effect:BoundaryTransitionKind};
 export type ReferenceShot={
  id:string; referenceStartMs:number; referenceEndMs:number;durationMs:number;
- boundaryStrength:number|null; motionChange:number;style?:ReferenceStyle;
+ boundaryStrength:number|null; motionChange:number;style?:ReferenceStyle;boundarySuggestion?:BoundarySuggestion;
 };
 export type ReferenceTemplate={
  schema:'megan-reference-template-v1'; engine:'blood-0.0.30'; title:string;aspect:Aspect;
@@ -44,7 +47,7 @@ export function validateReferenceTemplate(value:unknown):ReferenceTemplate{
  if(!Array.isArray(obj.shots)||!obj.shots.length||obj.shots.length>TEMPLATE_MAX_SHOTS)throw Error('A template supports 1–24 shots.');
  let nextReference=0,total=0;
  const shots:ReferenceShot[]=obj.shots.map((raw,index)=>{
-  const r=record(raw,['id','referenceStartMs','referenceEndMs','durationMs','boundaryStrength','motionChange'],['style']);
+  const r=record(raw,['id','referenceStartMs','referenceEndMs','durationMs','boundaryStrength','motionChange'],['style','boundarySuggestion']);
   const id='shot-'+String(index+1).padStart(2,'0');
   if(r.id!==id)throw Error('Invalid placeholder identifier or shot order.');
   const referenceStartMs=int(r.referenceStartMs,0,observed.durationMs),referenceEndMs=int(r.referenceEndMs,0,observed.durationMs);
@@ -58,7 +61,14 @@ export function validateReferenceTemplate(value:unknown):ReferenceTemplate{
   const style=Object.hasOwn(r,'style')?validateTemplateStyle(r.style):undefined;
   // Keep portable recipes editable: shortening the target slot caps the
   // effective edge duration at application time, without rewriting its intent.
-  return {id,referenceStartMs,referenceEndMs,durationMs,boundaryStrength,motionChange:int(r.motionChange,0,1000),...(style?{style}:{})};
+  let boundarySuggestion:BoundarySuggestion|undefined;
+  if(Object.hasOwn(r,'boundarySuggestion')){
+   const b=record(r.boundarySuggestion,['startMs','endMs','kind','fit','errorPermille','separationPermille','selected','durationMs','effect']);
+   const startMs=int(b.startMs,0,observed.durationMs-1),endMs=int(b.endMs,startMs+300,Math.min(startMs+1000,observed.durationMs));
+   if(index===0||referenceStartMs<startMs||referenceStartMs>endMs||!BOUNDARY_TRANSITION_KINDS.includes(b.kind as BoundaryTransitionKind)||!BOUNDARY_TRANSITION_KINDS.includes(b.effect as BoundaryTransitionKind)||(b.fit!=='strong'&&b.fit!=='tentative')||typeof b.selected!=='boolean')throw Error('Invalid inferred boundary suggestion.');
+   boundarySuggestion={startMs,endMs,kind:b.kind as BoundaryTransitionKind,fit:b.fit,errorPermille:int(b.errorPermille,0,40),separationPermille:int(b.separationPermille,1,1000),selected:b.selected,durationMs:int(b.durationMs,100,1000),effect:b.effect as BoundaryTransitionKind};
+  }
+  return {id,referenceStartMs,referenceEndMs,durationMs,boundaryStrength,motionChange:int(r.motionChange,0,1000),...(style?{style}:{}),...(boundarySuggestion?{boundarySuggestion}:{})};
  });
  if(shots.filter(s=>s.style?.transitionIn==='flash-white').length>1)throw Error('A template supports at most one white flash.');
  if(nextReference!==observed.durationMs)throw Error('Reference intervals do not cover the sampled reference.');
@@ -73,7 +83,7 @@ export function templateDuration(t:ReferenceTemplate){return t.shots.reduce((n,s
 /** Make editable cut pacing from actual Blood boundary estimates, and retain observed sample metadata. */
 export function buildReferenceTemplate(
  frames:readonly FrameStatistics[],boundaryScores:readonly number[],
- observed:ReferenceTemplate['observed'],title='Reference edit template',styles?:readonly (ReferenceStyle|undefined)[],
+ observed:ReferenceTemplate['observed'],title='Reference edit template',styles?:readonly (ReferenceStyle|undefined)[],suggestions?:ReadonlyMap<number,InferredBoundary>,
 ):ReferenceTemplate{
  if(frames.length!==observed.sampleCount||frames.length!==boundaryScores.length||frames.length<2||frames.length>TEMPLATE_MAX_SAMPLES)throw Error('Blood returned an invalid boundary count.');
  let prior=-1;
@@ -90,7 +100,8 @@ export function buildReferenceTemplate(
   const next=cutIndexes[index+1];
   const end=next===undefined?observed.durationMs:Math.round((frames[next-1].timeMs+frames[next].timeMs)/2);
   const region=frames.slice(frameIndex+1,next??frames.length);const motionChange=region.length?Math.round(region.reduce((n,f)=>n+f.change,0)/region.length):0;
-  const s:ReferenceShot={id:'shot-'+String(index+1).padStart(2,'0'),referenceStartMs:start,referenceEndMs:end,durationMs:end-start,boundaryStrength:index===0?null:boundaryScores[frameIndex],motionChange,...(styles?.[index]?{style:styles[index]}:{})};
+  const suggestion=suggestions?.get(frameIndex);
+  const s:ReferenceShot={id:'shot-'+String(index+1).padStart(2,'0'),referenceStartMs:start,referenceEndMs:end,durationMs:end-start,boundaryStrength:index===0?null:boundaryScores[frameIndex],motionChange,...(styles?.[index]?{style:styles[index]}:{}),...(suggestion?{boundarySuggestion:{...suggestion,selected:false,durationMs:suggestion.endMs-suggestion.startMs,effect:suggestion.kind}}:{})};
   start=end;return s;
  });
  return validateReferenceTemplate({schema:'megan-reference-template-v1',engine:'blood-0.0.30',title,aspect:chooseAspect(observed.width,observed.height),observed,shots});
@@ -111,4 +122,18 @@ export function applyReferenceTemplate(value:ReferenceTemplate,media:readonly As
   return {id:newId(),assetId:a.id,inMs,outMs,speed,volume:0,...(shot.style?{templateStyle:{...shot.style,transitionMs:Math.min(shot.style.transitionMs,Math.floor(shot.durationMs/2))}}:{})};
  });
  return validateProject({...createProject(template.title,template.aspect),clips},assets);
+}
+
+/** Map only explicitly selected suggestions to the actual muted base clips.
+ * Keep duration/effect editing separate from immutable measured fit evidence.
+ * A selected overlap supersedes the conflicting single-source entry/exit
+ * veils; never silently export the ordinary base in lieu of the overlap. */
+export function prepareTemplateBoundaries(value:ReferenceTemplate,base:Project):{project:Project;recipe:BoundaryTransitionRecipe}{
+ const template=validateReferenceTemplate(value);
+ if(template.shots.length!==base.clips.length)throw Error('Template slot identity changed.');
+ const rows=template.shots.flatMap((s,i)=>s.boundarySuggestion?.selected?[{outgoingId:base.clips[i-1].id,incomingId:base.clips[i].id,kind:s.boundarySuggestion.effect,durationMs:s.boundarySuggestion.durationMs,easing:'linear' as const}]:[]);
+ const recipe=validateBoundaryTransitionRecipe({version:1,transitions:rows},base);
+ const incoming=new Set(rows.map(t=>t.incomingId)),outgoing=new Set(rows.map(t=>t.outgoingId));
+ const project={...base,clips:base.clips.map(c=>c.templateStyle?{...c,templateStyle:{...c.templateStyle,...(incoming.has(c.id)?{transitionIn:'cut' as const}:{}),...(outgoing.has(c.id)?{transitionOut:'cut' as const}:{})}}:c)};
+ return {recipe,project};
 }

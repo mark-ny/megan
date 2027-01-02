@@ -5,11 +5,12 @@ import {createBoundaryEditDocument,createBoundaryState,parseBoundaryEditDocument
 import {planBoundaryOfflineFrames,renderBoundaryOfflineFrame} from '@/lib/manual-editor/boundary-offline-adapter';
 import {manualDimensions} from '@/lib/manual-editor/export';
 import {offlineTimingSupport} from '@/lib/manual-editor/offline/support';
+import {type BoundaryTransitionRecipe} from '@/lib/manual-editor/creative-transition';
 import {type Project} from '@/lib/manual-editor/timeline';
 import type {LocalAsset} from '@/lib/manual-editor/media';
 import styles from './manual-editor.module.css';
 
-type Props={active:boolean;project:Project;assets:readonly LocalAsset[];onClose:()=>void};
+type Props={active:boolean;project:Project;assets:readonly LocalAsset[];initialRecipe?:BoundaryTransitionRecipe;onClose:()=>void};
 type Output={url:string;durationMs:number;frames:number;overlapFrames:number};
 const message=(e:unknown)=>e instanceof Error?e.message:'Boundary operation failed.';
 const delay=(ms:number,signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
@@ -23,7 +24,7 @@ function downloadJson(text:string){
 }
 /** Explicit isolated draft. Ordinary editor is suspended by parent while
  * mounted. No base edit, existing project library record, or source changes. */
-export default function BoundaryTransitionStudio({active,project,assets,onClose}:Props){
+export default function BoundaryTransitionStudio({active,project,assets,initialRecipe,onClose}:Props){
  const local=useMemo(()=>new Map(assets.map(a=>[a.meta.id,a])),[assets]),metadata=useMemo(()=>assets.map(a=>a.meta),[assets]);
  const [state,setState]=useState<BoundaryState|null>(null),[hashes,setHashes]=useState<ReadonlyMap<string,string>|null>(null);
  const [busy,setBusy]=useState('Preparing verified sources'),[error,setError]=useState(''),[status,setStatus]=useState('Preparing the independent draft.'),[index,setIndex]=useState(0),[progress,setProgress]=useState(0),[output,setOutput]=useState<Output|null>(null);
@@ -34,14 +35,14 @@ export default function BoundaryTransitionStudio({active,project,assets,onClose}
   mounted.current=true;const ctrl=new AbortController();operation.current=ctrl;setBusy('Preparing verified sources');
   setSupported(offlineTimingSupport());
   (async()=>{try{
-   const verified=await verifyBoundarySourceDigests(project,local,ctrl.signal),doc=createBoundaryEditDocument(project,metadata,verified);
-   if(!ctrl.signal.aborted&&mounted.current){setHashes(verified);setState(createBoundaryState(doc,metadata,verified));setStatus('Independent draft ready. Choose an adjacent cut.')}
+   const verified=await verifyBoundarySourceDigests(project,local,ctrl.signal),base=createBoundaryEditDocument(project,metadata,verified),doc=initialRecipe?{...base,recipe:initialRecipe}:base;
+   if(!ctrl.signal.aborted&&mounted.current){setHashes(verified);setState(createBoundaryState(doc,metadata,verified));setStatus(initialRecipe?'Previewed template overlap draft ready. Save its JSON to retain it.':'Independent draft ready. Choose an adjacent cut.')}
   }catch(e){if(mounted.current&&!ctrl.signal.aborted){setError(message(e));setStatus('The original edit is unchanged.')}}
   finally{if(operation.current===ctrl){operation.current=null;if(mounted.current)setBusy('')}}})();
   const hide=()=>{if(document.hidden)operation.current?.abort(Error('Boundary work stopped when tab was hidden.'))};
   const leave=()=>operation.current?.abort();document.addEventListener('visibilitychange',hide);window.addEventListener('pagehide',leave);
   return()=>{mounted.current=false;ctrl.abort();operation.current?.abort();operation.current=null;releaseOutput();document.removeEventListener('visibilitychange',hide);window.removeEventListener('pagehide',leave)};
- },[project,local,metadata]);
+ },[project,local,metadata,initialRecipe]);
  useEffect(()=>{if(!active&&state)operation.current?.abort()},[active,state]);
  const plan=useMemo(()=>{if(!state?.document.recipe.transitions.length||!hashes)return null;return planBoundaryOfflineFrames(state.document,metadata,hashes)},[state,hashes,metadata]);
  const {width,height}=manualDimensions(project.aspect,360);

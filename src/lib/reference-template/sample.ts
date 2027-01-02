@@ -1,3 +1,5 @@
+import {inferReferenceBoundaries,type ReferencePixels,type InferredBoundary} from './boundary-inference';
+import {loadTransitionBloodKernel} from '../manual-editor/transition-blood';
 import {inspectMedia,disposeMedia} from '../manual-editor/media';
 import {TEMPLATE_MAX_DURATION,TEMPLATE_MAX_SAMPLES,buildReferenceTemplate,type EffectStatistics,type ReferenceTemplate} from './model';
 import {inferBloodTemplate,loadBloodCore} from './blood';
@@ -78,12 +80,13 @@ export async function extractReferenceTemplate(file:File,options:{signal?:AbortS
   await decoded(video,signal);
   canvas=document.createElement('canvas');canvas.width=PIXEL_WIDTH;canvas.height=PIXEL_HEIGHT;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Reference analysis canvas is unavailable.');
-  const frames:EffectStatistics[]=[];let previous:Visual|undefined,earlier:Visual|undefined;
+  const frames:EffectStatistics[]=[],pixels:ReferencePixels[]=[];let previous:Visual|undefined,earlier:Visual|undefined;
   for(let i=0;i<times.length;i++){
    if(signal.aborted)throw abortError();
    await decoded(video,signal,times[i]/1000);
    ctx.drawImage(video,0,0,PIXEL_WIDTH,PIXEL_HEIGHT);
    const current=visual(ctx.getImageData(0,0,PIXEL_WIDTH,PIXEL_HEIGHT).data);
+   pixels.push({timeMs:times[i],pixels:current.pixels});
    frames.push({timeMs:times[i],change:previous?distance(previous,current):0,returnChange:1000,luma:current.luma,dark:current.dark,bright:current.bright,centroidX:current.centroidX,spread:current.spread,energy:current.energy,horizontalChange:previous?horizontalChange(previous,current):500});
    if(earlier)frames[i-1].returnChange=distance(earlier,current);
    earlier=previous;previous=current;
@@ -92,7 +95,24 @@ export async function extractReferenceTemplate(file:File,options:{signal?:AbortS
   if(signal.aborted)throw abortError();
   const {cuts,styles}=await inferBloodTemplate(core,frames,durationMs);
   if(signal.aborted)throw abortError();
-  const result=buildReferenceTemplate(frames,cuts,{durationMs,width:asset.meta.width,height:asset.meta.height,samplePeriodMs,sampleCount:times.length},undefined,styles);
+  const transitionKernel=await loadTransitionBloodKernel(signal);
+  const matches=inferReferenceBoundaries(pixels,transitionKernel);signal.throwIfAborted();
+  // Merge conservative windows into the cut plan. Existing hard cuts outside
+  // the window are untouched. A new inferred boundary is placed near its
+  // midpoint; only the candidate overlap is opt-in.
+  const inferred=new Map<number,InferredBoundary>(),original=[0,...cuts.map((v,i)=>v?i:0).filter(Boolean)],oldStyle=new Map(original.map((i,j)=>[i,styles[j]]));
+  for(const match of matches){
+   const centre=(match.startMs+match.endMs)/2;
+   const within=frames.map((f,i)=>({i,at:i?Math.round((frames[i-1].timeMs+f.timeMs)/2):0})).filter(f=>f.i>0&&f.at>=match.startMs&&f.at<=match.endMs);
+   if(!within.length)continue;
+   const nearest=within.sort((a,b)=>Math.abs(a.at-centre)-Math.abs(b.at-centre))[0].i;
+   const replaced=within.filter(f=>cuts[f.i]>0);
+   if(!replaced.length&&cuts.filter(Boolean).length>=23)continue;
+   const score=Math.max(1,...within.map(f=>frames[f.i].change));
+   for(const f of within)cuts[f.i]=0;
+   cuts[nearest]=score;inferred.set(nearest,match);
+  }
+  const result=buildReferenceTemplate(frames,cuts,{durationMs,width:asset.meta.width,height:asset.meta.height,samplePeriodMs,sampleCount:times.length},undefined,[0,...cuts.map((v,i)=>v?i:0).filter(Boolean)].map(i=>oldStyle.get(i)),inferred);
   options.onProgress?.(1);return result;
  }catch(error){if(timeout.aborted&&!options.signal?.aborted)throw Error('Reference analysis exceeded its 90-second limit. Try a shorter local reference.');throw error}
  finally{if(video){video.pause();video.removeAttribute('src');video.load()}if(canvas){canvas.width=0;canvas.height=0}disposeMedia(asset)}

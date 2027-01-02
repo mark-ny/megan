@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as work:
  hashes=[hashlib.sha256(x.read_bytes()).hexdigest() for x in [ref,replacement]]
  wasm=ROOT/'public/reference-template-blood-v0.0.30.wasm';assert hashlib.sha256(wasm.read_bytes()).hexdigest()=='da8f6da18cf7cae6034f7c8ba0d57090cc68f0699b18222148da19bcb39025a4'
  shutil.copyfile(wasm,folder/wasm.name)
+ transition=ROOT/'public/transition-blood-v0.0.30.wasm';shutil.copyfile(transition,folder/transition.name)
  fixture='''
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -81,7 +82,7 @@ createRoot(document.querySelector('#root')!).render(<Harness/>);'''
   expect(page.get_by_text('Analysis cancelled. Your previous template is unchanged.',exact=True)).to_be_visible()
   expect(page.get_by_label('shot-01 duration seconds')).to_have_value('1.25')
   assert not errors and not outside,(errors,outside)
-  assert all(m=='GET' and pth in ('/','/app.js','/app.css','/'+wasm.name) for m,pth in requests),requests
+  assert all(m=='GET' and pth in ('/','/app.js','/app.css','/'+wasm.name,'/'+transition.name) for m,pth in requests),requests
   assert [hashlib.sha256(x.read_bytes()).hexdigest() for x in [ref,replacement]]==hashes
   print(json.dumps({'blood_wasm':True,'reference_cut_estimates_ms':starts,'editable_replacement_shots':3,'template_json_roundtrip':True,'edit_after_apply':True,'cancel_preserves_template':True,'original_files_unchanged':True,'external_requests':outside,'same_origin_only':requests}))
   browser.close()
