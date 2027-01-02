@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
    page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=120000)
    page.wait_for_function("document.querySelector('#vs-model')?.value === 'google/veo-3.1-lite'",timeout=60000)
    page.get_by_role('button',name='Manual edit',exact=True).click()
+   page.get_by_role('button',name='New project',exact=True).click(timeout=60000)
    editor=page.get_by_role('region',name='Manual video editor');expect(editor).to_be_visible(timeout=60000)
    return editor
   editor=manual()
@@ -70,7 +71,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
   captions.get_by_label('Caption start seconds').fill('0.1');captions.get_by_label('Caption end seconds').fill('0.4')
   captions.get_by_role('button',name='Add caption',exact=True).click();expect(timeline.get_by_role('button',name='LOCAL CUT')).to_be_visible()
   # Save device explicitly; switching tabs preserves the exact active timeline.
-  editor.get_by_role('button',name='Save device').click();expect(editor.get_by_role('status')).to_contain_text('Project and source media saved',timeout=15000)
+  editor.get_by_role('button',name='Save project',exact=True).click();expect(editor.get_by_label('Device recovery status')).to_contain_text('Project saved in device library',timeout=15000)
   page.get_by_role('button',name='Generate video',exact=True).click()
   expect(page.get_by_role('heading',name='Video Studio.')).to_be_visible()
   page.get_by_role('button',name='Manual edit',exact=True).click();expect(timeline.get_by_role('button',name='Select clip 3 red.webm')).to_be_visible()
@@ -97,16 +98,21 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
   assert sum(1 for i in range(0,len(cap),3) if min(cap[i:i+3])>180)>30
   assert rms(out,.15,.15)<300 and rms(out,.8,.2)>500
   assert [hashlib.sha256(x.read_bytes()).hexdigest() for x in paths]==hashes
-  # Reload same guest scope, then signed-in scope must not see the guest save.
-  editor=manual();expect(editor.get_by_role('region',name='Sequence timeline').get_by_text('Add local footage to start.')).to_be_visible()
-  editor.get_by_role('button',name='Load saved').click();expect(editor.get_by_role('status')).to_contain_text('Saved project loaded')
+  # Reload same guest scope through the project gallery, then verify sign-in isolation.
+  def gallery():
+   page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=120000)
+   page.wait_for_function("document.querySelector('#vs-model')?.value === 'google/veo-3.1-lite'",timeout=60000)
+   page.get_by_role('button',name='Manual edit',exact=True).click()
+   g=page.get_by_role('region',name='Manual editor projects');expect(g).to_be_visible(timeout=60000)
+   return g
+  g=gallery();g.get_by_role('button',name='Open Guest workshop',exact=True).click(timeout=15000);editor=page.get_by_role('region',name='Manual video editor')
   expect(editor.get_by_role('region',name='Sequence timeline').get_by_role('button',name='Select clip 3 red.webm')).to_be_visible()
   page.wait_for_function("()=>{let c=document.querySelector('canvas[aria-label=\"Composited timeline frame\"]');let p=c.getContext('2d').getImageData(c.width/2|0,c.height/2|0,1,1).data;return p[2]>180&&p[0]<60}")
   if width==1440:
    account['user']={'id':ACCOUNT,'email':'fixture@example.invalid'}
-   editor=manual();editor.get_by_role('button',name='Load saved').click();expect(editor.get_by_role('status')).to_contain_text('No saved project')
-   expect(editor.get_by_role('region',name='Sequence timeline').get_by_text('Add local footage to start.')).to_be_visible()
-   account['user']=None;editor=manual();editor.get_by_role('button',name='Load saved').click();expect(editor.get_by_role('status')).to_contain_text('Saved project loaded')
+   g=gallery();expect(g.get_by_text('No saved projects yet.',exact=False)).to_be_visible(timeout=15000)
+   expect(g.get_by_role('button',name='Open Guest workshop',exact=True)).to_have_count(0)
+   account['user']=None;g=gallery();g.get_by_role('button',name='Open Guest workshop',exact=True).click(timeout=15000)
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
   assert not provider and not unexpected and not errors,(provider,unexpected,errors)
   print(f'{width}px: decoded preview, play/scrub, trim/mute/speed, reorder/undo/redo, split, caption, local save/reload, actual {streams["video"]["codec_name"]} export and audio/pixels verified, source bytes unchanged',flush=True)

@@ -1,5 +1,5 @@
 import {validateStoredAssets,type StoredAsset} from './media';
-import {newId,validateAssetMetadata,validateProject,type AssetMetadata,type Project} from './timeline';
+import {newId,projectDuration,validateAssetMetadata,validateProject,type Aspect,type AssetMetadata,type Project} from './timeline';
 
 const DATABASE='megan-manual-editor-local-v1',STORE='projects';
 const SLOT_STORE='projectSlots',REF_STORE='sourceRefs',BLOB_STORE='sourceBlobs';
@@ -74,7 +74,7 @@ export async function clearProject(scope:string|null):Promise<void>{
 export const MAX_SAVED_LOCAL_PROJECTS=6;
 export const MAX_LOCAL_LIBRARY_MEDIA_BYTES=500*1024*1024;
 const RECOVERY_ID='recovery';
-export type LocalProjectSummary={id:string;name:string;updatedAt:number;revision:number;assetCount:number;mediaBytes:number;kind:'project'|'recovery'};
+export type LocalProjectSummary={id:string;name:string;updatedAt:number;revision:number;assetCount:number;mediaBytes:number;durationMs:number;aspect:Aspect;kind:'project'|'recovery'};
 type MediaPointer={meta:AssetMetadata;key:string};
 type Slot={scope:string;id:string;kind:LocalProjectSummary['kind'];version:1;updatedAt:number;revision:number;project:Project;assets:MediaPointer[]};
 type SourceReference={scope:string;key:string;size:number;count:number};
@@ -84,7 +84,7 @@ const hashes=new WeakMap<Blob,Promise<string>>();
 function fail(message:string):never{throw Error(message)}
 function projectId(id:string):string{if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return fail('Invalid saved project identifier.');return id;}
 function revision(n:number):number{if(!Number.isSafeInteger(n)||n<1)return fail('Invalid saved project revision.');return n;}
-function slotSummary(slot:Slot):LocalProjectSummary{return {id:slot.id,kind:slot.kind,name:slot.project.name,updatedAt:slot.updatedAt,revision:slot.revision,assetCount:slot.assets.length,mediaBytes:slot.assets.reduce((n,a)=>n+a.meta.size,0)};}
+function slotSummary(slot:Slot):LocalProjectSummary{return {id:slot.id,kind:slot.kind,name:slot.project.name,updatedAt:slot.updatedAt,revision:slot.revision,assetCount:slot.assets.length,mediaBytes:slot.assets.reduce((n,a)=>n+a.meta.size,0),durationMs:projectDuration(slot.project),aspect:slot.project.aspect};}
 function pointerKeyValid(key:unknown,meta:AssetMetadata):key is string{return typeof key==='string'&&/^[a-f0-9]{64}:(video\/(mp4|webm|quicktime))$/.test(key)&&key.endsWith(':'+meta.mime);}
 function validSlot(raw:unknown,scope:string):Slot{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail('Saved project is invalid.');

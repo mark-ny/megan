@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
  page.route('**/*',routes)
  page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=120000)
  page.wait_for_function("document.querySelector('#vs-model')?.value === 'google/veo-3.1-lite'",timeout=60000)
- page.get_by_role('button',name='Manual edit',exact=True).click()
+ page.get_by_role('button',name='Manual edit',exact=True).click();page.get_by_role('button',name='New project',exact=True).click(timeout=60000)
  editor=page.get_by_role('region',name='Manual video editor');expect(editor).to_be_visible()
  # This cloud Chromium may not advertise AVC decoding. In that case use an
  # equivalent 720p VP8/Opus input; never claim the MP4 path was tested.

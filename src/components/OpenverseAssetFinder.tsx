@@ -1,14 +1,20 @@
 'use client';
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
-import {Search,AudioLines,Image as ImageIcon,ExternalLink,Copy,X,Play,Pause,Download} from 'lucide-react';
+import {Search,AudioLines,Image as ImageIcon,ExternalLink,Copy,X,Play,Pause,Download,FolderOpen} from 'lucide-react';
 import type {AssetKind,AssetResult,AssetSearch} from '@/lib/openverse/search';
 import {assetFilename,fetchAsset,sourceBoundMedia,thumbnailURL,type MediaDescriptor,type DownloadKind} from '@/lib/openverse/client-media';
 import styles from './OpenverseAssetFinder.module.css';
+import {saveDownloadedAsset} from '@/lib/openverse/saved-assets';
+import SavedAssetLibrary,{type SavedAssetUse} from './SavedAssetLibrary';
 type PreviewAsset=AssetResult & {previewUrl?:string;downloadUrl?:string;downloadKind?:DownloadKind};
 let stopOtherAudio:(()=>void)|null=null;
-export default function OpenverseAssetFinder({accountId,initialKind='audio',active=true}:{accountId:string|null;initialKind?:AssetKind;active?:boolean}){
+export type ExternalAssetSearch=AssetSearch&{requestId:string|number};
+export default function OpenverseAssetFinder({accountId,initialKind='audio',active=true,externalSearch,onUseAsset}:{accountId:string|null;initialKind?:AssetKind;active?:boolean;externalSearch?:ExternalAssetSearch;onUseAsset?:SavedAssetUse}){
  const uid=useId(),[kind,setKind]=useState<AssetKind>(initialKind),[query,setQuery]=useState(''),[license,setLicense]=useState<AssetSearch['license']>('cc0'),[results,setResults]=useState<PreviewAsset[]>([]),[busy,setBusy]=useState(false),[searched,setSearched]=useState(false),[error,setError]=useState(''),[remaining,setRemaining]=useState<string|null>(null),[copied,setCopied]=useState(''),[failedThumbs,setFailedThumbs]=useState<string[]>([]),[mediaBusy,setMediaBusy]=useState<{id:string;action:string}|null>(null),[mediaNotice,setMediaNotice]=useState<{id:string;text:string}|null>(null),[playing,setPlaying]=useState<{id:string;src:string}|null>(null),[isPlaying,setIsPlaying]=useState(false);
+ const [view,setView]=useState<'find'|'saved'>('find');
+ const lastExternal=useRef<ExternalAssetSearch['requestId']|null>(null);
  const request=useRef<AbortController|null>(null),owner=useRef(accountId);owner.current=accountId;
+ const activeRef=useRef(active);activeRef.current=active;
  const transfer=useRef<AbortController|null>(null),audio=useRef<HTMLAudioElement|null>(null),audioURL=useRef<string|null>(null),downloadURLs=useRef(new Map<string,ReturnType<typeof setTimeout>>());
  const attachAudio=useCallback((node:HTMLAudioElement|null)=>{if(audio.current&&audio.current!==node){audio.current.pause();}audio.current=node;},[]);
  function stopAudio(){
@@ -22,42 +28,63 @@ export default function OpenverseAssetFinder({accountId,initialKind='audio',acti
  const cancelRef=useRef(cancelMedia);cancelRef.current=cancelMedia;
  const stopAllRef=useRef(()=>cancelRef.current());
  useEffect(()=>()=>{request.current?.abort();cancelRef.current()},[]);
- useEffect(()=>{request.current?.abort();request.current=null;cancelRef.current();setBusy(false);setResults([]);setSearched(false);setError('');setRemaining(null);setCopied('');setMediaNotice(null);setFailedThumbs([])},[accountId]);
+ useEffect(()=>{request.current?.abort();request.current=null;cancelRef.current();setBusy(false);setView('find');setResults([]);setSearched(false);setError('');setRemaining(null);setCopied('');setMediaNotice(null);setFailedThumbs([])},[accountId]);
  useEffect(()=>{if(!active){request.current?.abort();request.current=null;setBusy(false);cancelRef.current();setMediaNotice(null)}},[active]);
  function changeKind(next:AssetKind){if(next===kind)return;request.current?.abort();request.current=null;cancelMedia();setKind(next);setQuery('');setResults([]);setSearched(false);setError('');setBusy(false);setFailedThumbs([]);setCopied('');setMediaNotice(null)}
  async function transferAsset(result:PreviewAsset,desc:MediaDescriptor,action:'play'|'download'){
   if(!active||!accountId)return;
+  if(action==='download'&&!window.confirm(result.kind==='audio'?'Confirm you checked the original source and have permission to use this sound effect (not protected music). Megan will download this preview and keep a private device copy with its claimed license and credit.':'Confirm you checked the original source and have permission to use this image. Megan will download it and keep a private device copy with its claimed license and credit.'))return;
   cancelMedia();setMediaNotice(null);
   if(action==='play'){stopOtherAudio?.();stopOtherAudio=stopAllRef.current;}
   const c=new AbortController(),account=accountId;transfer.current=c;setMediaBusy({id:result.id,action});
   try{
    const blob=await fetchAsset(desc,c.signal);
    if(c.signal.aborted||owner.current!==account||transfer.current!==c)return;
-   const url=URL.createObjectURL(blob);
    if(action==='play'){
+    const url=URL.createObjectURL(blob);
     audioURL.current=url;setPlaying({id:result.id,src:url});setMediaNotice({id:result.id,text:'Preview loaded. Press Play preview to listen.'});
    }else{
+    let saveError='';
+    try{await saveDownloadedAsset(account,result,desc,blob,c.signal)}catch(e){saveError=e instanceof Error?e.message:'Could not save to device library.'}
+    if(c.signal.aborted||owner.current!==account||transfer.current!==c||!activeRef.current)return;
+    const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=assetFilename(result.id,desc);document.body.appendChild(a);a.click();a.remove();
     downloadURLs.current.set(url,setTimeout(()=>{URL.revokeObjectURL(url);downloadURLs.current.delete(url)},30000));
-    setMediaNotice({id:result.id,text:'Download started. Keep the source and license details with your asset.'});
+    setMediaNotice({id:result.id,text:saveError?'Download started, but private library save failed: '+saveError:'Download started and saved to your device asset library with source and credit.'});
    }
   }catch{
    if(!c.signal.aborted&&owner.current===account&&transfer.current===c)setMediaNotice({id:result.id,text:'Direct transfer unavailable (format, size, timeout or source restrictions). Open the file or original source instead.'});
   }finally{if(transfer.current===c){transfer.current=null;setMediaBusy(null)}}
  }
- async function submit(e:React.FormEvent){e.preventDefault();if(!accountId||!active||busy||query.trim().length<2)return;const c=new AbortController(),account=accountId;request.current=c;setBusy(true);setError('');setResults([]);setSearched(false);cancelMedia();setFailedThumbs([]);setCopied('');setMediaNotice(null);
+ async function runSearch(input:AssetSearch){
+  if(!accountId||!active||input.query.trim().length<2||input.query.length>120)return;
+  request.current?.abort();const c=new AbortController(),account=accountId;request.current=c;setView('find');setKind(input.kind);setQuery(input.query);setLicense(input.license);setBusy(true);setError('');setResults([]);setSearched(false);cancelMedia();setFailedThumbs([]);setCopied('');setMediaNotice(null);
   try{
-   const r=await fetch('/api/assets/openverse',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,license,query:query.trim()}),signal:c.signal});
+   const r=await fetch('/api/assets/openverse',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:input.kind,license:input.license,query:input.query.trim()}),signal:c.signal});
    const data=await r.json();if(!r.ok)throw Error(typeof data.error==='string'?data.error:'Search unavailable.');
    if(!Array.isArray(data.results))throw Error('Invalid asset response.');
    if(!c.signal.aborted&&owner.current===account&&request.current===c){setResults(data.results);setRemaining(typeof data.remaining==='string'?data.remaining:null);setSearched(true)}
   }catch(e){if(!c.signal.aborted&&owner.current===account&&request.current===c)setError(e instanceof Error?e.message:'Search unavailable.');}
   finally{if(request.current===c){request.current=null;setBusy(false)}}
  }
+ function submit(e:React.FormEvent){e.preventDefault();if(!busy)void runSearch({kind,license,query})}
+ useEffect(()=>{
+  if(!externalSearch||lastExternal.current===externalSearch.requestId)return;
+  // Only a new explicit assistant request is consumed; account switches do not replay a previously consumed request within this mount.
+  lastExternal.current=externalSearch.requestId;
+  if(!accountId||!active)return;
+  if((externalSearch.kind!=='audio'&&externalSearch.kind!=='image')||(externalSearch.license!=='cc0'&&externalSearch.license!=='commercial'))return;
+  void runSearch(externalSearch);
+ },[externalSearch?.requestId,accountId,active]);
+ function changeView(next:'find'|'saved'){
+  if(next===view)return;request.current?.abort();request.current=null;setBusy(false);cancelMedia();setMediaNotice(null);setView(next)
+ }
  async function copy(result:AssetResult){try{await navigator.clipboard.writeText(result.credit);setCopied(result.id)}catch{setCopied('');setError('Could not copy automatically; select the credit text instead.')}}
  const sourceUrl='https://openverse.org/search/'+(kind==='audio'?'audio':'image')+'?q='+encodeURIComponent(query.trim());
  return <section className={styles.finder} aria-labelledby={uid+'-title'}>
   <header className={styles.header}><div><div className={styles.kicker}>ASSET DISCOVERY / OPENVERSE</div><h2 id={uid+'-title'}>Find your next asset<span>.</span></h2><p>Explore openly licensed pictures and sound-effect candidates without a paid model. Audio searches prioritize Freesound recordings. Preview a sound here, then verify the original source and license.</p></div><span className={styles.tag}>Free search · limited quota</span></header>
+  <div className={styles.tabs} role="group" aria-label="Asset library view"><button type="button" aria-pressed={view==='find'} onClick={()=>changeView('find')}><Search size={16}/> Find assets</button><button type="button" aria-pressed={view==='saved'} onClick={()=>changeView('saved')}><FolderOpen size={16}/> Saved assets</button></div>
+  {view==='saved'?<SavedAssetLibrary key={accountId??'guest'} accountId={accountId} active={active} onUseAsset={onUseAsset}/>:<>
   <div className={styles.tabs} role="group" aria-label="Asset type"><button type="button" aria-pressed={kind==='audio'} onClick={()=>changeKind('audio')}><AudioLines size={16}/> Real SFX</button><button type="button" aria-pressed={kind==='image'} onClick={()=>changeKind('image')}><ImageIcon size={16}/> Images</button></div>
   <form onSubmit={submit} className={styles.form}>
    <div className={styles.query}><label htmlFor={uid+'-query'}>{kind==='audio'?'Search sound effects':'Search images'}</label><input id={uid+'-query'} value={query} onChange={e=>setQuery(e.target.value)} maxLength={120} placeholder={kind==='audio'?'e.g. car engine rev, turbo, whoosh':'e.g. night city skyline, mountain landscape'}/></div>
@@ -85,12 +112,13 @@ export default function OpenverseAssetFinder({accountId,initialKind='audio',acti
     {!download&&preview&&<a href={preview.url} target="_blank" rel="noopener noreferrer">Open preview <ExternalLink size={12}/></a>}
     {mediaBusy?.id===result.id&&<p role="status">{mediaBusy.action==='play'?'Loading preview…':'Checking file…'} <button type="button" onClick={cancelMedia}>Cancel</button></p>}
     {mediaNotice?.id===result.id&&<p role="status">{mediaNotice.text}</p>}
-    <small>Verify usage rights and credit before use. {result.kind==='audio'?'MP3/OGG preview, not the original recording.':'Indexed image file; full-resolution original may be at the source.'}</small>
+    <small>Download saves a private device copy. Verify usage rights and credit before use. {result.kind==='audio'?'MP3/OGG preview, not the original recording.':'Indexed image file; full-resolution original may be at the source.'}</small>
    </div>}
    {!preview&&result.kind==='audio'&&<small className={styles.unavailable}>Preview unavailable here. Listen or download at the source.</small>}
    {!download&&result.kind==='image'&&<small className={styles.unavailable}>Original download is available only through the source, when permitted.</small>}
    <details className={styles.credit}><summary>Credit &amp; usage</summary><p>{result.license==='by'?'Credit the creator, link the license, and note any changes.':'The index marks this as CC0/public domain. Verify at source.'}</p><code>{result.credit}</code><button type="button" onClick={()=>void copy(result)}><Copy size={13}/>{copied===result.id?'Copied':'Copy credit'}</button></details>
   </article>})}</div>}
-  <footer className={styles.footer}>Made using <a href="https://openverse.org/" target="_blank" rel="noreferrer noopener">Openverse</a>; not endorsed or certified by Openverse. The index does not verify rights, so check each original page and license before commercial use. Source downloads may require an account. No assets are automatically downloaded, imported or added to your edit. <a href="https://docs.openverse.org/terms_of_service.html" target="_blank" rel="noreferrer noopener">API terms</a>.</footer>
+  </>}
+  <footer className={styles.footer}>Made using <a href="https://openverse.org/" target="_blank" rel="noreferrer noopener">Openverse</a>; not endorsed or certified by Openverse. The index does not verify rights, so check each original page and license before commercial use. Source downloads may require an account. Supported downloads are explicitly confirmed and saved in this browser’s private library. No background downloads, uploads or automatic timeline insertion. <a href="https://docs.openverse.org/terms_of_service.html" target="_blank" rel="noreferrer noopener">API terms</a>.</footer>
  </section>
 }

@@ -17,6 +17,7 @@ with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox'])
  for width,location,signed in [(1440,'video',True),(390,'image',True),(320,'video',False)]:
   page=b.new_page(viewport={'width':width,'height':900});calls=[];external=[];errors=[]
+  page.on('dialog',lambda dialog:dialog.accept())
   page.on('pageerror',lambda error:errors.append(str(error)))
   def route(r):
    u=r.request.url
@@ -56,6 +57,12 @@ with sync_playwright() as p:
     with page.expect_download() as event:page.get_by_role('button',name='Download MP3 preview').click()
     d=event.value;assert d.suggested_filename.endswith('-preview.mp3');assert d.path().read_bytes()==MP3
     assert external==[AUDIO_URL,AUDIO_URL]
+    expect(page.get_by_text('Download started and saved to your device asset library',exact=False)).to_be_visible()
+    page.get_by_role('button',name='Saved assets',exact=True).click()
+    expect(page.get_by_role('heading',name='Recorded engine rev')).to_be_visible()
+    with page.expect_download() as saved:page.get_by_role('button',name='Download again').click()
+    assert saved.value.path().read_bytes()==MP3 and external==[AUDIO_URL,AUDIO_URL]
+    page.get_by_role('button',name='Find assets',exact=True).click()
     page.get_by_text('Credit & usage').click();expect(page.get_by_text('Recorded engine rev by Fixture Recordist · CC0')).to_be_visible()
     page.get_by_role('button',name='Generate video').click();expect(page.get_by_label('Describe the shot')).to_have_value('Preserve this draft');page.get_by_role('button',name='Find assets / SFX').click();assert len(calls)==1
    else:
@@ -65,6 +72,12 @@ with sync_playwright() as p:
     with page.expect_download() as event:page.get_by_role('button',name='Download image PNG').click()
     d=event.value;assert d.suggested_filename.endswith('-image.png');assert d.path().read_bytes()==PNG
     assert external==[IMAGE['thumbnail'],IMAGE_URL],external
+    expect(page.get_by_text('Download started and saved to your device asset library',exact=False)).to_be_visible()
+    page.get_by_role('button',name='Saved assets',exact=True).click()
+    expect(page.get_by_role('heading',name='Mountain landscape')).to_be_visible()
+    with page.expect_download() as saved:page.get_by_role('button',name='Download again').click()
+    assert saved.value.path().read_bytes()==PNG
+    page.get_by_role('button',name='Find assets',exact=True).click()
     page.get_by_text('Credit & usage').click();expect(page.get_by_text('Credit the creator, link the license, and note any changes.')).to_be_visible()
     page.get_by_role('button',name='Real SFX').click();expect(page.get_by_label('Search sound effects')).to_have_value('');assert not page.get_by_role('heading',name='Mountain landscape').count()
    page.get_by_label('Search sound effects').fill('limit test');page.get_by_role('button',name='Search assets').click();expect(page.get_by_text('Openverse free search limit reached.',exact=False)).to_be_visible();assert len(calls)==2

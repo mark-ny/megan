@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as td,sync_playwright() as p:
   return r.continue_()
  page.route('**/*',routes);page.add_init_script("""window.__bloodCalls=0;const original=WebAssembly.instantiate;WebAssembly.instantiate=async function(module,imports){const result=await original.call(WebAssembly,module,imports);if(module instanceof WebAssembly.Module&&WebAssembly.Module.exports(module).some(x=>x.name==='infer_reference_cuts'))window.__bloodCalls++;return result}""")
  page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=120000);page.wait_for_function("document.querySelector('#vs-model')?.value === 'google/veo-3.1-lite'",timeout=60000)
- page.get_by_role('button',name='Manual edit',exact=True).click();editor=page.get_by_role('region',name='Manual video editor')
+ page.get_by_role('button',name='Manual edit',exact=True).click();page.get_by_role('button',name='New project',exact=True).click(timeout=60000);editor=page.get_by_role('region',name='Manual video editor')
  editor.get_by_label('Select local videos').set_input_files(str(replacement));timeline=editor.get_by_role('region',name='Sequence timeline');expect(timeline.get_by_role('button',name='Select clip 1 replacement.webm')).to_be_visible()
  template=editor.locator('details[aria-label="Reference template extractor"]');template.locator('summary').click()
  expect(template.get_by_label('Local reference video')).to_be_visible();template.get_by_label('Local reference video').set_input_files(str(ref))

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
    return r.continue_()
   page.route('**/*',routes);page.goto(BASE+'/video',wait_until='domcontentloaded',timeout=120000)
   page.wait_for_function("document.querySelector('#vs-model')?.value === 'google/veo-3.1-lite'",timeout=60000)
-  page.get_by_role('button',name='Manual edit',exact=True).click();editor=page.get_by_role('region',name='Manual video editor');expect(editor).to_be_visible()
+  page.get_by_role('button',name='Manual edit',exact=True).click();page.get_by_role('button',name='New project',exact=True).click(timeout=60000);editor=page.get_by_role('region',name='Manual video editor');expect(editor).to_be_visible()
   return context,page,editor
  context,page,editor=setup(1440)
  timeline=editor.get_by_role('region',name='Sequence timeline');preview=editor.get_by_role('region',name='Preview monitor');export=editor.get_by_role('region',name='Local export')
@@ -34,13 +34,10 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
  value=int(preview.get_by_label('Timeline playhead').input_value());assert 650<=value<=850,value
  editor.focus();page.keyboard.press('s');expect(timeline.get_by_role('button',name='Select clip 3 red.webm')).to_be_visible();editor.focus();page.keyboard.press('Control+z');expect(timeline.get_by_role('button',name='Select clip 2 red.webm')).to_be_visible()
  # Local project library and recovery. Keep generated fixture sources and explicit saved slot.
- library=editor.locator('details').filter(has=page.get_by_text('Device project library',exact=False)).first
- library.locator('summary').click()
+ library=editor.get_by_label('Device project library',exact=True)
  expect(library.get_by_text('Draft autosaved on this device.')).to_be_visible(timeout=20000)
- library.get_by_role('button',name='Save new project').click()
+ library.get_by_role('button',name='Save project',exact=True).click()
  expect(library.get_by_text('Project saved in device library.')).to_be_visible(timeout=15000)
- expect(library.get_by_role('button',name='Open',exact=True)).to_be_visible()
- library.locator('summary').click()
  go=export.get_by_role('button',name='Export local video');link=export.get_by_role('link',name='Download WebM').or_(export.get_by_role('link',name='Download MP4'))
  go.click();expect(link).to_be_visible(timeout=45000);old=link.get_attribute('href');assert old and old.startswith('blob:');expect(export.get_by_text('Current export',exact=True)).to_be_visible()
  with page.expect_download() as d:link.click()
