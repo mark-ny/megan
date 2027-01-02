@@ -10,13 +10,15 @@ native Concat implementation or a full nonlinear compositing suite.
   MediaRecorder, at a **24 fps target** in real time. Use 360p by default on
   a lower-memory machine. Landscape 360p is 640×360, portrait 360p 360×640,
   square 360p 360×360. Framing preserves aspect ratio inside black bars.
-- 720p is **experimental / device dependent**. The browser must support
-  native frame-presentation callbacks. Both resolutions are verified
-  by actual muted local playback of decoded frames; insufficient frames,
-  nonmonotonic timestamps, missing tail or visible gaps refuse delivery.
-  720p required more work and did **not** reliably pass on the shared
-  test machine. If rejected, select 360p, close resource-heavy tabs or
-  simplify the edit. No silent resolution downgrade.
+- 720p is **experimental / device dependent**. Both resolutions check
+  actual muted playback of decoded frames. A valid completed file can have
+  sparse presentation callbacks on a busy device; if container, decoded
+  dimensions and duration are valid and playback reaches the end, lower
+  observed cadence or gaps show a review warning and retain the preview and
+  Download button. This does not prove smooth encoded motion. Decode errors,
+  invalid timestamps, no decoded frames, interrupted playback, and incorrect
+  dimensions/duration still refuse delivery. Review the preview before sharing;
+  retry with fewer active tabs or 360p if needed. No silent resolution downgrade.
 - The browser must advertise an exact supported MediaRecorder MIME.
   Tested Chromium supported VP8/Opus WebM, **not** the exact H.264/AAC MP4
   combination. The supported browser may use exact AVC/AAC MP4 when it

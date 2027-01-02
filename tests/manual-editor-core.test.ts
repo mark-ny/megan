@@ -88,3 +88,19 @@ test('media bounds reject before any DOM or object URL creation; storage scope v
  await assert.rejects(loadProject(''),/scope/);
  await assert.rejects(clearProject('a\n'),/scope/);
 });
+
+test('decoded playback assessment keeps a completed file when presentation sampling is sparse',async()=>{
+ const {assessManualPlayback}=await import('../src/lib/manual-editor/export');
+ const duration=10026;
+ const smooth=Array.from({length:240},(_,i)=>i/24);
+ assert.equal(assessManualPlayback(smooth,duration,360).status,'smooth');
+ assert.equal(assessManualPlayback([0,...smooth],duration,360).status,'smooth');
+ const sparse=Array.from({length:48},(_,i)=>i/5);
+ assert.equal(assessManualPlayback(sparse,duration,360).status,'review');
+ assert.equal(assessManualPlayback(sparse,duration,720).status,'review');
+ assert.match(assessManualPlayback(sparse,duration,360).message,/Download is available/);
+ assert.equal(assessManualPlayback(smooth.slice(0,-12),duration,360).status,'review');
+ assert.throws(()=>assessManualPlayback([],duration,360),/valid decoded/);
+ assert.throws(()=>assessManualPlayback([0,1,.5],duration,360),/valid decoded/);
+ assert.throws(()=>assessManualPlayback([0,NaN],duration,360),/valid decoded/);
+});

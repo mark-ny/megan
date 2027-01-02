@@ -4,7 +4,8 @@ import {inspectMedia,disposeMedia,type LocalAsset} from './media';
 
 export type ManualExportExtension='mp4'|'webm';
 export type ManualExportSupport={supported:true;mime:string;extension:ManualExportExtension;experimental720:boolean}|{supported:false;mime:null;extension:null;reason:string;experimental720:false};
-export type ManualExportResult={blob:Blob;mime:string;extension:ManualExportExtension;width:number;height:number;durationMs:number};
+export type ManualPlaybackAssessment={status:'smooth'|'review';message:string};
+export type ManualExportResult={blob:Blob;mime:string;extension:ManualExportExtension;width:number;height:number;durationMs:number;playback:ManualPlaybackAssessment};
 export type ManualExportOptions={height:360|720;signal?:AbortSignal;onProgress?:(fraction:number)=>void};
 const MAX_RECORD_BYTES=64*1024*1024;
 const FPS=24;
@@ -183,10 +184,23 @@ async function verifyContainer(blob:Blob,extension:ManualExportExtension){
   const ok=extension==='mp4'?h[4]===102&&h[5]===116&&h[6]===121&&h[7]===112:h[0]===0x1a&&h[1]===0x45&&h[2]===0xdf&&h[3]===0xa3;
   if(!ok)throw Error('The browser recorded a different video container than expected.');
 }
-/** Verify actual decoded presented frames and timestamps at both resolutions,
- * not merely the nominal canvas setting. A device that cannot play them
- * smoothly may be rejected conservatively; use 360p instead. */
-async function verifyPlayback(blob:Blob,expectedMs:number,height:360|720,signal:AbortSignal){
+/** Frame callbacks measure presentation on this device, not the complete
+ * encoded frame sequence. A completed, decodable file can miss callbacks
+ * on a busy CPU; flag that uncertainty instead of discarding the file.
+ * Metadata/duration/container/decode errors still reject the export. */
+export function assessManualPlayback(stamps:readonly number[],durationMs:number,height:360|720):ManualPlaybackAssessment{
+  if(!Number.isFinite(durationMs)||durationMs<=0||!stamps.length||stamps.length>2000||
+    stamps.some((t,i)=>!Number.isFinite(t)||t<0||(i>0&&t<stamps[i-1])))
+    throw Error('Recorded video did not produce valid decoded playback frames.');
+  const distinct=stamps.filter((t,i)=>i===0||t>stamps[i-1]);
+  const expected=durationMs/1000;
+  const maxGap=distinct.slice(1).reduce((max,t,i)=>Math.max(max,t-distinct[i]),0);
+  if(distinct.length<Math.max(1,Math.floor(expected*(height===720?16:14)))||distinct[0]>.18||
+    distinct[distinct.length-1]<expected-.16||maxGap>.25)
+    return {status:'review',message:'The file played to the end, but this device could not confirm smooth playback. Preview it before sharing. Download is available; try closing other tabs or using 360p if it looks choppy.'};
+  return {status:'smooth',message:'Local playback check passed.'};
+}
+async function verifyPlayback(blob:Blob,durationMs:number,height:360|720,signal:AbortSignal):Promise<ManualPlaybackAssessment>{
   const video=document.createElement('video');
   if(typeof video.requestVideoFrameCallback!=='function')throw Error('Decoded video verification is unavailable in this browser. Use a supported desktop browser.');
   video.preload='auto';video.muted=true;video.playsInline=true;
@@ -202,19 +216,15 @@ async function verifyPlayback(blob:Blob,expectedMs:number,height:360|720,signal:
     const sample:VideoFrameRequestCallback=(_now,metadata)=>{
       if(signal.aborted)return;
       if(!Number.isFinite(metadata.mediaTime)||metadata.mediaTime<0||stamps.length>=2000)bad=true;
-      else if(stamps.length&&metadata.mediaTime<=stamps[stamps.length-1])bad=true;
-      else stamps.push(metadata.mediaTime);
+      else if(stamps.length&&metadata.mediaTime<stamps[stamps.length-1])bad=true;
+      else if(!stamps.length||metadata.mediaTime>stamps[stamps.length-1])stamps.push(metadata.mediaTime);
       callback=video.requestVideoFrameCallback(sample);
     };
     callback=video.requestVideoFrameCallback(sample);
-    const ended=waitEvent(video,'ended',signal,Math.min(65000,expectedMs+4500));
+    const ended=waitEvent(video,'ended',signal,Math.min(65000,durationMs+4500));
     await Promise.all([ended,awaitBounded(video.play(),signal,2600,'Recorded video playback verification')]);
-    const expected=expectedMs/1000,maxGap=stamps.slice(1).reduce((max,t,i)=>Math.max(max,t-stamps[i]),0);
-    // Conservative actual playback quality: reject missing decoded tail, timestamp
-    // regressions, too few frames, or visible gaps. The audio remains muted.
-    if(bad||stamps.length<Math.max(1,Math.floor(expected*(height===720?16:14)))||stamps[0]>.18||
-      stamps[stamps.length-1]<expected-.16||maxGap>.25)
-      throw Error(height===720?'This device could not verify smooth 720p output. Try 360p.':'Recorded video could not verify smooth 360p playback. Close other tabs or try a shorter timeline. Your original clips are unchanged.');
+    if(bad||video.error||!video.ended)throw Error('Recorded video did not complete valid decoded playback.');
+    return assessManualPlayback(stamps,durationMs,height);
   }finally{
     try{video.cancelVideoFrameCallback(callback);}catch{/* released */}
     releaseVideo(video);video.remove();URL.revokeObjectURL(url);
@@ -381,10 +391,10 @@ export async function exportManualVideo(input:Project,assets:ReadonlyMap<string,
       if(Math.abs(durationMs-total)>tolerance)throw Error('Recorded duration ('+durationMs+' ms) drifted beyond the selected edit ('+Math.round(total)+' ms). Try 360p or a shorter timeline.');
     }finally{disposeMedia(inspected);}
     check(signal);
-    await verifyPlayback(blob,total,options.height,signal);
+    const playback=await verifyPlayback(blob,durationMs,options.height,signal);
     check(signal);
     options.onProgress?.(1);
-    return {blob,mime,extension,width,height,durationMs};
+    return {blob,mime,extension,width,height,durationMs,playback};
   }finally{
     if(!signal.aborted)controller.abort(Error('Local export finished.'));
     clearTimeout(deadline);options.signal?.removeEventListener('abort',cancel);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pagehide',leave);
