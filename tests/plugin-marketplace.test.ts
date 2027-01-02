@@ -50,7 +50,7 @@ test('bounded, secret-free preview rejects malformed UTF8, oversized JSON/ZIP, u
  await assert.rejects(previewPackage(zipSource,signal,async()=>archive({'../plugin.json':'{}'})));
  const c=new AbortController();c.abort();await assert.rejects(previewPackage(source,c.signal,async()=>content));
 });
-function makeReq(body:unknown,account='account-a',origin='https://megan.test',extra:Record<string,string>={}){return new Request('https://megan.test/api/account/third-party-plugins/import-preview?accountId='+account,{method:'POST',headers:{origin,'content-type':'application/json',...extra},body:JSON.stringify(body)});}
+function makeReq(body:unknown,account='account-a',origin='https://megan.test',extra:Record<string,string>={}){return new Request('https://megan.test/api/account/third-party-plugins?operation=import-preview&accountId='+account,{method:'POST',headers:{origin,'content-type':'application/json',...extra},body:JSON.stringify(body)});}
 test('preview route requires same-origin signed-in account, exact review and quota before download',async()=>{
  let account:string|null='account-a',allow=true,reservations=0,downloads=0;
  const handler=packageImportHandler({account:async()=>account?{id:account}:null,reserve:async()=>{reservations++;return allow},load:async(s)=>{downloads++;assert.equal(s.url,raw);return content}});

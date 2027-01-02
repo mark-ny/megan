@@ -21,7 +21,7 @@ export default function PluginMarketplace({accountId,installedIds,disabled=false
   const controller=new AbortController(),account=accountId,exact=source.url;
   active.current=controller;setBusy(true);setApproved(false);setError('');setNotice('');
   try{
-   const response=await fetch('/api/account/third-party-plugins/import-preview?accountId='+encodeURIComponent(account),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:exact,approved:true}),cache:'no-store',signal:controller.signal});
+   const response=await fetch('/api/account/third-party-plugins?operation=import-preview&accountId='+encodeURIComponent(account),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:exact,approved:true}),cache:'no-store',signal:controller.signal});
    const result=await response.json();if(!response.ok)throw Error(typeof result.error==='string'?result.error:'Package preview failed.');
    if(result.source!==exact)throw Error('Preview source did not match the approved file.');
    const plugin=validatePackage(result.plugin);if(controller.signal.aborted||active.current!==controller||latestAccount.current!==account)return;

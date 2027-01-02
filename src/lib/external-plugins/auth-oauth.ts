@@ -5,8 +5,9 @@ import {approvedAddress} from './transport';
 import {remoteUrl,object} from './format';
 import {validateBearer} from './mcp';
 
-export const callbackPath='/api/account/third-party-plugins/auth/callback';
-export const clientMetadataPath='/api/account/third-party-plugins/auth/client-metadata';
+export const externalPluginPath='/api/account/third-party-plugins';
+export const callbackPath=externalPluginPath+'?operation=oauth-callback';
+export const clientMetadataPath=externalPluginPath;
 export const oauthLifetime=10*60*1000;
 const validScope=/^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/;
 const safeCode=/^[\x21-\x7e]{1,4096}$/;

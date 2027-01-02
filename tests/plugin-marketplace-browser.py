@@ -18,14 +18,14 @@ with sync_playwright() as p:
    if u.path=='/api/account':return r.fulfill(json={'configured':True,'user':{'id':'a','email':'fixture@example.invalid'},'keys':{'openrouter':False,'google':False,'tavily':False,'cloudflare':False}})
    if u.path=='/api/health':return r.fulfill(json={'workspaceMode':'byok','database':{'connected':False},'serverKeys':{}})
    if u.path=='/api/account/plugins':return r.fulfill(json={'installed':[]})
-   if u.path=='/api/account/third-party-plugins':
+   if u.path=='/api/account/third-party-plugins' and not parse_qs(u.query).get('operation'):
     assert parse_qs(u.query)['accountId']==['a']
     if req.method=='GET':return r.fulfill(json=state)
     assert req.method=='PUT'
     b=req.post_data_json;assert b['approved'] is True and b['action']=='install' and b['revision']==state['revision']
     writes.append(b['plugin']['id']);state['revision']+=1;state['plugins'].append(b['plugin'])
     return r.fulfill(json=state)
-   if u.path=='/api/account/third-party-plugins/import-preview':
+   if u.path=='/api/account/third-party-plugins' and parse_qs(u.query).get('operation')==['import-preview']:
     assert req.method=='POST' and parse_qs(u.query)['accountId']==['a']
     assert req.post_data_json=={'url':RAW,'approved':True}
     fetches.append(req.post_data_json);return r.fulfill(json={'plugin':FIXTURE,'source':RAW})

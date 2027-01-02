@@ -1,6 +1,6 @@
 """Mocked connector/MCP workflows and provider NDJSON. No real account, token, model or network requests."""
 import os,json
-from urllib.parse import urlparse
+from urllib.parse import urlparse,parse_qs
 from playwright.sync_api import sync_playwright,expect
 BASE=os.getenv('MEGAN_MCP_QA_URL','http://127.0.0.1:4192')
 ACCOUNT='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
@@ -57,7 +57,7 @@ with sync_playwright() as p:
     d=req.post_data_json;reads.append(d);assert d=={'action':'tool-read','connector':'gmail','query':'fixture project status','approved':True,'expectedAccountId':ACCOUNT}
     return reply({'items':[{'id':'fixture-message','title':'Fixture mailbox evidence','text':'Synthetic project update'}]})
    if u.path=='/api/account/plugins':return reply({'installed':['calculator']})
-   if u.path=='/api/account/third-party-plugins/auth':
+   if u.path=='/api/account/third-party-plugins' and parse_qs(u.query).get('operation')==['auth']:
     if req.method=='GET':return reply({'oauthAvailable':True,'connections':[{'pluginId':'fixture-docs','serverId':'lookup','endpoint':'https://docs.fixture.org/mcp','kind':'bearer','revision':saved['revision'],'connected':saved['connected'],'expiresAt':None}]})
     d=req.post_data_json;auth_writes.append(d);assert d['approved'] and d['action']=='save-bearer' and d['token']==TOKEN and d['expectedRevision']==0
     saved.update({'revision':1,'connected':True});return reply(saved)

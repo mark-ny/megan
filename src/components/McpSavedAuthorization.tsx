@@ -6,7 +6,7 @@ type Props={accountId:string;pluginId:string;server:RemoteServer;token:string;di
 export default function McpSavedAuthorization({accountId,pluginId,server,token,disabled,onConnected,onTokenSaved,onCredentialChanged,onBusyChange}:Props){
  const [login,setLogin]=useState<Login|null>(null),[available,setAvailable]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[flow,setFlow]=useState<{url:string;issuer:string;scopes:string[]}|null>(null);
  const current=useRef<AbortController|null>(null);
- const base='/api/account/third-party-plugins/auth?accountId='+encodeURIComponent(accountId);
+ const base='/api/account/third-party-plugins?operation=auth&accountId='+encodeURIComponent(accountId);
  async function refresh(signal?:AbortSignal){
   try{const r=await fetch(base,{cache:'no-store',signal});const d=await r.json();if(!r.ok)throw Error(d.error||'Saved connections are unavailable.');if(signal?.aborted)return;
    const match=Array.isArray(d.connections)?d.connections.find((x:Login)=>x.pluginId===pluginId&&x.serverId===server.id&&x.endpoint===server.url):null;

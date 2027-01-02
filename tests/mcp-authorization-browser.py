@@ -18,7 +18,7 @@ try:
   def route(r):
    if not r.request.url.startswith(BASE+'/'):
     outside.append(r.request.url);return r.abort()
-   if '/auth/callback?' in r.request.url: callback.append(r.request.url)
+   if 'operation=oauth-callback' in r.request.url: callback.append(r.request.url)
    return r.continue_()
   page.route('**/*',route)
   page.on('response',lambda response: responses.append(response.url))
@@ -28,7 +28,7 @@ try:
   page.get_by_role('button',name='Continue to provider').click();expect(page.get_by_role('heading',name='Mock provider consent')).to_be_visible()
   page.get_by_role('link',name='Allow requested scope').click();expect(page.locator('#status')).to_have_text('Connected');assert 'mcpAuth=connected' in page.url
   page.reload();expect(page.locator('#status')).to_have_text('Connected')
-  snapshot=page.evaluate("fetch('/api/account/third-party-plugins/auth?accountId=browser-fixture').then(r=>r.text())")
+  snapshot=page.evaluate("fetch('/api/account/third-party-plugins?operation=auth&accountId=browser-fixture').then(r=>r.text())")
   assert 'fixture-token-not-real' not in snapshot and 'fixture-refresh-not-real' not in snapshot
   assert page.evaluate('localStorage.length===0&&sessionStorage.length===0')
   page.get_by_role('button',name='Disconnect saved login').click();expect(page.locator('#status')).to_have_text('Disconnected');page.goto(callback[0]);expect(page.locator('#status')).to_have_text('Disconnected');assert 'mcpAuth=expired' in page.url
