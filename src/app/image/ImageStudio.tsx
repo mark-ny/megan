@@ -9,6 +9,7 @@ import type {SavedImage} from '@/lib/image-studio/saved-image-types';
 import SaveToDrive from '@/components/SaveToDrive';
 import {IMAGE_PROMPT_MAX,type ImageCatalog,type ImageQuote,type ImageRatio,type ImageSpec} from '@/lib/image-studio/types';
 import styles from './image.module.css';
+const LocalImageEditor=dynamic(()=>import('./LocalImageEditor'),{loading:()=> <p role="status">Loading local image editor…</p>});
 const OpenverseAssetFinder=dynamic(()=>import('@/components/OpenverseAssetFinder'),{loading:()=> <p role="status">Loading asset finder…</p>});
 
 type ImageDraft={id:string;owner:string|null;model:string;description:string;blob:Blob};
@@ -50,6 +51,9 @@ export default function ImageStudio(){
  const [saveNotice,setSaveNotice]=useState('');
  const [libraryGeneration,setLibraryGeneration]=useState(0);
  const [assetFinderOpen,setAssetFinderOpen]=useState(false);
+ const [viewMode,setViewMode]=useState<'generate'|'manual'>('generate');
+ const [manualMounted,setManualMounted]=useState(false);
+ function openManual(){setManualMounted(true);setViewMode('manual')}
  const owner=account?.user?.id??null;
  const latestOwner=useRef(owner);latestOwner.current=owner;
  const currentImage=useRef<string|null>(null);
@@ -154,6 +158,9 @@ export default function ImageStudio(){
   <main className={styles.main}>
    <div className={styles.eyebrow}><span className={styles.signal}/> CREATIVE STUDIO / 01</div>
    <header className={styles.hero}><div><h1>Image<br/><em>Studio.</em></h1><p>Give an idea a visual form. Create original images with your own model access; signed-in images are automatically saved privately to your account.</p></div><div className={styles.number}>01<span> / GENERATE</span></div></header>
+   <div role="group" aria-label="Image Studio mode" className={styles.modeSwitch}><button type="button" aria-pressed={viewMode==='generate'} onClick={()=>setViewMode('generate')}>Generate & library</button><button type="button" aria-pressed={viewMode==='manual'} onClick={openManual}>Manual edit</button></div>
+   {manualMounted&&<div hidden={viewMode!=='manual'}><LocalImageEditor key={owner?'account:'+owner:'guest'} owner={owner} generated={visibleDraft?{blob:visibleDraft.blob,name:'Generated image'}:null} onGenerate={()=>setViewMode('generate')}/></div>}
+   <div hidden={viewMode!=='generate'}>
    <button type="button" className={styles.assetToggle} aria-expanded={assetFinderOpen} onClick={()=>setAssetFinderOpen(v=>!v)}>{assetFinderOpen?'Hide Openverse assets':'Find free images & sound effects'}</button>
    {assetFinderOpen&&<OpenverseAssetFinder key={owner||'guest'} accountId={owner} initialKind="image" active={shell?.active!==false}/>}
    <div className={styles.columns} data-workspace-columns>
@@ -203,6 +210,7 @@ export default function ImageStudio(){
      </div>
      <div className={styles.previewFoot}>{visibleUrl?<><span>{receipt}</span><a download={'megan-image.'+extension} href={visibleUrl}>Download ↓</a></>:<span>Private {owner?'account':'session'} · PNG/JPEG/WebP · Up to 4 MB</span>}</div>
      {visibleDraft&&<div className="mt-3 flex flex-wrap items-center gap-2">
+      <button type="button" className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs" onClick={openManual}>Open Manual edit ↗</button>
       <span role="status" className="text-xs text-[var(--muted)]">{saveState==='saving'?'Saving image privately…':saveState==='saved'?'Saved privately to your account.':saveState==='failed'?'Image not saved to your account.':owner?'Preview only · not in saved images.':'Guest preview only. Download before leaving.'}</span>
       {saveState==='failed'&&<button type="button" className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs" disabled={Boolean(busy)} onClick={()=>void persist(visibleDraft)}>Retry image save</button>}
       {owner&&<SaveToDrive filename={'megan-image.'+extension} mimeType={visibleDraft.blob.type} content={visibleDraft.blob} accountId={owner}/>}
@@ -211,6 +219,7 @@ export default function ImageStudio(){
      {owner&&<GeneratedImageLibrary key={owner} accountId={owner} generation={libraryGeneration} disabled={Boolean(busy)||saveState==='saving'} onRestore={restoreImage} onDelete={deleteImage}/>}
      {owner&&<details className="mt-3 text-xs text-[var(--muted)]"><summary>Older image metadata receipts</summary><MediaLibrary key={owner} accountId={owner} kind="image" disabled={Boolean(busy)}/></details>}
     </section>
+   </div>
    </div>
    <footer className={styles.footer}>MEGAN. / IMAGE STUDIO <span>CREATE WITH INTENT.</span></footer>
   </main>

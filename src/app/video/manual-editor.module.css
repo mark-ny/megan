@@ -117,3 +117,17 @@
 .editor .audioEditModes button{flex:1 1 auto}
 .editor .audioEditModes button[aria-pressed=true]{color:#e1f7bf;border-color:#9dba78;background:#26361c}
 @media(max-width:620px){.editor .audioDrag{height:35px;top:4px}.editor .audioEdge{min-height:40px;height:40px;top:1px;width:15px;max-width:15px}.editor .audioTrack{min-height:46px}}
+
+/* Still-image timing gestures: independent from audio mode and compositing order. */
+.editor .imageDragRow{min-height:44px;border-block-color:#304b50;overflow:visible}
+.editor .imageDrag{top:6px;height:32px;cursor:grab;touch-action:none;user-select:none;min-width:4px}
+.editor .imageDrag:active{cursor:grabbing}
+.editor .imageDrag[aria-pressed=true]{outline:2px solid #b9e6ed;outline-offset:-2px}
+.editor .imageEdge{position:absolute;z-index:4;top:4px;width:12px;max-width:12px;min-width:0;min-height:35px;height:35px;border:1px solid #7cacb5;border-radius:3px;padding:0;background:#b9e6ed;color:#142e34;cursor:ew-resize;touch-action:none;user-select:none}
+.editor .imageStart{transform:translateX(-100%)}
+.editor .imageEnd{transform:translateX(0)}
+.editor .imageEnd[data-at-limit=true]{transform:translateX(-20%)}
+.editor .imageEdge::after{content:'';position:absolute;top:9px;bottom:9px;left:4px;right:4px;border-inline:1px solid #395e66}
+.editor .imageDrag:focus-visible,.editor .imageEdge:focus-visible{outline:2px solid white;outline-offset:2px;z-index:5}
+.editor .imageGestureHint{color:#d3f3f7;background:#182d32;border-color:#507b82}
+@media(max-width:620px){.editor .imageDrag{height:35px;top:4px}.editor .imageEdge{min-height:40px;height:40px;top:1px;width:15px;max-width:15px}.editor .imageDragRow{min-height:46px}}

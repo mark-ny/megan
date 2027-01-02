@@ -9,8 +9,11 @@ Independent image overlays and audio/SFX layers verified in production: up to fo
 ## Phase 2.1 production: direct audio manipulation
 Direct drag/nudge, edge trim and dedicated Stretch mode, output duration bounded to 0.25×–4× resampling, live 0–200% gain, output fades, unchanged source and backwards compatibility. Stretch changes pitch; boosted mixes can clip. Verified in production, including actual 1440/390 exports, with rate and gain preserved across save/reopen. No general video keyframes, arbitrary speed curves or pitch-preserving stretching yet.
 
-## Phase 2.2 candidate: reusable visual templates
+## Phase 2.2 production: reusable visual templates
 Real Blood WASM estimates cut, fade, flash, directional wipe and apparent motion signatures. Editable original zoom, pan, shake, single-source fades and wipes share the native preview/export graph. Auto-fill local photo/video slots; silent derived native 24fps still clips and source reuse are bounded. No arbitrary original effect-stack recovery, cross-dissolve overlap, masks, 3D reconstruction, music extraction or proprietary template clone. Existing v1 cut-only recipes remain valid.
+
+## Phase 2.3 candidate: guided template workflow and direct image editing
+Original animated recipe cards and a device/account-scoped template gallery, ordered media slots, slot crop/effect settings, native pre-apply rendered preview, explicit Apply and reversible timeline editing. Image Studio gains a standalone browser-only still editor with direct manipulation, export and local editable draft; Video Studio image overlays gain pointer/touch/keyboard move and timing handles. See [CapCut Desktop functional audit](capcut-desktop-functional-audit.md) for 128 documented capability families, including limitations. Candidate status is not a live release claim.
 
 ## 1. Core timeline / edit
 | Owner's requested feature | Baseline | Implementation milestone |

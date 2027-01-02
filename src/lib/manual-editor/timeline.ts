@@ -303,6 +303,32 @@ export function upsertImageOverlay(project:Project,overlay:ImageOverlay,assets:r
  const next=previous?.visual&&!Object.hasOwn(overlay,'visual')?{...overlay,visual:previous.visual}:overlay;
  return validateProject({...p,overlays:previous?overlays.map(o=>o.id===overlay.id?next:o):[...overlays,next]},assets);
 }
+/** A still has no source trim: extend or shorten its output interval without
+ * touching its source, visual properties, compositing order or other tracks. */
+function imageOverlayContext(project:Project,overlayId:string,assets:readonly AssetMetadata[]){
+ const p=validateProject(project,assets),overlay=p.overlays?.find(o=>o.id===overlayId);
+ if(!overlay)return fail('Image overlay is no longer on the timeline.');
+ return {p,overlay,limit:Math.floor(projectDuration(p)+1e-8)};
+}
+function imagePosition(value:number):number{
+ if(!Number.isFinite(value))return fail('Invalid image edit position.');
+ return Math.round(value);
+}
+export function moveImageOverlay(project:Project,overlayId:string,startMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,overlay,limit}=imageOverlayContext(project,overlayId,assets),length=overlay.endMs-overlay.startMs;
+ const start=Math.max(0,Math.min(limit-length,imagePosition(startMs)));
+ return upsertImageOverlay(p,{...overlay,startMs:start,endMs:start+length},assets);
+}
+export function nudgeImageOverlay(project:Project,overlayId:string,deltaMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,overlay}=imageOverlayContext(project,overlayId,assets);
+ return moveImageOverlay(p,overlayId,overlay.startMs+imagePosition(deltaMs),assets);
+}
+export function resizeImageOverlayEdge(project:Project,overlayId:string,edge:'start'|'end',timelineMs:number,assets:readonly AssetMetadata[]):Project{
+ const {p,overlay,limit}=imageOverlayContext(project,overlayId,assets),position=imagePosition(timelineMs);
+ if(edge!=='start'&&edge!=='end')return fail('Invalid image edit edge.');
+ const next=edge==='start'?{...overlay,startMs:Math.max(0,Math.min(overlay.endMs-MIN_CLIP_MS,position))}:{...overlay,endMs:Math.max(overlay.startMs+MIN_CLIP_MS,Math.min(limit,position))};
+ return upsertImageOverlay(p,next,assets);
+}
 export function updateImageOverlayVisual(project:Project,overlayId:string,patch:Partial<ClipVisual>,assets:readonly AssetMetadata[]):Project{
  const p=validateProject(project,assets),overlay=p.overlays?.find(o=>o.id===overlayId);
  if(!overlay)return fail('Image overlay is no longer on the timeline.');

@@ -29,6 +29,8 @@ export function ImageTrackInspector({overlay,asset,duration,disabled,onApply,onV
    <label>End (s)<input aria-label="Overlay end seconds" type="number" min={.1} max={sec(duration)} step=".001" value={end} disabled={disabled} onChange={e=>setEnd(e.target.value)}/></label>
   </div>
   <button disabled={disabled} onClick={apply}>Apply overlay timing</button>
+  <small className={styles.micro}>Drag the image on its timeline row to move it. Select it to reveal both resize handles. Arrow keys adjust by 50 ms, Shift+arrow by 500 ms, Home/End to the boundary, Escape cancels a drag. Timing edits never crop or replace the image.</small>
+  <button type="button" disabled={disabled||duration<100||overlay.startMs===0&&overlay.endMs===Math.floor(duration)} onClick={()=>{try{onApply({...overlay,startMs:0,endMs:Math.floor(duration)})}catch(e){onError(e)}}}>Fill video duration</button>
   <label>Fit <select aria-label="Overlay fit" value={visual.fit} disabled={disabled} onChange={e=>onVisual({fit:e.target.value as ClipVisual['fit']})}><option value="contain">Contain</option><option value="cover">Fill / crop</option></select></label>
   {visualControls.map(([k,label,min,max,step])=><label key={k}>{label} · {visual[k]}<input aria-label={'Overlay '+label.toLowerCase()} type="range" min={min} max={max} step={step} value={visual[k]} disabled={disabled||!colorSupported&&['brightness','contrast','saturation'].includes(k)} onChange={e=>onVisual({[k]:Number(e.target.value)})}/></label>)}
   {!colorSupported&&<small>Color controls need Canvas filter support in this browser.</small>}

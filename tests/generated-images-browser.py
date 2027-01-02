@@ -78,7 +78,7 @@ with sync_playwright() as p:
     page.get_by_role("button",name="Save file to Drive").wait_for()
     assert calls["external"]==0
     page.get_by_role("button",name="Save file to Drive").click()
-    page.get_by_text("Saved to your Google Drive.",exact=True).wait_for()
+    page.get_by_text("Saved to the Megan folder in your Google Drive.",exact=True).wait_for()
     assert calls["external"]==1
     # Simulate a fresh browser on the same account.
     fresh=new_page();fresh.goto(base+"/image")

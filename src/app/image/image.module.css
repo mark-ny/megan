@@ -6,3 +6,5 @@
 @media(max-width:800px){.columns{grid-template-columns:1fr}.number,.brand small{display:none}.main{padding:24px 16px}.hero{margin-bottom:25px}.panel{padding:18px}.canvas{min-height:300px}.previewFoot{flex-wrap:wrap}.nav{padding:16px}.footer{gap:10px;line-height:1.5}}
 
 .assetToggle{border:1px solid #39393f;background:#161619;color:#f5f5f5;border-radius:12px;margin:0 0 16px;padding:10px 14px;font:inherit;font-size:12px;cursor:pointer}.assetToggle:focus-visible{outline:2px solid white;outline-offset:3px}
+
+.modeSwitch{display:flex;gap:6px;margin:0 0 16px;padding:5px;width:max-content;max-width:100%;border:1px solid #333;background:#151515;border-radius:11px}.modeSwitch button{background:transparent;border:1px solid transparent;border-radius:8px;color:#a9a9ab;padding:10px 14px;font:inherit;font-size:12px;cursor:pointer}.modeSwitch button[aria-pressed=true]{background:#2e2e31;color:#fff;border-color:#414146}.modeSwitch button:focus-visible{outline:2px solid #ddd;outline-offset:2px}
